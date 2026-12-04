@@ -1,0 +1,81 @@
+# Fork-only (df1nrr/AlpacaBridge): an arm64 Debian 13 test bundle of the OpenWeather branch (the server binary, the
+# web UI and a config on port 11112 with discovery off), to run beside the installed service for a live ConformU run.
+# Not for upstream.
+name: Fork OpenWeather test bundle
+
+on:
+  push:
+    branches:
+      - 'fork/ow-bundle'
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 90
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git build-essential cmake pkg-config \
+            libusb-1.0-0-dev libudev-dev libsystemd-dev libhidapi-dev nlohmann-json3-dev zlib1g-dev \
+            libcurl4-openssl-dev libyaml-cpp-dev libssl-dev > /tmp/apt.log 2>&1 || { tail -40 /tmp/apt.log; exit 1; }
+          git config --global --add safe.directory '*'
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4.x pinned
+        with:
+          persist-credentials: false
+      - name: Build the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S AlpacaHTTP -B AlpacaHTTP/build -DCMAKE_BUILD_TYPE=Release -DALPACAHTTP_BUILD_TESTS=OFF \
+            -DALPACACORE_BUILD_TESTS=OFF -DALPACACORE_ENABLE_ALL_VENDORS=OFF -DALPACACORE_ENABLE_OPENWEATHER=ON \
+            > /tmp/cmake.log 2>&1 || { tail -60 /tmp/cmake.log; exit 1; }
+          cmake --build AlpacaHTTP/build --target alpacahttp_server --parallel "$(nproc)" > /tmp/build.log 2>&1 \
+            || { tail -60 /tmp/build.log; exit 1; }
+      - name: Bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          b=/tmp/ow-test
+          mkdir -p "$b/config" "$b/logs"
+          cp AlpacaHTTP/build/alpacahttp_server "$b/"
+          cp -r AlpacaHTTP/web "$b/web"
+          cat > "$b/ow-test.yaml" <<'YAML'
+          http:
+            port: 11112
+          discovery:
+            enabled: false
+          logging:
+            level: INFO
+            file_enabled: true
+            directory: ./logs
+          server:
+            name: AlpacaHTTP OpenWeather test
+            sync_system_clock_from_clients: false
+          YAML
+          sed -i 's/^          //' "$b/ow-test.yaml"
+          tar -C /tmp -czf /tmp/ow-test-arm64.tar.gz ow-test
+          ldd "$b/alpacahttp_server" | grep -c 'not found' || true
+      - name: Publish
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          src="$(git rev-parse HEAD)"
+          mkdir -p /tmp/pub && cd /tmp/pub && git init -q -b fork-build-check-bundle
+          cp /tmp/ow-test-arm64.tar.gz . 2>/dev/null || true
+          tail -60 /tmp/build.log > build-tail.log 2>/dev/null || true
+          echo "source: bundle $src" > BUILD_INFO.txt
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "ow bundle $src"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" fork-build-check-bundle
