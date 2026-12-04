@@ -1,0 +1,4 @@
+== ConformU: openweather observingconditions over fake_http_client.h -> AlpacaCore/conformu/OpenWeather/Fake/Fake-observingconditions-fake_http_client-Linux-arm64.txt
+{"ClientTransactionID":0,"ErrorMessage":"","ErrorNumber":0,"ServerTransactionID":2,"Value":"Device registered successfully"}
+1 fake ConformU run(s) passed
+exit 0

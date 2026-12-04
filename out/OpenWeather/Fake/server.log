@@ -1,0 +1,9 @@
+fake ConformU server for openweather observingconditions on port 11111
+2026-12-04 17:01:35.896 [INFO ] [AlpacaHTTP] Server listening on port 11111
+2026-12-04 17:01:35.897 [INFO ] [AlpacaHTTP] Started 32 worker threads for concurrent request handling
+2026-12-04 17:01:36.102 [INFO ] [AlpacaHTTP] API versions response: [1]
+2026-12-04 17:01:36.108 [INFO ] [DeviceRegistry] Registered device: ObservingConditions #0 (OpenWeather Current Weather)
+2026-12-04 17:01:36.108 [INFO ] [AlpacaHTTP] Registered OpenWeather observingconditions
+2026-12-04 17:01:38.098 [INFO ] [AlpacaHTTP] Stopping HTTP server...
+2026-12-04 17:01:38.099 [INFO ] [AlpacaHTTP] Server stopped
+2026-12-04 17:01:38.099 [INFO ] [AlpacaHTTP] HTTP server stopped

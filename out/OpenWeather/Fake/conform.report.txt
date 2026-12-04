@@ -1,0 +1,168 @@
+{
+  "ErrorCount": 0,
+  "IssueCount": 0,
+  "ConfigurationAlertCount": 0,
+  "TimingIssuesCount": 0,
+  "TimingCount": 39,
+  "Errors": [],
+  "Issues": [],
+  "ConfigurationAlerts": [],
+  "Timings": [
+    {
+      "Key": "Connect",
+      "Value": "At 17:01:37.958 Connect                           0.001 seconds. \u2713 (STANDARD)"
+    },
+    {
+      "Key": "InterfaceVersion",
+      "Value": "At 17:01:37.961 InterfaceVersion                  0.000 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Connected",
+      "Value": "At 17:01:37.961 Connected                         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Description",
+      "Value": "At 17:01:37.964 Description                       0.002 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "DriverInfo",
+      "Value": "At 17:01:37.965 DriverInfo                        0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "DriverVersion",
+      "Value": "At 17:01:37.966 DriverVersion                     0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Name",
+      "Value": "At 17:01:37.967 Name                              0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SupportedActions",
+      "Value": "At 17:01:37.970 SupportedActions                  0.003 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "DeviceState",
+      "Value": "At 17:01:37.974 DeviceState                       0.004 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "AveragePeriod",
+      "Value": "At 17:01:37.981 AveragePeriod                     0.002 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "CloudCover",
+      "Value": "At 17:01:37.994 CloudCover                        0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "DewPoint",
+      "Value": "At 17:01:37.994 DewPoint                          0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Humidity",
+      "Value": "At 17:01:37.995 Humidity                          0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Pressure",
+      "Value": "At 17:01:37.996 Pressure                          0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "RainRate",
+      "Value": "At 17:01:37.996 RainRate                          0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Temperature",
+      "Value": "At 17:01:38.007 Temperature                       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "WindDirection",
+      "Value": "At 17:01:38.008 WindDirection                     0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "WindGust",
+      "Value": "At 17:01:38.008 WindGust                          0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "WindSpeed",
+      "Value": "At 17:01:38.009 WindSpeed                         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateLatest",
+      "Value": "At 17:01:38.010 TimeSinceLastUpdateLatest         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateCloudCover",
+      "Value": "At 17:01:38.011 TimeSinceLastUpdateCloudCover     0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateDewPoint",
+      "Value": "At 17:01:38.011 TimeSinceLastUpdateDewPoint       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateHumidity",
+      "Value": "At 17:01:38.012 TimeSinceLastUpdateHumidity       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdatePressure",
+      "Value": "At 17:01:38.012 TimeSinceLastUpdatePressure       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateRainRate",
+      "Value": "At 17:01:38.013 TimeSinceLastUpdateRainRate       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateTemperature",
+      "Value": "At 17:01:38.017 TimeSinceLastUpdateTemperature    0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateWindDirection",
+      "Value": "At 17:01:38.018 TimeSinceLastUpdateWindDirection  0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateWindGust",
+      "Value": "At 17:01:38.018 TimeSinceLastUpdateWindGust       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "TimeSinceLastUpdateWindSpeed",
+      "Value": "At 17:01:38.019 TimeSinceLastUpdateWindSpeed      0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionCloudCover",
+      "Value": "At 17:01:38.021 SensorDescriptionCloudCover       0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionDewPoint",
+      "Value": "At 17:01:38.022 SensorDescriptionDewPoint         0.000 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionHumidity",
+      "Value": "At 17:01:38.022 SensorDescriptionHumidity         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionPressure",
+      "Value": "At 17:01:38.023 SensorDescriptionPressure         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionRainRate",
+      "Value": "At 17:01:38.024 SensorDescriptionRainRate         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionTemperature",
+      "Value": "At 17:01:38.028 SensorDescriptionTemperature      0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionWindDirection",
+      "Value": "At 17:01:38.028 SensorDescriptionWindDirection    0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionWindGust",
+      "Value": "At 17:01:38.029 SensorDescriptionWindGust         0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "SensorDescriptionWindSpeed",
+      "Value": "At 17:01:38.030 SensorDescriptionWindSpeed        0.001 seconds. \u2713 (FAST)"
+    },
+    {
+      "Key": "Disconnect",
+      "Value": "At 17:01:38.032 Disconnect                        0.001 seconds. \u2713 (STANDARD)"
+    }
+  ]
+}
