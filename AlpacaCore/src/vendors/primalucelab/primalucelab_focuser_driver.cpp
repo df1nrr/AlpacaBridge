@@ -230,10 +230,8 @@ public:
 
     // --- Focuser interface ---
 
-    bool get_absolute() const override {
-        ensure_connected();
-        return true;
-    }
+    // A static capability: answered while disconnected too (contract sweep case_can_getters).
+    bool get_absolute() const override { return true; }
 
     bool get_is_moving() const override {
         const auto reading = served();

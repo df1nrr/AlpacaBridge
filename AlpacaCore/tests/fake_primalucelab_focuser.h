@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "connect_hold_gate.h"
 #include "fake_pty_write.h"
 
 namespace alpacacore::test {
@@ -117,6 +118,9 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         reply_delay_ = d;
     }
+    /// The MODNAME handshake reply waits this long, through connect_hold() (connect_hold_gate.h), so a
+    /// contract-sweep gate can hold a connect open until it releases it.
+    void set_handshake_delay(std::chrono::milliseconds d) { handshake_delay_ms_.store(static_cast<int>(d.count())); }
     /// Answer a request naming @p key with {"ERROR": ...} instead of its value.
     void set_refuse(const std::string& key) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -287,6 +291,9 @@ private:
         }
         if (muted_.load()) return;
         if (delay.count() > 0) std::this_thread::sleep_for(delay);
+        if (const int hold = handshake_delay_ms_.load(); hold > 0 && has(req, "MODNAME")) {
+            alpacacore::test::connect_hold(std::chrono::milliseconds(hold));  // connect_hold_gate.h
+        }
         std::string out;
         if (err_lines_.load()) out += "ERR: something the driver skips\r\n";
         out += garbage_.load() ? std::string("#garbage#") : reply_for(req);
@@ -301,6 +308,7 @@ private:
     std::atomic<bool> manual_{false};
     std::atomic<bool> err_lines_{false};
     std::atomic<bool> garbage_{false};
+    std::atomic<int> handshake_delay_ms_{0};
     std::atomic<int> speed_{20000};
     std::atomic<int> max_{60000};
 

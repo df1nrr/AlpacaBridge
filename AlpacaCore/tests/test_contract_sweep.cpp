@@ -1934,7 +1934,7 @@ Tier2Host tier2_host_primalucelab_focuser() {
                 ""};
     h.connectable = [](bool hold) {
         auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLabFocuser>();
-        if (hold) fake->set_reply_delay(kHoldDelay);
+        if (hold) fake->set_handshake_delay(kHoldDelay);
         return host_over(fake,
                          [](const alpacacore::test::FakePrimaLuceLabFocuser& f) -> std::unique_ptr<AlpacaDriver> {
                              return alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, f.slave_path());
@@ -3214,6 +3214,29 @@ Tier3Recipe tier3_recipe_onstep_telescope() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+// The focuser keeps reporting the move running (manual moves never finish), then its replies turn to garbage
+// mid-move. Falsified by: the state poll clearing IsMoving when the STATUS reply does not parse.
+Tier3Recipe tier3_recipe_primalucelab_focuser() {
+    auto clock = std::make_shared<alpacacore::test::FakeTaskClock>();
+    return t3_on_clock(
+        {[](Hosted& hosted) { t3_start_focuser_move(hosted, 500); },
+         [](Hosted& hosted) { t3_fake<alpacacore::test::FakePrimaLuceLabFocuser>(hosted).set_garbage_replies(true); },
+         [](Hosted& hosted) { t3_fake<alpacacore::test::FakePrimaLuceLabFocuser>(hosted).set_garbage_replies(false); },
+         "FakePrimaLuceLabFocuser::set_garbage_replies(true) mid-move",
+         [clock](bool) {
+             auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLabFocuser>();
+             fake->set_manual_moves(true);
+             return host_over(fake,
+                              [&](const alpacacore::test::FakePrimaLuceLabFocuser& f) -> std::unique_ptr<AlpacaDriver> {
+                                  return alpacacore::vendor::primalucelab::create_primalucelab_focuser(
+                                      0, f.slave_path(), *clock);
+                              });
+         }},
+        DeviceType::Focuser, clock);
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 // Oasis: the device keeps reporting "moving", then the state poll goes unanswered. Falsified by: the status poll
 // clearing IsMoving when the 0x32 read times out.
@@ -3621,6 +3644,11 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
 #else
 #define CT3_ASTROASIS(X)
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#define CT3_PRIMALUCELAB(X) X(primalucelab_focuser, OK)
+#else
+#define CT3_PRIMALUCELAB(X)
+#endif
 #ifdef ALPACACORE_ENABLE_GEMINI
 #define CT3_GEMINI(X) X(gemini_focuser, OK)
 #else
@@ -3673,6 +3701,7 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
     CT3_SKYWATCHER(X) \
     CT3_IOPTRON(X) \
     CT3_ASTROASIS(X) \
+    CT3_PRIMALUCELAB(X) \
     CT3_GEMINI(X) \
     CT3_WANDERERASTRO(X) \
     CT3_ZWO(X) \
