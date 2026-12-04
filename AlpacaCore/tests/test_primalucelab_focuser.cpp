@@ -106,7 +106,7 @@ TEST_CASE("PrimaLuceLab Focuser Driver - Defaults", "[primalucelab][focuser][uni
     CHECK(driver->get_name() == "PrimaLuceLab Focuser");  // no MODNAME reply has named the model yet
     CHECK(driver->get_connecting() == false);
     CHECK(driver->get_device_firmware() == std::nullopt);
-    CHECK(driver->get_absolute());  // a static capability, answered disconnected
+    require_alpaca_error([&]() { (void)driver->get_absolute(); }, AlpacaError::NotConnected);
     require_alpaca_error([&]() { (void)driver->get_temp_comp_available(); }, AlpacaError::NotConnected);
     require_alpaca_error([&]() { (void)driver->get_max_step(); }, AlpacaError::NotConnected);
 }
