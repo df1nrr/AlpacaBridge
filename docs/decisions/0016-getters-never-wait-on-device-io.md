@@ -51,6 +51,8 @@ Symbol: `transition_mutex_`
 | iOptron iEAF focuser |  | `AlpacaCore/src/vendors/ioptron/ioptron_ieaf_focuser_driver.cpp` | adopted |  |  |
 | iOptron iFR focuser |  | `AlpacaCore/src/vendors/ioptron/ioptron_ifr_focuser_driver.cpp` | adopted | #2002 | the I/O lock is the shared `IfrLink` session's, under the status cache |
 | iOptron iFR rotator |  | `AlpacaCore/src/vendors/ioptron/ioptron_ifr_rotator_driver.cpp` | adopted | #2002 | the I/O lock is the shared `IfrLink` session's, under the status cache |
+| PrimaLuceLab focuser |  | `AlpacaCore/src/vendors/primalucelab/primalucelab_focuser_driver.cpp` | adopted |  | the I/O lock is the shared `PrimaLuceLink` session's, under the status caches |
+| PrimaLuceLab ARCO rotator |  | `AlpacaCore/src/vendors/primalucelab/primalucelab_rotator_driver.cpp` | adopted |  | the I/O lock is the shared `PrimaLuceLink` session's, under the status cache |
 | iOptron iGuider camera |  | `AlpacaCore/src/vendors/ioptron/ioptron_iguider_camera_driver.cpp` | adopted |  |  |
 | iOptron switch |  | `AlpacaCore/src/vendors/ioptron/ioptron_switch_driver.cpp`, `AlpacaCore/include/alpacacore/util/power_port_switch_driver.h` | adopted |  |  |
 | iOptron telescope |  | `AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp` | adopted | #1829 | `util::LockGate` drops `mutex_` per exchange; a getter whose TTL cache lapsed takes the I/O lock for that read |

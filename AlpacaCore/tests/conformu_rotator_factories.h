@@ -39,6 +39,11 @@
 #include "conformu_focuser_factories.h"  // ioptron_ifr(): the iFR focuser and rotator share one unit
 #include "fake_ioptron_ifr.h"
 #endif
+#ifdef FAKE_CONFORMU_PRIMALUCELAB
+#include <alpacacore/vendor/primalucelab/primalucelab_rotator_driver.h>
+
+#include "conformu_focuser_factories.h"  // primalucelab_unit(): the focuser and its ARCO share one unit
+#endif
 
 namespace alpacacore::test::conformu {
 
@@ -70,6 +75,12 @@ inline std::unique_ptr<RotatorDriver> make_onstep_rotator(int device_number) {
 #ifdef FAKE_CONFORMU_IOPTRON
 inline std::unique_ptr<RotatorDriver> make_ifr_rotator(int device_number) {
     return vendor::ioptron::create_ifr_rotator(device_number, ioptron_ifr().slave_path());
+}
+#endif
+
+#ifdef FAKE_CONFORMU_PRIMALUCELAB
+inline std::unique_ptr<RotatorDriver> make_primalucelab_rotator(int device_number) {
+    return vendor::primalucelab::create_primalucelab_rotator(device_number, primalucelab_unit().slave_path());
 }
 #endif
 

@@ -131,6 +131,12 @@
 #include "fake_gemini_focuser.h"
 #include "fake_gemini_pdh.h"
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#include <alpacacore/vendor/primalucelab/primalucelab_focuser_driver.h>
+#include <alpacacore/vendor/primalucelab/primalucelab_rotator_driver.h>
+
+#include "fake_primalucelab.h"
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #include <alpacacore/vendor/astroasis/astroasis_focuser_driver.h>
 
@@ -2730,6 +2736,44 @@ Tier2Host tier2_host_iguider_camera() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+// The PrimaLuceLab focuser and ARCO: both rows over FakePrimaLuceLab, each device on its own fake (one session per
+// fake), as the iFR rows.
+Tier2Host tier2_host_primalucelab_focuser() {
+    Tier2Host h{"primalucelab_focuser", "primalucelab", "focuser", "fake_primalucelab.h", DeviceType::Focuser,
+                "primalucelab_focuser", {}, true, {}, ""};
+    h.connectable = [](bool hold) {
+        auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLab>();
+        if (hold) fake->hold_next_reply(kHold);  // the MODNAME handshake read waits
+        return host_over(fake, [](const alpacacore::test::FakePrimaLuceLab& f) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, f.slave_path());
+        });
+    };
+    h.failing = []() {
+        Hosted hosted;
+        hosted.driver = alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, kAbsentPort);
+        return hosted;
+    };
+    return h;
+}
+Tier2Host tier2_host_primalucelab_rotator() {
+    Tier2Host h{"primalucelab_rotator", "primalucelab", "rotator", "fake_primalucelab.h", DeviceType::Rotator,
+                "primalucelab_rotator", {}, true, {}, ""};
+    h.connectable = [](bool hold) {
+        auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLab>();
+        if (hold) fake->hold_next_reply(kHold);
+        return host_over(fake, [](const alpacacore::test::FakePrimaLuceLab& f) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::primalucelab::create_primalucelab_rotator(0, f.slave_path());
+        });
+    };
+    h.failing = []() {
+        Hosted hosted;
+        hosted.driver = alpacacore::vendor::primalucelab::create_primalucelab_rotator(0, kAbsentPort);
+        return hosted;
+    };
+    return h;
+}
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 // FakeHidTransport behind the Locked decorator, over the by-path factory's driver. The fake answers every
 // exchange at once, so the handshake cannot be held open.
@@ -3403,6 +3447,11 @@ Tier2Host tier2_host_wandererastro_switch() {
 #else
 #define CS2_GEMINI(X)
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#define CS2_PRIMALUCELAB(X) X(primalucelab_focuser, NPR) X(primalucelab_rotator, PRB)
+#else
+#define CS2_PRIMALUCELAB(X)
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #define CS2_ASTROASIS(X) X(astroasis_focuser, NPR)
 #else
@@ -3461,6 +3510,7 @@ Tier2Host tier2_host_wandererastro_switch() {
     CS2_SKYWATCHER(X) \
     CS2_IOPTRON(X) \
     CS2_ASTROASIS(X) \
+    CS2_PRIMALUCELAB(X) \
     CS2_REMOTEALPACA(X) \
     CS2_GEMINI(X) \
     CS2_QHY(X) \
@@ -4136,6 +4186,30 @@ Tier3Recipe tier3_recipe_onstep_rotator() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+// PrimaLuceLab: a move the fake never finishes, then the unit stops answering with the port open, as the iFR.
+// Falsified by: get_is_moving() answering false, or the move hold, on a failed status read.
+Tier3Recipe tier3_recipe_primalucelab_focuser() {
+    using Fake = alpacacore::test::FakePrimaLuceLab;
+    return {[](Hosted& hosted) {
+                t3_fake<Fake>(hosted).set_focuser_polls(1 << 30);
+                t3_start_focuser_move(hosted, 500);
+            },
+            [](Hosted& hosted) { t3_fake<Fake>(hosted).set_silent(true); },
+            [](Hosted& hosted) { t3_fake<Fake>(hosted).set_silent(false); },
+            "FakePrimaLuceLab::set_silent(true) mid-move"};
+}
+Tier3Recipe tier3_recipe_primalucelab_rotator() {
+    using Fake = alpacacore::test::FakePrimaLuceLab;
+    return {[](Hosted& hosted) {
+                t3_fake<Fake>(hosted).set_rotator_polls(1 << 30);
+                dynamic_cast<alpacacore::RotatorDriver&>(*hosted.driver).move_absolute(90.0);
+            },
+            [](Hosted& hosted) { t3_fake<Fake>(hosted).set_silent(true); },
+            [](Hosted& hosted) { t3_fake<Fake>(hosted).set_silent(false); },
+            "FakePrimaLuceLab::set_silent(true) mid-move"};
+}
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 // Oasis: the device keeps reporting "moving", then the state poll goes unanswered. Falsified by: the status poll
 // clearing IsMoving when the 0x32 read times out.
@@ -4538,6 +4612,11 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
 #else
 #define CT3_ONSTEP(X)
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#define CT3_PRIMALUCELAB(X) X(primalucelab_focuser, OK) X(primalucelab_rotator, OK)
+#else
+#define CT3_PRIMALUCELAB(X)
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #define CT3_ASTROASIS(X) X(astroasis_focuser, OK)
 #else
@@ -4595,6 +4674,7 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
     CT3_SKYWATCHER(X) \
     CT3_IOPTRON(X) \
     CT3_ASTROASIS(X) \
+    CT3_PRIMALUCELAB(X) \
     CT3_GEMINI(X) \
     CT3_WANDERERASTRO(X) \
     CT3_ZWO(X) \
@@ -4691,6 +4771,7 @@ const std::vector<std::string>& name_brands_of(const std::string& vendor) {
         {"ioptron", {"iOptron", "Player One"}},  // the ioptron/camera (iCAM) entry is the Player One camera driver
         {"onstep", {"OnStep", "On-Step"}},
         {"playerone", {"Player One"}},
+        {"primalucelab", {"PrimaLuceLab"}},
         {"qhy", {"QHY"}},
         // Disconnected, "Remote Alpaca ObservingConditions"; connected, "Remote Alpaca" and the upstream's Name.
         {"remotealpaca", {"Remote Alpaca"}},
@@ -4990,6 +5071,9 @@ TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contra
     CS2_ENABLED("ioptron")
     CS2_ENABLED("iguider")  // the iGuider camera's own catalog vendor, built by the iOptron option
     CS2_ENABLED("ifr")      // the iFR focuser-rotator's own catalog vendor, built by the iOptron option
+#endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+    CS2_ENABLED("primalucelab")
 #endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
     CS2_ENABLED("astroasis")
@@ -5297,6 +5381,9 @@ TEST_CASE("Contract sweep - registry is not vacuous", "[contract][contract-sweep
 #endif
 #ifdef ALPACACORE_ENABLE_WANDERERASTRO
     CS_EXPECT_VENDOR("WANDERERASTRO", "wandererastro");
+#endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+    CS_EXPECT_VENDOR("PRIMALUCELAB", "primalucelab");
 #endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
     CS_EXPECT_VENDOR("ASTROASIS", "astroasis");

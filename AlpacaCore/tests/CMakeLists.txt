@@ -283,6 +283,11 @@ if(TARGET alpacacore_gemini AND TARGET alpacacore_wandererastro)
     # Serial port retune across drivers, open-astro#1202.
     list(APPEND TEST_SOURCES test_serial_port_retune_repro.cpp)
 endif()
+if(TARGET alpacacore_primalucelab)
+    # ESATTO / SESTO SENSO 3 focuser and the ARCO rotator: two devices over one shared serial session.
+    list(APPEND TEST_SOURCES test_primalucelab_focuser.cpp test_primalucelab_rotator.cpp
+        test_primalucelab_concurrency_stress.cpp)
+endif()
 if(TARGET alpacacore_astroasis)
     list(APPEND TEST_SOURCES test_astroasis_focuser.cpp test_astroasis_concurrency_stress.cpp)
     # Auto-detect resolves at connect time (issue #659).
@@ -454,6 +459,10 @@ endif()
 if(TARGET alpacacore_playerone)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_playerone)
     target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_PLAYERONE)
+endif()
+if(TARGET alpacacore_primalucelab)
+    target_link_libraries(alpacacore_tests PRIVATE alpacacore_primalucelab)
+    target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_PRIMALUCELAB)
 endif()
 if(TARGET alpacacore_astroasis)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_astroasis)

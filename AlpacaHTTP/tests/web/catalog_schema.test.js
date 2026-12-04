@@ -101,9 +101,9 @@ const OFFERED = {
     covercalibrator: ['gemini', 'wandererastro'],
     dome: [],
     filterwheel: ['ioptron', 'playerone', 'qhy', 'touptek', 'wandererastro', 'zwo'],
-    focuser: ['astroasis', 'celestron', 'gemini', 'ifr', 'ioptron', 'onstep', 'qhy', 'touptek', 'zwo'],
+    focuser: ['astroasis', 'celestron', 'gemini', 'ifr', 'ioptron', 'onstep', 'primalucelab', 'qhy', 'touptek', 'zwo'],
     observingconditions: ['remotealpaca', 'weewx'],
-    rotator: ['ifr', 'onstep', 'wandererastro', 'zwo'],
+    rotator: ['ifr', 'onstep', 'primalucelab', 'wandererastro', 'zwo'],
     safetymonitor: [],
     switch: ['gemini', 'ioptron', 'onstep', 'playerone', 'touptek', 'wandererastro', 'zwo'],
     telescope: ['bisque', 'celestron', 'ioptron', 'onstep', 'skywatcher', 'synscan', 'zwo'],
@@ -232,6 +232,8 @@ const INDEX_FIELDS_AT_BASE = [
     { fieldId: 'wandererastro-box-index', vendor: 'wandererastro', deviceType: 'switch', configKey: 'boxIndex' },
     { fieldId: 'ifr-focuser-index', vendor: 'ifr', deviceType: 'focuser', configKey: 'ifrIndex' },
     { fieldId: 'ifr-rotator-index', vendor: 'ifr', deviceType: 'rotator', configKey: 'ifrIndex' },
+    { fieldId: 'primalucelab-focuser-index', vendor: 'primalucelab', deviceType: 'focuser', configKey: 'primaluceIndex' },
+    { fieldId: 'primalucelab-rotator-index', vendor: 'primalucelab', deviceType: 'rotator', configKey: 'primaluceIndex' },
 ];
 
 test('the index fields derived from index.html and the catalog are the ones app.js kept by hand', () => {
