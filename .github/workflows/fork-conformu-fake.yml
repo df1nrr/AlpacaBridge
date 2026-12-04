@@ -1,0 +1,63 @@
+# Fork-only (df1nrr/AlpacaBridge): the OpenWeather row of scripts/conformu_fake_runs.tsv, run the way
+# conformu-fake.yml runs a row (full profile), to produce the committed fake report. Not for upstream.
+name: Fork fake ConformU
+
+on:
+  push:
+    branches:
+      - 'fork/ow-fakecu'
+
+permissions:
+  contents: write
+
+jobs:
+  fake:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake g++ pkg-config libusb-1.0-0-dev \
+            libudev-dev libsystemd-dev libhidapi-dev nlohmann-json3-dev zlib1g-dev libcurl4-openssl-dev
+      - name: Build the fake server
+        run: |
+          set -euo pipefail
+          cmake -S AlpacaHTTP -B AlpacaHTTP/build -DALPACAHTTP_BUILD_TESTS=ON -DALPACACORE_ENABLE_ALL_VENDORS=OFF \
+            -DALPACACORE_ENABLE_OPENWEATHER=ON
+          cmake --build AlpacaHTTP/build --target fake_conformu_server --parallel "$(nproc)"
+      - name: Install ConformU 4.6.0-rc.1
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/conformu"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/cu.tar.gz" 'https://github.com/ASCOMInitiative/ConformU/releases/download/v4.6.0-rc.1/conformu.4.6.0.linux-arm64.tar.gz'
+          echo "98ae1853e61832e4ed33270c70bbbe442dc7d698756214b4bb294803639482ba  $RUNNER_TEMP/cu.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/cu.tar.gz" -C "$RUNNER_TEMP/conformu"
+          chmod +x "$RUNNER_TEMP/conformu/conformu"
+      - name: Run ConformU against the fake
+        env:
+          FAKE_CONFORMU_PROFILE: full
+        run: |
+          scripts/run_fake_conformu.sh AlpacaHTTP/build/fake_conformu_server "$RUNNER_TEMP/conformu/conformu" \
+            "$RUNNER_TEMP/fake-conformu" scripts/conformu_fake_runs.tsv \
+            "openweather/observingconditions/fake_http_client.h" > "$RUNNER_TEMP/run.log" 2>&1; echo "exit $?" >> "$RUNNER_TEMP/run.log"
+          tail -30 "$RUNNER_TEMP/run.log"
+      - name: Publish
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          src="$(git rev-parse HEAD)"
+          mkdir -p /tmp/pub && cd /tmp/pub && git init -q -b fork-build-check-fakecu
+          cp -r "$RUNNER_TEMP/fake-conformu" out 2>/dev/null || mkdir out
+          cp "$RUNNER_TEMP/run.log" . 2>/dev/null || true
+          echo "source: fakecu $src" > BUILD_INFO.txt
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "fake conformu $src"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" fork-build-check-fakecu
