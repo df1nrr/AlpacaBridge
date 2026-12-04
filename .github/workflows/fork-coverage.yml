@@ -1,0 +1,90 @@
+# Fork-only (df1nrr/AlpacaBridge): line coverage of the Deep Sky Dad files on arm64,
+# measured with scripts/coverage.sh (CI's flags). Not for upstream.
+name: Fork coverage
+
+on:
+  push:
+    branches:
+      - 'fork/fp2-cov'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 120
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      OUT: /tmp/out
+    steps:
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          { apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates git python3 dpkg-dev binutils \
+              build-essential catch2 file gcovr
+          } > "$OUT/setup.log" 2>&1 || { tail -50 "$OUT/setup.log"; exit 1; }
+          git config --global --add safe.directory '*'
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4.x pinned
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -o pipefail
+          apt-get build-dep -y ./ 2>&1 | tail -60 > "$OUT/build-dep.log"
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Coverage (Deep Sky Dad only)
+        shell: bash
+        run: |
+          set -o pipefail
+          id builder >/dev/null 2>&1 || useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE" "$OUT"
+          runuser -u builder -- bash -c 'scripts/coverage.sh --filter "AlpacaCore/src/vendors/deepskydad/" AlpacaHTTP/build-cov -- -DALPACACORE_ENABLE_ALL_VENDORS=OFF -DALPACACORE_ENABLE_DEEPSKYDAD=ON' > "$OUT/coverage-run.log" 2>&1 || echo "coverage.sh exit $?" >> "$OUT/coverage-run.log"
+          cp AlpacaHTTP/build-cov/coverage.txt "$OUT/" || true
+          python3 - > "$OUT/missed-lines.txt" <<'PY' || true
+          import json
+          d = json.load(open("AlpacaHTTP/build-cov/coverage.json"))
+          for f in d["files"]:
+              if "deepskydad" not in f["file"]:
+                  continue
+              counts = {}
+              for l in f["lines"]:
+                  if l.get("gcovr/noncode") or l.get("gcovr/excluded"):
+                      continue
+                  counts[l["line_number"]] = counts.get(l["line_number"], 0) + l["count"]
+              missed = sorted(n for n, c in counts.items() if c == 0)
+              print(f"{f['file']}: {len(counts)-len(missed)}/{len(counts)} covered; missed: {missed}")
+          PY
+          grep -E "tests passed|tests failed|Failed|FAILED" "$OUT/coverage-run.log" | tail -20 || true
+          cat "$OUT/missed-lines.txt"
+
+      - name: Commit outputs to fork-build-check branch
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          src_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+          tail -200 "$OUT/coverage-run.log" > "$OUT/coverage-run-tail.log" 2>/dev/null || true
+          rm -f "$OUT/coverage-run.log"
+          mkdir -p /tmp/publish-out && cd /tmp/publish-out
+          git init -q -b fork-build-check
+          cp "$OUT"/* . 2>/dev/null || true
+          { echo "source: coverage $src_sha"; echo "run: $RUN_URL"; echo "job status: $JOB_STATUS"; } > BUILD_INFO.txt
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "fork coverage $src_sha"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" fork-build-check
