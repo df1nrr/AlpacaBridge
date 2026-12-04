@@ -1,0 +1,7 @@
+AlpacaCore/src/core/util/atomic_file.cpp: 52/52 covered; missed: []
+AlpacaCore/src/vendors/openweather/openweather_catalog.cpp: 16/16 covered; missed: []
+AlpacaCore/src/vendors/openweather/openweather_fields.h: 4/4 covered; missed: []
+AlpacaCore/src/vendors/openweather/openweather_observingconditions_driver.cpp: 339/339 covered; missed: []
+AlpacaCore/src/vendors/openweather/openweather_schema.cpp: 8/8 covered; missed: []
+AlpacaHTTP/src/http/secret_store.cpp: 96/96 covered; missed: []
+AlpacaHTTP/src/http/secret_store.h: 1/1 covered; missed: []

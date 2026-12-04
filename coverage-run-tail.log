@@ -1,0 +1,200 @@
+        Start 902: StressCallGuard - the overflow tail counts modes and occurrences separately
+895/984 Test #897: StressCallGuard - a call after an unexpected throw still keeps isolation .........................................................   Passed    0.06 sec
+        Start 903: StressCallGuard - the unsampled-mode key list is itself bounded
+896/984 Test #899: StressCallGuard - report() caps the number of DISTINCT failure modes .............................................................   Passed    0.05 sec
+        Start 904: StressCallGuard - concurrent hits from many threads count exactly
+897/984 Test #898: StressCallGuard - a non-std::exception throw is not intercepted ..................................................................   Passed    0.07 sec
+        Start 905: StressCallGuard - a non-Alpaca throw is labelled with the raw typeid name
+898/984 Test #900: StressCallGuard - a repeated failure mode is one sample with a count .............................................................   Passed    0.07 sec
+        Start 906: StressCallGuard - total_calls() stops unexpected_count() passing vacuously
+899/984 Test #901: StressCallGuard - same code with different messages are distinct modes ...........................................................   Passed    0.07 sec
+        Start 907: StressCallGuard - total_calls() counts across threads
+900/984 Test #903: StressCallGuard - the unsampled-mode key list is itself bounded ..................................................................   Passed    0.07 sec
+        Start 908: SynScan handset probe - a handset's exact echo is recognised
+901/984 Test #902: StressCallGuard - the overflow tail counts modes and occurrences separately ......................................................   Passed    0.09 sec
+        Start 909: SynScan handset probe - a silent port is not a handset and returns at the deadline
+902/984 Test #905: StressCallGuard - a non-Alpaca throw is labelled with the raw typeid name ........................................................   Passed    0.08 sec
+        Start 910: SynScan handset probe - a non-echo reply is not mistaken for a handset
+903/984 Test #904: StressCallGuard - concurrent hits from many threads count exactly ................................................................   Passed    0.10 sec
+        Start 911: SynScan handset probe - a port a connected device holds is never opened
+904/984 Test #906: StressCallGuard - total_calls() stops unexpected_count() passing vacuously .......................................................   Passed    0.07 sec
+        Start 912: SynScan handset probe - an fd the echo cannot be written to is not a handset
+905/984 Test #907: StressCallGuard - total_calls() counts across threads ............................................................................   Passed    0.09 sec
+        Start 913: TelescopeDriver watchdog - a throwing abort_slew still runs the per-axis stop
+906/984 Test #908: SynScan handset probe - a handset's exact echo is recognised .....................................................................   Passed    0.12 sec
+        Start 914: TelescopeDriver watchdog - a throwing probe re-arms for the next tick
+907/984 Test #912: SynScan handset probe - an fd the echo cannot be written to is not a handset .....................................................   Passed    0.07 sec
+        Start 915: TelescopeDriver watchdog - a persistently throwing probe retries every tick but logs once
+908/984 Test #911: SynScan handset probe - a port a connected device holds is never opened ..........................................................   Passed    0.12 sec
+        Start 916: TelescopeDriver watchdog - a stop where every call throws re-arms for the next tick
+909/984 Test #913: TelescopeDriver watchdog - a throwing abort_slew still runs the per-axis stop ....................................................   Passed    0.07 sec
+        Start 917: TelescopeDriver watchdog - an unarmed silence check sends no stop
+910/984 Test #914: TelescopeDriver watchdog - a throwing probe re-arms for the next tick ............................................................   Passed    0.05 sec
+        Start 918: TelescopeDriver watchdog - a non-standard probe failure retries until it can stop
+911/984 Test #915: TelescopeDriver watchdog - a persistently throwing probe retries every tick but logs once ........................................   Passed    0.05 sec
+        Start 919: TelescopeDriver watchdog - a throwing axis capability check skips that axis and still stops the other
+912/984 Test #917: TelescopeDriver watchdog - an unarmed silence check sends no stop ................................................................   Passed    0.05 sec
+        Start 920: TelescopeDriver watchdog - an axis the mount cannot move gets no stop
+913/984 Test #916: TelescopeDriver watchdog - a stop where every call throws re-arms for the next tick ..............................................   Passed    0.06 sec
+        Start 921: TelescopeDriver watchdog - a non-standard stop failure still allows the next axis to stop
+914/984 Test #918: TelescopeDriver watchdog - a non-standard probe failure retries until it can stop ................................................   Passed    0.05 sec
+        Start 922: TelescopeDriver watchdog - activity during the pending flag clear keeps the check armed
+915/984 Test #919: TelescopeDriver watchdog - a throwing axis capability check skips that axis and still stops the other ............................   Passed    0.05 sec
+        Start 923: TelescopeDriver watchdog - an in-flight request is never treated as silence
+916/984 Test #920: TelescopeDriver watchdog - an axis the mount cannot move gets no stop ............................................................   Passed    0.05 sec
+        Start 924: TelescopeDriver - concurrent per-axis guide rate writes keep both axes
+917/984 Test #921: TelescopeDriver watchdog - a non-standard stop failure still allows the next axis to stop ........................................   Passed    0.05 sec
+        Start 925: TelescopeDriver lease - an expired MoveAxis lease sends exactly one axis stop
+918/984 Test #922: TelescopeDriver watchdog - activity during the pending flag clear keeps the check armed ..........................................   Passed    0.05 sec
+        Start 926: TelescopeDriver lease - a failing expiry stop is logged and does not escape the timer thread
+919/984 Test #923: TelescopeDriver watchdog - an in-flight request is never treated as silence ......................................................   Passed    0.05 sec
+        Start 927: TelescopeDriver lease - a non-standard stop failure leaves the other expired axis eligible
+920/984 Test #925: TelescopeDriver lease - an expired MoveAxis lease sends exactly one axis stop ....................................................   Passed    0.05 sec
+        Start 928: TelescopeDriver lease - an exception naming the telescope leaves nothing stopped on that tick
+921/984 Test #926: TelescopeDriver lease - a failing expiry stop is logged and does not escape the timer thread .....................................   Passed    0.05 sec
+        Start 929: TelescopeDriver lease - a disconnected telescope drops its MoveAxis entries and stops nothing
+922/984 Test #927: TelescopeDriver lease - a non-standard stop failure leaves the other expired axis eligible .......................................   Passed    0.05 sec
+        Start 930: TelescopeDriver watchdog - a MoveAxis gets the MoveAxis silence interval and a GoTo the configured one
+923/984 Test #928: TelescopeDriver lease - an exception naming the telescope leaves nothing stopped on that tick ....................................   Passed    0.05 sec
+        Start 931: TelescopeDriver watchdog - a MoveAxis noted late after an AbortSlew gets the MoveAxis silence interval
+924/984 Test #909: SynScan handset probe - a silent port is not a handset and returns at the deadline ...............................................   Passed    0.38 sec
+        Start 932: TelescopeDriver watchdog - its own MoveAxis stop leaves a later slew no route started the configured interval
+925/984 Test #929: TelescopeDriver lease - a disconnected telescope drops its MoveAxis entries and stops nothing ....................................   Passed    0.08 sec
+        Start 933: TelescopeDriver watchdog - a MoveAxis noted during its own stop keeps its running flag and lease
+926/984 Test #930: TelescopeDriver watchdog - a MoveAxis gets the MoveAxis silence interval and a GoTo the configured one ...........................   Passed    0.08 sec
+        Start 934: Unit conversions
+927/984 Test #931: TelescopeDriver watchdog - a MoveAxis noted late after an AbortSlew gets the MoveAxis silence interval ...........................   Passed    0.05 sec
+        Start 935: normalize_dotted_version renders comma/space versions as dotted
+928/984 Test #932: TelescopeDriver watchdog - its own MoveAxis stop leaves a later slew no route started the configured interval ....................   Passed    0.05 sec
+        Start 936: HttpClient - a refused connection is HttpConnectRefused, a stall is not
+929/984 Test #934: Unit conversions .................................................................................................................   Passed    0.05 sec
+        Start 937: HttpClient - GET returns the status and the body
+930/984 Test #933: TelescopeDriver watchdog - a MoveAxis noted during its own stop keeps its running flag and lease .................................   Passed    0.05 sec
+        Start 938: HttpClient - PUT sends the form body with the form content type
+931/984 Test #935: normalize_dotted_version renders comma/space versions as dotted ..................................................................   Passed    0.05 sec
+        Start 939: HttpClient - an HTTP error status is returned, not thrown
+932/984 Test #937: HttpClient - GET returns the status and the body .................................................................................   Passed    0.09 sec
+        Start 940: HttpClient - a body at the 1 MiB cap is read and one past it is refused
+933/984 Test #938: HttpClient - PUT sends the form body with the form content type ..................................................................   Passed    0.09 sec
+        Start 941: HttpClient - get_with sends its Accept header, takes its own body cap and returns the Content-Type
+934/984 Test #939: HttpClient - an HTTP error status is returned, not thrown ........................................................................   Passed    0.09 sec
+        Start 942: HttpClient - a redirect to http is followed
+935/984 Test #910: SynScan handset probe - a non-echo reply is not mistaken for a handset ...........................................................   Passed    0.58 sec
+        Start 943: HttpClient - a redirect to a scheme other than http and https is refused, not followed
+936/984 Test #924: TelescopeDriver - concurrent per-axis guide rate writes keep both axes ...........................................................   Passed    0.37 sec
+        Start 944: HttpClient - a request URL with a scheme other than http and https is refused
+937/984 Test #940: HttpClient - a body at the 1 MiB cap is read and one past it is refused ..........................................................   Passed    0.11 sec
+        Start 945: HttpClient - a stalled server ends at the call timeout
+938/984 Test #942: HttpClient - a redirect to http is followed ......................................................................................   Passed    0.10 sec
+        Start 946: HttpClient - a PUT is not redirected: its 3xx comes back and the target gets nothing
+939/984 Test #941: HttpClient - get_with sends its Accept header, takes its own body cap and returns the Content-Type ...............................   Passed    0.15 sec
+        Start 947: LockedHttpClient over FakeHttpClient - requests forward one at a time
+940/984 Test #944: HttpClient - a request URL with a scheme other than http and https is refused ....................................................   Passed    0.08 sec
+        Start 948: HttpClient - a zero body cap refuses any body in the write callback
+941/984 Test #943: HttpClient - a redirect to a scheme other than http and https is refused, not followed ...........................................   Passed    0.12 sec
+        Start 949: HttpClient - a declared length the body string cannot hold fails the request, not the process
+942/984 Test #936: HttpClient - a refused connection is HttpConnectRefused, a stall is not ..........................................................   Passed    0.30 sec
+        Start 950: HttpClient - a handle or header that cannot be allocated is a DriverException
+943/984 Test #946: HttpClient - a PUT is not redirected: its 3xx comes back and the target gets nothing .............................................   Passed    0.11 sec
+        Start 951: OpenWeather current parsing
+944/984 Test #948: HttpClient - a zero body cap refuses any body in the write callback ..............................................................   Passed    0.09 sec
+        Start 952: OpenWeather current parsing - blocks the reply leaves out
+945/984 Test #949: HttpClient - a declared length the body string cannot hold fails the request, not the process ....................................   Passed    0.09 sec
+        Start 953: OpenWeather current parsing - the main object, not the weather array's main
+946/984 Test #951: OpenWeather current parsing ......................................................................................................   Passed    0.05 sec
+        Start 954: OpenWeather dew point
+947/984 Test #950: HttpClient - a handle or header that cannot be allocated is a DriverException ....................................................   Passed    0.10 sec
+        Start 955: OpenWeather request URL
+948/984 Test #947: LockedHttpClient over FakeHttpClient - requests forward one at a time ............................................................   Passed    0.18 sec
+        Start 956: OpenWeather ObservingConditions Driver - Defaults
+949/984 Test #952: OpenWeather current parsing - blocks the reply leaves out ........................................................................   Passed    0.08 sec
+        Start 957: OpenWeather ObservingConditions Driver - Device metadata
+950/984 Test #953: OpenWeather current parsing - the main object, not the weather array's main ......................................................   Passed    0.08 sec
+        Start 958: OpenWeather ObservingConditions Driver - Unsupported actions
+951/984 Test #954: OpenWeather dew point ............................................................................................................   Passed    0.07 sec
+        Start 959: OpenWeather ObservingConditions Driver - an empty key or no HTTP client is refused at construction
+952/984 Test #955: OpenWeather request URL ..........................................................................................................   Passed    0.05 sec
+        Start 960: OpenWeather ObservingConditions Driver - the Connect fetch asks for the configured site
+953/984 Test #956: OpenWeather ObservingConditions Driver - Defaults ................................................................................   Passed    0.05 sec
+        Start 961: OpenWeather ObservingConditions Driver - every member connected over a full reply
+954/984 Test #957: OpenWeather ObservingConditions Driver - Device metadata .........................................................................   Passed    0.05 sec
+        Start 962: OpenWeather ObservingConditions Driver - a sensor is supported from its first value
+955/984 Test #959: OpenWeather ObservingConditions Driver - an empty key or no HTTP client is refused at construction ...............................   Passed    0.07 sec
+        Start 963: OpenWeather ObservingConditions Driver - TimeSinceLastUpdate counts from the observation time
+956/984 Test #958: OpenWeather ObservingConditions Driver - Unsupported actions .....................................................................   Passed    0.08 sec
+        Start 964: OpenWeather ObservingConditions Driver - an unusable observation time falls back to the fetch time
+957/984 Test #960: OpenWeather ObservingConditions Driver - the Connect fetch asks for the configured site ..........................................   Passed    0.08 sec
+        Start 965: OpenWeather ObservingConditions Driver - no sensor value means no update time
+958/984 Test #962: OpenWeather ObservingConditions Driver - a sensor is supported from its first value ..............................................   Passed    0.09 sec
+        Start 966: OpenWeather ObservingConditions Driver - Value range validation
+959/984 Test #961: OpenWeather ObservingConditions Driver - every member connected over a full reply ................................................   Passed    0.10 sec
+        Start 967: OpenWeather ObservingConditions Driver - Connect reports OpenWeather's refusal without the key
+960/984 Test #945: HttpClient - a stalled server ends at the call timeout ...........................................................................   Passed    0.43 sec
+        Start 968: OpenWeather ObservingConditions Driver - the poll fetches once per interval on the task clock
+961/984 Test #963: OpenWeather ObservingConditions Driver - TimeSinceLastUpdate counts from the observation time ....................................   Passed    0.13 sec
+962/984 Test #964: OpenWeather ObservingConditions Driver - an unusable observation time falls back to the fetch time ...............................   Passed    0.13 sec
+        Start 969: OpenWeather ObservingConditions Driver - three failed polls latch a fault that refuses reads
+        Start 970: OpenWeather ObservingConditions Driver - every kind of failed poll fetch counts as one failed exchange
+963/984 Test #965: OpenWeather ObservingConditions Driver - no sensor value means no update time ....................................................   Passed    0.12 sec
+        Start 971: OpenWeather ObservingConditions Driver - a fetch that throws a non-std exception counts as a failed poll
+964/984 Test #966: OpenWeather ObservingConditions Driver - Value range validation ..................................................................   Passed    0.09 sec
+        Start 972: OpenWeather ObservingConditions Driver - a failed Refresh does not count, a good one clears the fault
+965/984 Test #967: OpenWeather ObservingConditions Driver - Connect reports OpenWeather's refusal without the key ...................................   Passed    0.11 sec
+        Start 973: OpenWeather ObservingConditions Driver - a Refresh that outlives the connection serves nothing
+966/984 Test #968: OpenWeather ObservingConditions Driver - the poll fetches once per interval on the task clock ....................................   Passed    0.10 sec
+        Start 974: OpenWeather ObservingConditions Driver - a poll fetch a Disconnect overtakes changes nothing
+967/984 Test #969: OpenWeather ObservingConditions Driver - three failed polls latch a fault that refuses reads .....................................   Passed    0.11 sec
+        Start 975: OpenWeather ObservingConditions Driver - the feed is lost only at the staleness bound
+968/984 Test #971: OpenWeather ObservingConditions Driver - a fetch that throws a non-std exception counts as a failed poll .........................   Passed    0.11 sec
+        Start 976: OpenWeather ObservingConditions Driver - a lost feed and the Connect that relinks it
+969/984 Test #972: OpenWeather ObservingConditions Driver - a failed Refresh does not count, a good one clears the fault ............................   Passed    0.11 sec
+        Start 977: OpenWeather ObservingConditions Driver - a refused poll thread fails the Connect
+970/984 Test #970: OpenWeather ObservingConditions Driver - every kind of failed poll fetch counts as one failed exchange ...........................   Passed    0.13 sec
+        Start 978: OpenWeather ObservingConditions Driver - State machine contracts
+971/984 Test #973: OpenWeather ObservingConditions Driver - a Refresh that outlives the connection serves nothing ...................................   Passed    0.10 sec
+        Start 979: OpenWeather ObservingConditions Driver - the poll logs failures, the latch, the loss and the restore
+972/984 Test #975: OpenWeather ObservingConditions Driver - the feed is lost only at the staleness bound ............................................   Passed    0.08 sec
+        Start 980: OpenWeather observing conditions - concurrent connect/disconnect/operate stress
+973/984 Test #976: OpenWeather ObservingConditions Driver - a lost feed and the Connect that relinks it .............................................   Passed    0.08 sec
+        Start 981: OpenWeather observing conditions - destruction races an in-flight connect
+974/984 Test #977: OpenWeather ObservingConditions Driver - a refused poll thread fails the Connect .................................................   Passed    0.10 sec
+        Start 982: OpenWeather observing conditions - disconnect races a slow in-flight poll fetch
+975/984 Test #979: OpenWeather ObservingConditions Driver - the poll logs failures, the latch, the loss and the restore .............................   Passed    0.09 sec
+        Start 983: OpenWeather observing conditions - racing disconnect is never dropped
+976/984 Test #978: OpenWeather ObservingConditions Driver - State machine contracts .................................................................   Passed    0.11 sec
+        Start 984: OpenWeather observing conditions - staleness losses race connects, disconnects and reads
+977/984 Test #974: OpenWeather ObservingConditions Driver - a poll fetch a Disconnect overtakes changes nothing .....................................   Passed    0.27 sec
+978/984 Test #983: OpenWeather observing conditions - racing disconnect is never dropped ............................................................   Passed    0.19 sec
+979/984 Test #981: OpenWeather observing conditions - destruction races an in-flight connect ........................................................   Passed    0.23 sec
+980/984 Test #984: OpenWeather observing conditions - staleness losses race connects, disconnects and reads .........................................   Passed    0.83 sec
+981/984 Test #980: OpenWeather observing conditions - concurrent connect/disconnect/operate stress ..................................................   Passed    1.83 sec
+982/984 Test   #1: test_routing .....................................................................................................................   Passed   25.26 sec
+983/984 Test #982: OpenWeather observing conditions - disconnect races a slow in-flight poll fetch ..................................................   Passed    5.58 sec
+984/984 Test  #10: test_server_socket ...............................................................................................................   Passed   82.41 sec
+
+100% tests passed, 0 tests failed out of 984
+
+Total Test time (real) =  82.47 sec
+(INFO) - MainThread - Reading coverage data...
+(INFO) - MainThread - Writing coverage report...
+------------------------------------------------------------------------------
+                           GCC Code Coverage Report
+Directory: .
+------------------------------------------------------------------------------
+File                                       Lines    Exec  Cover   Missing
+------------------------------------------------------------------------------
+AlpacaCore/src/core/util/atomic_file.cpp      52      52   100%
+AlpacaCore/src/vendors/openweather/openweather_catalog.cpp
+                                              16      16   100%
+AlpacaCore/src/vendors/openweather/openweather_fields.h
+                                               4       4   100%
+AlpacaCore/src/vendors/openweather/openweather_observingconditions_driver.cpp
+                                             339     339   100%
+AlpacaCore/src/vendors/openweather/openweather_schema.cpp
+                                               8       8   100%
+AlpacaHTTP/src/http/secret_store.cpp          96      96   100%
+AlpacaHTTP/src/http/secret_store.h             1       1   100%
+------------------------------------------------------------------------------
+TOTAL                                        516     516   100%
+------------------------------------------------------------------------------
+Wrote AlpacaHTTP/build-cov/coverage.txt and AlpacaHTTP/build-cov/coverage.json

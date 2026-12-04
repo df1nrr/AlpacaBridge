@@ -1,0 +1,20 @@
+------------------------------------------------------------------------------
+                           GCC Code Coverage Report
+Directory: .
+------------------------------------------------------------------------------
+File                                       Lines    Exec  Cover   Missing
+------------------------------------------------------------------------------
+AlpacaCore/src/core/util/atomic_file.cpp      52      52   100%
+AlpacaCore/src/vendors/openweather/openweather_catalog.cpp
+                                              16      16   100%
+AlpacaCore/src/vendors/openweather/openweather_fields.h
+                                               4       4   100%
+AlpacaCore/src/vendors/openweather/openweather_observingconditions_driver.cpp
+                                             339     339   100%
+AlpacaCore/src/vendors/openweather/openweather_schema.cpp
+                                               8       8   100%
+AlpacaHTTP/src/http/secret_store.cpp          96      96   100%
+AlpacaHTTP/src/http/secret_store.h             1       1   100%
+------------------------------------------------------------------------------
+TOTAL                                        516     516   100%
+------------------------------------------------------------------------------

@@ -1,0 +1,3 @@
+source: coverage 42ef926dd44846c06e199475a6eed7ecfc9018db
+run: https://github.com/df1nrr/AlpacaBridge/actions/runs/47383901344
+job status: success
