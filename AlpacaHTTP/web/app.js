@@ -3078,6 +3078,8 @@ document.getElementById('vendor').addEventListener('change', function() {
     
     if (vendor === 'astroasis') {
         document.getElementById('astroasis-config').style.display = 'block';
+    } else if (vendor === 'primalucelab') {
+        document.getElementById('primalucelab-config').style.display = 'block';
     } else if (vendor === 'deepskydad') {
         document.getElementById('deepskydad-config').style.display = 'block';
     } else if (vendor === 'simulator') {
@@ -4923,6 +4925,15 @@ document.getElementById('device-form').addEventListener('submit', async function
             deviceData.maxWindGust = asNumber('allskySafetyMaxGust', 15);
             deviceData.maxHumidity = asNumber('allskySafetyMaxHumidity', 95);
             deviceData.holdOffMinutes = asNumber('allskySafetyHoldOff', 15);
+        }
+    } else if (deviceData.vendor === 'primalucelab') {
+        const primalucelabConnType = document.getElementById('primalucelab-connection-type');
+        deviceData.connectionType = primalucelabConnType ? primalucelabConnType.value : 'auto';
+        if (deviceData.connectionType === 'serial') {
+            deviceData.portPath = (formData.get('primalucelabPortPath') || '').trim();
+        } else {
+            const focuserIndex = readOptionalNumber(formData, 'primalucelabFocuserIndex');
+            deviceData.focuserIndex = focuserIndex !== null ? focuserIndex : 0;
         }
     } else if (deviceData.vendor === 'astroasis') {
         const astroasisHidPath = (formData.get('astroasisHidPath') || '').trim();

@@ -1,0 +1,3 @@
+### Added
+
+- **PrimaLuceLab SESTO SENSO 3 / ESATTO focuser** (AlpacaCore, new vendor `primalucelab`): a Focuser driver for the PrimaLuceLab SESTO SENSO 3 (also SC and LS), ESATTO 2"/3"/4" and LP, and SESTO SENSO 2 over their USB port (115200 8N1), speaking the JSON protocol of INDI's `primalucacommandset`. Absolute moves (GOTO on the SESTO SENSO 3, MOVE_ABS on the others) clamped to the calibrated travel, Halt, position and motion served from a 500 ms state poll, and the external probe or motor temperature. Configured with an explicit port or auto-detect by focuser index in the web UI. Not yet validated with ConformU on hardware.
