@@ -86,7 +86,6 @@
                         <option value="ifr">iOptron iFR</option>
                         <option value="playerone">Player One</option>
                         <option value="onstep">OnStep</option>
-                        <option value="primalucelab">PrimaLuceLab</option>
                         <option value="qhy">QHY</option>
                         <option value="scopedome">ScopeDome</option>
                         <option value="simulator">Simulator</option>
@@ -331,35 +330,6 @@
                             <label for="allsky-safety-hold-off">Hold-off before safe (minutes):</label>
                             <input type="number" id="allsky-safety-hold-off" name="allskySafetyHoldOff" data-config-key="holdOffMinutes" value="15" min="0" max="240" step="1">
                         </div>
-                    </div>
-                </div>
-
-                <!-- PrimaLuceLab SESTO SENSO 3 / ESATTO focuser -->
-                <div id="primalucelab-config" data-vendor="primalucelab" data-device-type="focuser" class="vendor-config" style="display: none;">
-                    <h3>PrimaLuceLab Focuser (SESTO SENSO 3, ESATTO)</h3>
-                    <p><small>SESTO SENSO 3 (also SC and LS), ESATTO 2"/3"/4" and LP, SESTO SENSO 2, over USB at 115200 baud.
-                       Protocol from the INDI PrimaLuceLab drivers. Calibrate the focuser in the PrimaLuceLab app first;
-                       an uncalibrated focuser is refused at connect.</small></p>
-
-                    <div class="form-group">
-                        <label for="primalucelab-connection-type">Connection Type:</label>
-                        <select id="primalucelab-connection-type" name="primalucelabConnectionType" data-config-key="connectionType">
-                            <option value="auto" selected>Auto-detect</option>
-                            <option value="serial">Serial (USB) - manual port (recommended)</option>
-                        </select>
-                        <small>Auto-detect only finds ports whose USB name mentions PrimaLuceLab, SESTO or ESATTO; if it finds nothing, choose Serial.</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="primalucelab-focuser-index">Focuser Index:</label>
-                        <input type="number" id="primalucelab-focuser-index" name="primalucelabFocuserIndex" data-config-key="focuserIndex" value="0" min="0">
-                        <small>0-based index if several PrimaLuceLab focusers are detected. Usually 0.</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="primalucelab-port-path">Serial Port:</label>
-                        <input type="text" id="primalucelab-port-path" name="primalucelabPortPath" data-config-key="portPath" placeholder="/dev/ttyACM0">
-                        <small>The focuser appears as /dev/ttyACM0 (or a /dev/serial/by-id/... path).</small>
                     </div>
                 </div>
 

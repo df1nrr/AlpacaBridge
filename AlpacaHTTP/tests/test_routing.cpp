@@ -4031,44 +4031,6 @@ int main() {
     }
 #endif
 
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-    {
-        // case: primalucelab focuser serial port survives the config round-trip
-        // primalucelab / focuser: connectionType and portPath persist through
-        // sanitize_device_config, and the factory builds the driver with no hardware.
-        const auto cfg = roundtrip_config(router,
-                                          {{"vendor", "primalucelab"},
-                                           {"deviceType", "focuser"},
-                                           {"deviceNumber", 9781},
-                                           {"connectionType", "serial"},
-                                           {"portPath", "/dev/ttyACM4"}},
-                                          "Focuser", 9781);
-        EXPECT(cfg.is_object() && !cfg.empty());
-        EXPECT(cfg.value("connectionType", "") == "serial");
-        EXPECT(cfg.value("portPath", "") == "/dev/ttyACM4");
-        const auto name = route_request(router, "GET", "/api/v1/focuser/9781/name");
-        EXPECT(name.status_code() == 200);
-        EXPECT(nlohmann::json::parse(name.body(), nullptr, false).value("Value", "") == "PrimaLuceLab Focuser");
-        remove_device(router, "primalucelab", "focuser", 9781);
-    }
-    {
-        // case: primalucelab focuser focuserIndex survives the config round-trip
-        // primalucelab / focuser, auto-detect form: the by-index factory scans at
-        // connect, so the entry registers with no focuser attached and focuserIndex survives.
-        const auto cfg = roundtrip_config(router,
-                                          {{"vendor", "primalucelab"},
-                                           {"deviceType", "focuser"},
-                                           {"deviceNumber", 9782},
-                                           {"connectionType", "auto"},
-                                           {"focuserIndex", 2}},
-                                          "Focuser", 9782);
-        EXPECT(cfg.is_object() && !cfg.empty());
-        EXPECT(cfg.value("connectionType", "") == "auto");
-        EXPECT(cfg.value("focuserIndex", -1) == 2);
-        remove_device(router, "primalucelab", "focuser", 9782);
-    }
-#endif
-
 #ifdef ALPACACORE_ENABLE_ASTROASIS
     {
         // astroasis / focuser — explicit hidPath persists through
@@ -9113,7 +9075,7 @@ int main() {
         std::ifstream fixture_in(fixture_path);
         EXPECT(fixture_in.good());
         nlohmann::json fixture = nlohmann::json::parse(fixture_in, nullptr, false);
-        EXPECT(!fixture.is_discarded() && fixture.is_array() && fixture.size() == 50);
+        EXPECT(!fixture.is_discarded() && fixture.is_array() && fixture.size() == 49);
         // The fixture is written for the all-vendors build. `available` is the
         // one value that depends on the build (true with the vendor on, false
         // with ALPACACORE_ENABLE_<VENDOR>=OFF), so it is set from this build
@@ -9289,13 +9251,6 @@ int main() {
             }
             if (entry.value("vendor", "") == "openweather") {
 #ifdef ALPACACORE_ENABLE_OPENWEATHER
-                entry["available"] = true;
-#else
-                entry["available"] = false;
-#endif
-            }
-            if (entry.value("vendor", "") == "primalucelab") {
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
                 entry["available"] = true;
 #else
                 entry["available"] = false;

@@ -360,18 +360,6 @@
     ]
   },
   {
-    "vendor": "primalucelab",
-    "deviceType": "focuser",
-    "displayName": "PrimaLuceLab Focuser (SESTO SENSO 3, ESATTO)",
-    "available": true,
-    "buildOption": "ALPACACORE_ENABLE_PRIMALUCELAB",
-    "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
-    ]
-  },
-  {
     "vendor": "qhy",
     "deviceType": "camera",
     "displayName": "QHY Camera",

@@ -126,9 +126,6 @@
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #include <alpacacore/vendor/astroasis/astroasis_focuser_driver.h>
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-#include <alpacacore/vendor/primalucelab/primalucelab_focuser_driver.h>
-#endif
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
 #include <alpacacore/vendor/deepskydad/deepskydad_covercalibrator_driver.h>
 #endif
@@ -859,20 +856,6 @@ inline ContractEntry contract_entry_deepskydad_covercalibrator() {
 }
 #endif
 
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-inline ContractEntry contract_entry_primalucelab_focuser() {
-    return with_clamping_focuser(
-        make_entry(
-            "primalucelab_focuser", "primalucelab", "focuser", DeviceType::Focuser,
-            [](int n) -> std::unique_ptr<AlpacaDriver> {
-                return vendor::primalucelab::create_primalucelab_focuser(n, "/dev/ttyACM0");
-            },
-            kSrcAgents),
-        "PrimaLuceLabFocuserDriver::move() clamps a position outside 0..max to the range (ConformU requires "
-        "clamping)");
-}
-#endif
-
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 inline ContractEntry contract_entry_astroasis_focuser() {
     return with_clamping_focuser(
@@ -1009,11 +992,6 @@ inline ContractEntry contract_entry_astroasis_focuser() {
 #else
 #define CS_ASTROASIS(X)
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-#define CS_PRIMALUCELAB(X) X(primalucelab_focuser)
-#else
-#define CS_PRIMALUCELAB(X)
-#endif
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
 #define CS_DEEPSKYDAD(X) X(deepskydad_covercalibrator)
 #else
@@ -1062,7 +1040,6 @@ inline ContractEntry contract_entry_astroasis_focuser() {
     CS_ALTAIR(X) \
     CS_WANDERERASTRO(X) \
     CS_ASTROASIS(X) \
-    CS_PRIMALUCELAB(X) \
     CS_DEEPSKYDAD(X) \
     CS_SIMULATOR(X) \
     CS_SCOPEDOME(X) \
@@ -1128,7 +1105,6 @@ inline constexpr FakeRosterRow kFakeConnectableRoster[] = {
     {"deepskydad", "covercalibrator", "fake_deepskydad_flatpanel.h"},
     {"scopedome", "dome", "fake_scopedome_card.h"},
     {"gemini", "focuser", "fake_gemini_focuser.h"},
-    {"primalucelab", "focuser", "fake_primalucelab_focuser.h"},
     {"gemini", "covercalibrator", "fake_gemini_flatpanel.h"},  // Pro firmware only: gemini_covercalibrator_pro
     {"gemini", "switch", "fake_gemini_pdh.h"},
     {"qhy", "camera", "fake_qhy_sdk.h"},
@@ -1177,7 +1153,6 @@ inline constexpr SnapshotAdopterRow kSnapshotAdopterRoster[] = {
     {"deepskydad_covercalibrator", "deepskydad",
      "AlpacaCore/src/vendors/deepskydad/deepskydad_covercalibrator_driver.cpp"},
     {"scopedome_dome", "scopedome", "AlpacaCore/src/vendors/scopedome/scopedome_dome_driver.cpp"},
-    {"primalucelab_focuser", "primalucelab", "AlpacaCore/src/vendors/primalucelab/primalucelab_focuser_driver.cpp"},
 };
 
 }  // namespace alpacacore::test::contract

@@ -136,11 +136,6 @@
 
 #include "fake_scopedome_card.h"
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-#include <alpacacore/vendor/primalucelab/primalucelab_focuser_driver.h>
-
-#include "fake_primalucelab_focuser.h"
-#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #include <alpacacore/vendor/astroasis/astroasis_focuser_driver.h>
 
@@ -1920,35 +1915,6 @@ Tier2Host tier2_host_astroasis_focuser() {
 }
 #endif
 
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-Tier2Host tier2_host_primalucelab_focuser() {
-    Tier2Host h{"primalucelab_focuser",
-                "primalucelab",
-                "focuser",
-                "fake_primalucelab_focuser.h",
-                DeviceType::Focuser,
-                "primalucelab_focuser",
-                {},
-                true,
-                {},
-                ""};
-    h.connectable = [](bool hold) {
-        auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLabFocuser>();
-        if (hold) fake->set_reply_delay(kHoldDelay);
-        return host_over(fake,
-                         [](const alpacacore::test::FakePrimaLuceLabFocuser& f) -> std::unique_ptr<AlpacaDriver> {
-                             return alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, f.slave_path());
-                         });
-    };
-    h.failing = []() {
-        Hosted hosted;
-        hosted.driver = alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, kAbsentPort);
-        return hosted;
-    };
-    return h;
-}
-#endif
-
 #ifdef ALPACACORE_ENABLE_GEMINI
 // FakeGeminiFocuser over a pty; its handshake delay is the hold knob that makes Connecting
 // deterministic (recipe of test_gemini_focuser.cpp).
@@ -2551,11 +2517,6 @@ Tier2Host tier2_host_wandererastro_switch() {
 #else
 #define CS2_ASTROASIS(X)
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-#define CS2_PRIMALUCELAB(X) X(primalucelab_focuser, NPR)
-#else
-#define CS2_PRIMALUCELAB(X)
-#endif
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
 #define CS2_DEEPSKYDAD(X) X(deepskydad_covercalibrator, PRB)
 #else
@@ -2614,7 +2575,6 @@ Tier2Host tier2_host_wandererastro_switch() {
     CS2_SKYWATCHER(X) \
     CS2_IOPTRON(X) \
     CS2_ASTROASIS(X) \
-    CS2_PRIMALUCELAB(X) \
     CS2_DEEPSKYDAD(X) \
     CS2_SCOPEDOME(X) \
     CS2_GEMINI(X) \
@@ -3902,9 +3862,6 @@ TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contra
 #ifdef ALPACACORE_ENABLE_ASTROASIS
     CS2_ENABLED("astroasis")
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-    CS2_ENABLED("primalucelab")
-#endif
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
     CS2_ENABLED("deepskydad")
 #endif
@@ -4141,9 +4098,6 @@ TEST_CASE("Contract sweep - registry is not vacuous", "[contract][contract-sweep
 #endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
     CS_EXPECT_VENDOR("ASTROASIS", "astroasis");
-#endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-    CS_EXPECT_VENDOR("PRIMALUCELAB", "primalucelab");
 #endif
 #ifdef ALPACACORE_ENABLE_GPHOTO
     CS_EXPECT_VENDOR("GPHOTO", "gphoto");
@@ -4669,21 +4623,6 @@ std::unique_ptr<SnapshotRig> snapshot_rig_deepskydad_covercalibrator() {
 }
 #endif
 
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-// Recipe of test_primalucelab_focuser.cpp: a muted focuser holds the frame (each poll waits out its reply timeout).
-std::unique_ptr<SnapshotRig> snapshot_rig_primalucelab_focuser() {
-    auto rig_owner = std::make_unique<SnapshotRig>();
-    SnapshotRig& rig = *rig_owner;
-    auto fake = std::make_shared<alpacacore::test::FakePrimaLuceLabFocuser>();
-    rig.fake = fake;
-    rig.driver = alpacacore::vendor::primalucelab::create_primalucelab_focuser(0, fake->slave_path(), *rig.clock);
-    rig.driver->set_connected(true);
-    rig.await_poll();
-    rig.hold_frame = [fake] { fake->set_muted(true); };
-    return rig_owner;
-}
-#endif
-
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 // Recipe of test_astroasis_focuser.cpp: the HID fake with its reads timing out ("dead") holds the frame.
 std::unique_ptr<SnapshotRig> snapshot_rig_astroasis_focuser() {
@@ -4786,11 +4725,6 @@ std::unique_ptr<SnapshotRig> snapshot_rig_zwo_telescope() {
 #else
 #define CS3_ASTROASIS(X)
 #endif
-#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
-#define CS3_PRIMALUCELAB(X) X(primalucelab_focuser, snapshot_focuser_getters())
-#else
-#define CS3_PRIMALUCELAB(X)
-#endif
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
 #define CS3_DEEPSKYDAD(X) X(deepskydad_covercalibrator, snapshot_covercalibrator_getters())
 #else
@@ -4803,7 +4737,7 @@ std::unique_ptr<SnapshotRig> snapshot_rig_zwo_telescope() {
 #endif
 #define CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(X) \
     CS3_ZWO(X) CS3_SKYWATCHER(X) CS3_CELESTRON(X) CS3_BISQUE(X) CS3_SYNSCAN(X) CS3_ONSTEP(X) CS3_GEMINI(X) CS3_QHY(X) \
-        CS3_ASTROASIS(X) CS3_PRIMALUCELAB(X) CS3_DEEPSKYDAD(X) CS3_SCOPEDOME(X)
+        CS3_ASTROASIS(X) CS3_DEEPSKYDAD(X) CS3_SCOPEDOME(X)
 // clang-format on
 
 // Every getter must answer on the live link first: a getter that throws here is a setup defect of the hook,
