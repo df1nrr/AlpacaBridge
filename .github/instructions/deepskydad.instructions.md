@@ -18,6 +18,21 @@ flap angle (270 closed, 0 open), `[GLBR]`/`[SLBRnnnn]` the brightness (0..4096),
 - Cover, light and brightness are served from a `util::PolledState` (four exchanges every 500 ms); a getter never
   touches the port. Commands run on the caller under `command_mutex_` (an I/O-level lock, before `mutex_`), each a
   short exchange: `[SMOV]` answers at once and the move is followed by the poll.
+- Served state per getter ([decision 0010](../../docs/decisions/0010-snapshot-served-state.md) rule 6). A frame is
+  stale once it is older than 1 s (two poll periods); stale alone never refuses. Three failed polls in a row latch a
+  fault; the next good poll clears it. A fault that stands for `util::kLinkStalenessBound`, or a pulled cable at
+  once, loses the link ([decision 0009](../../docs/decisions/0009-link-loss-and-relink-policy.md)).
+  - `CoverState` (and `CoverMoving`, which is `CoverState == Moving`): a stale frame is served as the last flap
+    reading. During a commanded move only a frame measured after the command can end it, so a stale frame keeps
+    `Moving` (the 90 s bound still applies). A latched fault reads `Unknown`; a lost link throws `NotConnected`.
+  - `CalibratorState`: served from the driver's own last `CalibratorOn`/`CalibratorOff`, seeded from `[GLON]` at
+    connect; the poll frame only gates it. A stale frame changes nothing. A latched fault reads `Unknown`; a lost
+    link throws `NotConnected`.
+  - `Brightness`: served from the last commanded level (0 while the calibrator is Off), seeded from `[GLBR]` at
+    connect. A stale frame changes nothing. A latched fault throws `DriverException` (a number cannot say
+    "unknown", issue #237); a lost link throws `NotConnected`.
+  - The calibrator is synchronous, so its state is the driver's own: a light switched outside the driver during a
+    session (the vendor's app, the panel's button) is not reflected until the next connect.
 - CoverState after Open/Close: `Moving` until a poll measured after the command shows the motor stopped at the wanted
   end. A stop elsewhere after the 3 s start grace, or a move still running after 90 s, is a failed move and reads
   `Error` until the next cover command or a reconnect (the ASCOM async FAQ). The FP2 flap takes 11 s each way on
@@ -26,6 +41,9 @@ flap angle (270 closed, 0 open), `[GLBR]`/`[SLBRnnnn]` the brightness (0..4096),
   stops reporting the move; CoverState then reads the panel's own end, or `Unknown` part-way.
 - `CalibratorOn(0)` is `Ready` at zero brightness and sends `[SLON0]` (the panel is dark) rather than an `[SLBR0000]`
   the firmware may refuse. Brightness reads 0 while the calibrator is Off.
+- The Name is `Deep Sky Dad Flat Panel` until a `[GFRM]` reply names the model, then `Deep Sky Dad FP2` or
+  `Deep Sky Dad FP1` ([decision 0024](../../docs/decisions/0024-device-names.md) rule 1); the model stays known after a
+  disconnect.
 - Auto-detect only probes ports whose USB descriptor names Deep Sky Dad (`deepskydad_flatpanel_usb_tokens()`); the
   panel's VID:PID is unconfirmed, so the web form recommends an explicit port.
 - The heater (`[GHTT]`, `[GHTM]`, `[SHTMn]`) is not exposed: CoverCalibrator has no member for it.

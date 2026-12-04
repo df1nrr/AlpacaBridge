@@ -82,7 +82,9 @@ public:
 
     int get_device_number() const override { return device_number_; }
 
+    // Decision 0024 rule 1: the brand and the product family until a [GFRM] reply has named the model.
     std::string get_name() const override {
+        if (!model_known_.load()) return "Deep Sky Dad Flat Panel";
         return protocol_.model() == FlatPanelModel::FP1 ? "Deep Sky Dad FP1" : "Deep Sky Dad FP2";
     }
 
@@ -152,6 +154,7 @@ public:
                 }
                 try {
                     firmware = protocol_.connect(cfg);
+                    model_known_.store(true);  // the [GFRM] reply named the model
                 } catch (const AlpacaException& e) {
                     // Only a vanished node or a port another connected device now holds re-scans.
                     if (util::serial_endpoint_stale(cfg.serial_port)) {
@@ -417,6 +420,7 @@ private:
     util::ConnectionResolver<FlatPanelConnectionConfig> resolver_;
     bool resolved_ = false;
     std::atomic<bool> connected_{false};
+    std::atomic<bool> model_known_{false};  // set once a handshake has read the model; kept across a disconnect
     DeepSkyDadFlatPanelProtocolWrapper protocol_;
 
     // Lock order: transition_mutex_ -> command_mutex_ (an I/O-level lock: the command's wire

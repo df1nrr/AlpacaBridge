@@ -261,7 +261,7 @@ The Remote Alpaca vendor (`remotealpaca`, issue #1753) serves the CoverCalibrato
 - **Protocol**: from INDI's open-source `deepskydad_fp` driver (`indilib/indi`, `drivers/auxiliary/deepskydad_fp.cpp`). Commands are `[XXXX]` and replies are framed `(...)`; `[GFRM]` identifies the panel (`DeepSkyDad.FP2`).
 - **Connection**: native USB CDC port (`/dev/ttyACM*`), 115200 8N1. An explicit port is recommended; auto-detect probes only ports whose USB descriptor names Deep Sky Dad.
 - **Cover**: `OpenCover`/`CloseCover` start the flap and return at once; `CoverState` reads `Moving` until a poll shows the flap stopped at the wanted end (11 s each way on the FP2). A flap that stops part-way or is still moving after 90 s reads `Error` until the next cover command. `HaltCover` has no hardware equivalent (the protocol has no stop command): it stops the driver reporting the move.
-- **Calibrator**: brightness 0-4096; `CalibratorOn`/`CalibratorOff` are synchronous and read `Ready` when they return.
+- **Calibrator**: brightness 0-4096; `CalibratorOn` and `CalibratorOff` are synchronous: `CalibratorState` reads `Ready` when `CalibratorOn` returns and `Off` when `CalibratorOff` returns.
 - **Tested model**: Deep Sky Dad FP2 on Linux arm64 (Raspberry Pi, Debian 13). The FP1 code path is from INDI and not run on hardware.
 - **ConformU**: 4.6.0 — 0 errors, 0 issues, 0 timing issues. Start ConformU with the flap closed: from an open flap ConformU 4.5.3 runs `HaltCover` before it has classified the cover as asynchronous and reports a spurious issue.
 

@@ -90,7 +90,7 @@ TEST_CASE("Deep Sky Dad CoverCalibrator Driver - Defaults", "[deepskydad][coverc
     REQUIRE(driver->get_device_type() == alpacacore::DeviceType::CoverCalibrator);
     REQUIRE(driver->get_device_number() == 0);
     REQUIRE(driver->get_connected() == false);
-    CHECK(driver->get_name() == "Deep Sky Dad FP2");
+    CHECK(driver->get_name() == "Deep Sky Dad Flat Panel");  // no [GFRM] reply has named the model yet
     CHECK(driver->get_connecting() == false);
     CHECK(driver->get_device_firmware() == std::nullopt);
     // MaxBrightness is a property: disconnected it refuses, the value is read connected.
@@ -169,6 +169,7 @@ TEST_CASE("Deep Sky Dad CoverCalibrator Driver - State machine", "[deepskydad][c
     Rig rig;
     REQUIRE(rig.connect());
     CHECK(rig.driver->get_connected());
+    CHECK(rig.driver->get_name() == "Deep Sky Dad FP2");  // the [GFRM] reply named the model
     CHECK(rig.driver->get_cover_state() == CoverState::Closed);
     CHECK_FALSE(rig.driver->get_cover_moving());
     CHECK(rig.driver->get_calibrator_state() == CalibratorState::Off);
@@ -181,6 +182,7 @@ TEST_CASE("Deep Sky Dad CoverCalibrator Driver - State machine", "[deepskydad][c
     rig.driver->set_connected(false);
     CHECK_FALSE(rig.driver->get_connected());
     CHECK(rig.driver->get_device_firmware() == std::nullopt);
+    CHECK(rig.driver->get_name() == "Deep Sky Dad FP2");  // the model stays known after a disconnect
 }
 
 TEST_CASE("Deep Sky Dad CoverCalibrator Driver - Open and close the flap", "[deepskydad][covercalibrator][fake]") {
