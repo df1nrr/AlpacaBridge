@@ -2,7 +2,7 @@
 
 <img src="docs/image/ab.png" alt="AlpacaBridge logo" width="420">
 
-## Updated 2026-11-30
+## Updated 2026-12-03
 This document lists all hardware vendors and device types that are verified to work with AlpacaBridge.
 
 ## Contents
@@ -31,7 +31,7 @@ This document lists all hardware vendors and device types that are verified to w
   - **USB/Serial**: USB-to-serial adapter or direct serial connection
 
 - **Linux Notes**:
-  - **Debian 13 (Trixie) on arm64**: AlpacaBridge is built and validated on arm64 only (Raspberry Pi 3B+/4/5, Rockchip SBCs, OrangePi, iOptron iMate). All drivers have been tested using Debian 13 on arm64 with ConformU v4.2.1 (original drivers), v4.3.0, v4.4.0, v4.5.0 (see the timing caveat below — treat its timing records as suspect), v4.5.1, v4.5.2-rc.1, v4.5.2, v4.5.3 or v4.6.0-rc.1 (newer drivers). Four reports were instead run from an x86-64 ConformU client over the LAN: Celestron Focus Motor 94155 and 94155-A (Windows 11), and Gemini Astro Automatic FlatPanel v2 and ZWO ASI585MC Pro (Linux Mint 22.3, ConformU 4.5.0). As new ConformU versions are released this will be adjusted.
+  - **Debian 13 (Trixie) on arm64**: AlpacaBridge is built and validated on arm64 only (Raspberry Pi 3B+/4/5, Rockchip SBCs, OrangePi, iOptron iMate). All drivers have been tested using Debian 13 on arm64 with ConformU v4.2.1 (original drivers), v4.3.0, v4.4.0, v4.5.0 (see the timing caveat below — treat its timing records as suspect), v4.5.1, v4.5.2-rc.1, v4.5.2, v4.5.3, v4.6.0-rc.1 or v4.6.0 (newer drivers). Four reports were instead run from an x86-64 ConformU client over the LAN: Celestron Focus Motor 94155 and 94155-A (Windows 11), and Gemini Astro Automatic FlatPanel v2 and ZWO ASI585MC Pro (Linux Mint 22.3, ConformU 4.5.0). As new ConformU versions are released this will be adjusted.
   - **Avoid ConformU 4.5.0 on arm64**: that release was published without `PublishReadyToRun`, causing spurious "OUTSIDE FAST RESPONSE TIME TARGET" failures on the first Camera-device member of each response type (`CameraState`, `CameraXSize`, `SensorType`) — reproducible on this rig with every vendor's camera driver tried (ToupTek and ZWO), not a real regression. Treat **every** 4.5.0 timing record in this file as suspect -- there are a dozen and more, across cameras, wheels, focusers and mounts, so no list here would stay honest. They all predate the JIT cost being understood, and a clean timing result on 4.5.0 is not evidence of a real pass -- it usually means the first-use penalty had already been paid earlier in the same process, and for some member types (the enum-typed mount members) a warm re-run does not clear it at all. Their error and issue counts stand; only the timing verdicts are in doubt, and re-validation on 4.5.1 is what settles one. Fixed upstream in 4.5.1 ([ConformU#31](https://github.com/ASCOMInitiative/ConformU/issues/31)). The project standard is now 4.6.0-rc.1 (build 56430, a GitHub pre-release; its rig runs are recorded here). Its camera run is the ZWO ASI6200MM Pro and its dew heater switch, 2026-11-01, and its telescope run the iOptron HAE29C EQ, 2026-11-04 (USB, 0 errors / 0 issues / 0 timing violations), so the rig check is complete. The previous standard, 4.5.3 (build 56334), had its camera run on the ToupTek ATR2600M and GPCMOS01200KPF, 2026-10-25, and its telescope run on the TeSeek HM-17, 2026-10-25. Install it from the release asset and check its sha256, as `/conformu` does. Reports made with 4.5.3, 4.5.2 (build 56139), 4.5.2-rc.1 (build 56111) and 4.5.1 stay valid.
   - **Kernel 6.12.75-v8-16+ or higher.**: Note: kernel 6.12.75-v8-16+ is required to ensure ZWO EAF/EFW hardware compatibility. Without it, devices besides ZWO may or may not be recognized. Please check the kernel version.
 
@@ -248,6 +248,24 @@ The Remote Alpaca vendor (`remotealpaca`, issue #1753) serves the Camera device 
 ## CoverCalibrator Drivers
 
 The Remote Alpaca vendor (`remotealpaca`, issue #1753) serves the CoverCalibrator device of another Alpaca server through this one. `CoverState`, `CalibratorState` and `Brightness` are the values of the last poll of the other server; an open or close reads `CoverState` `Moving` at once, `CalibratorOn` and `CalibratorOff` read `CalibratorState` `NotReady` until the next poll, and `HaltCover` is sent even while the polls fail. ConformU 4.6.0-rc.1 passes it with no errors, warnings or issues against the ASCOM Alpaca Simulators 0.4.0 through this server on the Raspberry Pi 5 rig (2026-11-30, `AlpacaCore/conformu/Remote Alpaca/OmniSim/OmniSim-covercalibrator-Linux-arm64.txt`); a simulator is not hardware, so it has no row here yet.
+
+### Deep Sky Dad
+
+| Model Series | Connection | Linux<br>(arm64) | Status |
+|--------------|------------|------------------|--------|
+| FP2 | USB | ✓ | [ConformU Validation](AlpacaCore/conformu/DeepSkyDad/FP2/) |
+
+<details>
+<summary><strong>Deep Sky Dad CoverCalibrator Driver Notes</strong></summary>
+
+- **Protocol**: from INDI's open-source `deepskydad_fp` driver (`indilib/indi`, `drivers/auxiliary/deepskydad_fp.cpp`). Commands are `[XXXX]` and replies are framed `(...)`; `[GFRM]` identifies the panel (`DeepSkyDad.FP2`).
+- **Connection**: native USB CDC port (`/dev/ttyACM*`), 115200 8N1. An explicit port is recommended; auto-detect probes only ports whose USB descriptor names Deep Sky Dad.
+- **Cover**: `OpenCover`/`CloseCover` start the flap and return at once; `CoverState` reads `Moving` until a poll shows the flap stopped at the wanted end (11 s each way on the FP2). A flap that stops part-way or is still moving after 90 s reads `Error` until the next cover command. `HaltCover` has no hardware equivalent (the protocol has no stop command): it stops the driver reporting the move.
+- **Calibrator**: brightness 0-4096; `CalibratorOn`/`CalibratorOff` are synchronous and read `Ready` when they return.
+- **Tested model**: Deep Sky Dad FP2 on Linux arm64 (Raspberry Pi, Debian 13). The FP1 code path is from INDI and not run on hardware.
+- **ConformU**: 4.6.0 — 0 errors, 0 issues, 0 timing issues. Start ConformU with the flap closed: from an open flap ConformU 4.5.3 runs `HaltCover` before it has classified the cover as asynchronous and reports a spurious issue.
+
+</details>
 
 ### Gemini
 
