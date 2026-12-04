@@ -123,6 +123,10 @@
 #include <alpacacore/vendor/wandererastro/wandererastro_filterwheel_driver.h>
 #include <alpacacore/vendor/wandererastro/wandererastro_rotator_driver.h>
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#include <alpacacore/vendor/primalucelab/primalucelab_focuser_driver.h>
+#include <alpacacore/vendor/primalucelab/primalucelab_rotator_driver.h>
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #include <alpacacore/vendor/astroasis/astroasis_focuser_driver.h>
 #endif
@@ -856,6 +860,27 @@ inline ContractEntry contract_entry_deepskydad_covercalibrator() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+inline ContractEntry contract_entry_primalucelab_focuser() {
+    return with_clamping_focuser(make_entry(
+                                     "primalucelab_focuser", "primalucelab", "focuser", DeviceType::Focuser,
+                                     [](int n) -> std::unique_ptr<AlpacaDriver> {
+                                         return vendor::primalucelab::create_primalucelab_focuser(n, "/dev/ttyUSB0");
+                                     },
+                                     kSrcAgents),
+                                 "primalucelab_focuser_driver.cpp move() clamps a position outside 0..MaxStep to "
+                                 "the range (ConformU requires clamping, #2028)");
+}
+inline ContractEntry contract_entry_primalucelab_rotator() {
+    return make_entry(
+        "primalucelab_rotator", "primalucelab", "rotator", DeviceType::Rotator,
+        [](int n) -> std::unique_ptr<AlpacaDriver> {
+            return vendor::primalucelab::create_primalucelab_rotator(n, "/dev/ttyUSB0");
+        },
+        kSrcAgents);
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 inline ContractEntry contract_entry_astroasis_focuser() {
     return with_clamping_focuser(
@@ -987,6 +1012,11 @@ inline ContractEntry contract_entry_astroasis_focuser() {
 #else
 #define CS_WANDERERASTRO(X)
 #endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#define CS_PRIMALUCELAB(X) X(primalucelab_focuser) X(primalucelab_rotator)
+#else
+#define CS_PRIMALUCELAB(X)
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #define CS_ASTROASIS(X) X(astroasis_focuser)
 #else
@@ -1040,6 +1070,7 @@ inline ContractEntry contract_entry_astroasis_focuser() {
     CS_ALTAIR(X) \
     CS_WANDERERASTRO(X) \
     CS_ASTROASIS(X) \
+    CS_PRIMALUCELAB(X) \
     CS_DEEPSKYDAD(X) \
     CS_SIMULATOR(X) \
     CS_SCOPEDOME(X) \
@@ -1102,6 +1133,8 @@ inline constexpr FakeRosterRow kFakeConnectableRoster[] = {
     {"ioptron", "switch", "fake_ioptron_gpio.h"},
     {"iguider", "camera", "fake_iguider_v4l2.h"},
     {"astroasis", "focuser", "fake_astroasis_hid.h"},
+    {"primalucelab", "focuser", "fake_primalucelab.h"},
+    {"primalucelab", "rotator", "fake_primalucelab.h"},
     {"deepskydad", "covercalibrator", "fake_deepskydad_flatpanel.h"},
     {"scopedome", "dome", "fake_scopedome_card.h"},
     {"gemini", "focuser", "fake_gemini_focuser.h"},
