@@ -1,0 +1,60 @@
+[ 55%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/zwo/zwo_schema.cpp.o
+[ 56%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/ioptron/ioptron_schema.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_schema.cpp:29:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_schema.cpp:22:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 58%] Linking CXX static library libalpacacore_builtins.a
+[ 58%] Built target alpacacore_builtins
+[ 60%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/request.cpp.o
+[ 60%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/response.cpp.o
+[ 62%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/config.cpp.o
+[ 63%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/json_utils.cpp.o
+[ 64%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/catalog_json.cpp.o
+[ 65%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/router.cpp.o
+[ 67%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/camera_routes.cpp.o
+[ 68%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/covercalibrator_routes.cpp.o
+[ 69%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/dome_routes.cpp.o
+[ 70%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/filterwheel_routes.cpp.o
+[ 72%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/focuser_routes.cpp.o
+[ 73%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/observingconditions_routes.cpp.o
+[ 74%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/rotator_routes.cpp.o
+[ 75%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/safetymonitor_routes.cpp.o
+[ 77%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/switch_routes.cpp.o
+[ 78%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/telescope_routes.cpp.o
+[ 79%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/client_connection_ledger.cpp.o
+[ 81%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/device_call.cpp.o
+[ 82%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/management_call.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/src/http/routes/telescope_routes.cpp:16:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/telescope_driver.h: In member function 'virtual std::vector<std::pair<double, double> > alpacacore::TelescopeDriver::get_axis_rate_ranges(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/telescope_driver.h:901:42: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  901 |         return {get_axis_rate_range(axis)};
+      |                                          ^
+[ 83%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/persisted_config_store.cpp.o
+[ 84%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/secret_store.cpp.o
+[ 86%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/image_payload.cpp.o
+[ 87%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/server.cpp.o
+[ 88%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/thread_join.cpp.o
+[ 89%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/logging_adapter.cpp.o
+[ 91%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/error_mapping.cpp.o
+[ 92%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/host_timezone.cpp.o
+[ 93%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/wifi_manager.cpp.o
+[ 94%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/software_update.cpp.o
+[ 96%] Building CXX object CMakeFiles/alpacahttp.dir/src/discovery/discovery.cpp.o
+[ 97%] Linking CXX static library libalpacahttp.a
+[ 97%] Built target alpacahttp
+[ 98%] Building CXX object CMakeFiles/alpacahttp_server.dir/examples/simple_server/main.cpp.o
+[100%] Linking CXX executable alpacahttp_server
+[100%] Built target alpacahttp_server
