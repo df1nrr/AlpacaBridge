@@ -1,0 +1,60 @@
+2026-12-05 00:24:21.909 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:21.909 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:21.909 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.031 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.031 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:22.031 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.172 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.173 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:22.173 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.315 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.315 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:22.315 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.437 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.437 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:22.437 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.579 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.579 [INFO ] [PrimaLuceLab] MOT1 status reads one request a key
+2026-12-05 00:24:22.579 [INFO ] [PrimaLuceLab] ESATTO2 focuser connected on /dev/pts/0 at step 1000 of 60000
+2026-12-05 00:24:22.702 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.703 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:22.703 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:22.844 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.845 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:22.845 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:22.967 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:22.967 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:22.968 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.110 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.110 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.111 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.252 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.252 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.253 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.395 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.395 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.395 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.537 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.538 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.538 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.679 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.680 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.680 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.822 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.822 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.822 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:23.964 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:23.964 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:23.964 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:24.086 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:24.086 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:24.087 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:24.228 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:24.229 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:24.229 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+2026-12-05 00:24:24.370 [INFO ] [PrimaLuceLab] Link open on /dev/pts/0: ESATTO2, firmware 3.05.28, SN ESA01234
+2026-12-05 00:24:24.371 [INFO ] [PrimaLuceLab] MOT2 status reads one request a key
+2026-12-05 00:24:24.371 [INFO ] [PrimaLuceLab] ARCO connected on /dev/pts/0 at 10.000000 deg (ARCO frame)
+===============================================================================
+All tests passed (1714 assertions in 129 test cases)
+
