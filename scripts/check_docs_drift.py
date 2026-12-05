@@ -2074,6 +2074,7 @@ SUPPORTED_HEADING_TO_README_BRAND = {
     "iOptron": "iOptron",
     "OnStep": "OnStep",
     "Player One": "Player One Astronomy",
+    "PrimaLuceLab": "PrimaLuceLab",
     "QHY": "QHY",
     "Sky-Watcher (EQMOD direct)": "Sky-Watcher",
     "Sky-Watcher (SynScan hand controller)": "Sky-Watcher",
