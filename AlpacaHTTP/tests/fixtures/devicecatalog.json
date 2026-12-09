@@ -1,12 +1,301 @@
 [
   {
+    "vendor": "allsky",
+    "deviceType": "observingconditions",
+    "displayName": "Allsky camera (cloud cover)",
+    "available": true,
+    "buildOption": "ALPACACORE_ENABLE_ALLSKY",
+    "fields": [
+      {
+        "key": "imageUrl",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "latitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "longitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "clearSkyStars",
+        "type": "int",
+        "default": 200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 10,
+          "max": 5000
+        }
+      },
+      {
+        "key": "roiCenterX",
+        "type": "double",
+        "default": 0.47,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "roiCenterY",
+        "type": "double",
+        "default": 0.5,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "roiRadius",
+        "type": "double",
+        "default": 0.36,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.05,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "pollIntervalSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 30,
+          "max": 3600
+        }
+      }
+    ]
+  },
+  {
+    "vendor": "allsky",
+    "deviceType": "safetymonitor",
+    "displayName": "Weather safety (OpenWeather + allsky camera)",
+    "available": true,
+    "buildOption": "ALPACACORE_ENABLE_ALLSKY",
+    "fields": [
+      {
+        "key": "apiKey",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "latitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "longitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "imageUrl",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "clearSkyStars",
+        "type": "int",
+        "default": 200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 10,
+          "max": 5000
+        }
+      },
+      {
+        "key": "roiCenterX",
+        "type": "double",
+        "default": 0.47,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "roiCenterY",
+        "type": "double",
+        "default": 0.5,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "roiRadius",
+        "type": "double",
+        "default": 0.36,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.05,
+          "max": 1.0
+        }
+      },
+      {
+        "key": "pollIntervalSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 30,
+          "max": 3600
+        }
+      },
+      {
+        "key": "weatherPollIntervalSeconds",
+        "type": "int",
+        "default": 600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 120,
+          "max": 3600
+        }
+      },
+      {
+        "key": "maxCloudCover",
+        "type": "double",
+        "default": 50.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 100.0
+        }
+      },
+      {
+        "key": "maxWindSpeed",
+        "type": "double",
+        "default": 10.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 60.0
+        }
+      },
+      {
+        "key": "maxWindGust",
+        "type": "double",
+        "default": 15.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 80.0
+        }
+      },
+      {
+        "key": "maxHumidity",
+        "type": "double",
+        "default": 95.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 100.0
+        }
+      },
+      {
+        "key": "holdOffMinutes",
+        "type": "int",
+        "default": 15,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 240
+        }
+      }
+    ]
+  },
+  {
     "vendor": "altair",
     "deviceType": "camera",
     "displayName": "Altair Camera",
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ALTAIR",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -16,8 +305,22 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ASTROASIS",
     "fields": [
-      {"key": "hidPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath"},
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "hidPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath"
+      },
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -27,16 +330,102 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_BISQUE",
     "fields": [
-      {"key": "host", "type": "string", "default": "localhost", "required": false, "secret": false, "role": "Host"},
-      {"key": "tcpPort", "type": "int", "default": 3040, "required": false, "secret": false, "role": "Plain"},
-      {"key": "responseTimeoutMs", "type": "int", "default": 3000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "host",
+        "type": "string",
+        "default": "localhost",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 3040,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 3000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -46,7 +435,14 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_CELESTRON",
     "fields": [
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath"}
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath"
+      }
     ]
   },
   {
@@ -56,8 +452,26 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_CELESTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      }
     ]
   },
   {
@@ -67,24 +481,204 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_CELESTRON",
     "fields": [
-      {"key": "protocol", "type": "string", "default": "nexstar", "required": false, "secret": false, "role": "Discriminator", "enum": ["nexstar", "cgx-aux"]},
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 2000, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "alignmentMode", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -300.0, "max": 10000.0}},
-      {"key": "syncTimeOnConnect", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 0.0}},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 0.0}},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "protocol", "value": "nexstar"}},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}, "appliesWhen": {"key": "protocol", "value": "nexstar"}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "protocol",
+        "type": "string",
+        "default": "nexstar",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator",
+        "enum": [
+          "nexstar",
+          "cgx-aux"
+        ]
+      },
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 2000,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "alignmentMode",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -300.0,
+          "max": 10000.0
+        }
+      },
+      {
+        "key": "syncTimeOnConnect",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0
+        }
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0
+        }
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "protocol",
+          "value": "nexstar"
+        }
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        },
+        "appliesWhen": {
+          "key": "protocol",
+          "value": "nexstar"
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -94,9 +688,34 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_DEEPSKYDAD",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "panelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "panelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -106,11 +725,54 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_GEMINI",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "flatPanelModel", "type": "string", "default": "lite", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "panelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "flatPanelModel",
+        "type": "string",
+        "default": "lite",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "panelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -120,10 +782,46 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_GEMINI",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -133,11 +831,54 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_GEMINI",
     "fields": [
-      {"key": "switchType", "type": "string", "default": "pdh-adv3", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 19200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "hubIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "switchType",
+        "type": "string",
+        "default": "pdh-adv3",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 19200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "hubIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -147,9 +888,39 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_GPHOTO",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "mirrorLockupSettleMs", "type": "int", "default": 2000, "required": false, "secret": false, "role": "Plain", "range": {"min": 500, "max": 10000}},
-      {"key": "longExposureNR", "type": "string", "default": "camera", "required": false, "secret": false, "role": "Plain", "enum": ["camera", "off", "on"]}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "mirrorLockupSettleMs",
+        "type": "int",
+        "default": 2000,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 500,
+          "max": 10000
+        }
+      },
+      {
+        "key": "longExposureNR",
+        "type": "string",
+        "default": "camera",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "enum": [
+          "camera",
+          "off",
+          "on"
+        ]
+      }
     ]
   },
   {
@@ -160,10 +931,42 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "ifrIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "model", "type": "string", "default": "ifr3", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "ifrIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "model",
+        "type": "string",
+        "default": "ifr3",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -174,10 +977,42 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "ifrIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "model", "type": "string", "default": "ifr3", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "ifrIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "model",
+        "type": "string",
+        "default": "ifr3",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -188,7 +1023,14 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "devicePath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath"}
+      {
+        "key": "devicePath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath"
+      }
     ]
   },
   {
@@ -198,7 +1040,14 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PLAYERONE",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -208,11 +1057,49 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "filterwheelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "model", "type": "string", "default": "iefw15", "required": false, "secret": false, "role": "Plain"},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "filterwheelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "model",
+        "type": "string",
+        "default": "iefw15",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -222,10 +1109,42 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "model", "type": "string", "default": "ieaf", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "model",
+        "type": "string",
+        "default": "ieaf",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -235,13 +1154,60 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "gpioChip", "type": "string", "default": "/dev/gpiochip1", "required": false, "secret": false, "role": "Plain"},
-      {"key": "pwmFrequencyHz", "type": "int", "default": 50, "required": false, "secret": false, "role": "Plain"},
-      {"key": "ports", "type": "recordList", "required": false, "secret": false, "role": "Plain", "fields": [
-        {"key": "name", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-        {"key": "pwm", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"}
-        ]},
-      {"key": "powerOnState", "type": "string", "default": "leave", "required": false, "secret": false, "role": "Plain", "enum": ["leave", "restore", "off"]}
+      {
+        "key": "gpioChip",
+        "type": "string",
+        "default": "/dev/gpiochip1",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pwmFrequencyHz",
+        "type": "int",
+        "default": 50,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "ports",
+        "type": "recordList",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "fields": [
+          {
+            "key": "name",
+            "type": "string",
+            "default": "",
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          },
+          {
+            "key": "pwm",
+            "type": "bool",
+            "default": false,
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          }
+        ]
+      },
+      {
+        "key": "powerOnState",
+        "type": "string",
+        "default": "leave",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "enum": [
+          "leave",
+          "restore",
+          "off"
+        ]
+      }
     ]
   },
   {
@@ -251,23 +1217,166 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_IOPTRON",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 115200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 4030, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "syncTimeOnConnect", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "acceptLowAltitudeLimit", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 115200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 4030,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "syncTimeOnConnect",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "acceptLowAltitudeLimit",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -277,9 +1386,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_JACKERY",
     "fields": [
-      {"key": "serialNumber", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"},
-      {"key": "unsafeBelowPercent", "type": "int", "default": 20, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 99}},
-      {"key": "hysteresisPercent", "type": "int", "default": 5, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 20}}
+      {
+        "key": "serialNumber",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      },
+      {
+        "key": "unsafeBelowPercent",
+        "type": "int",
+        "default": 20,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 99
+        }
+      },
+      {
+        "key": "hysteresisPercent",
+        "type": "int",
+        "default": 5,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 20
+        }
+      }
     ]
   },
   {
@@ -289,7 +1427,14 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_JACKERY",
     "fields": [
-      {"key": "serialNumber", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"}
+      {
+        "key": "serialNumber",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      }
     ]
   },
   {
@@ -299,14 +1444,90 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ONSTEP",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 9998, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focuserNumber", "type": "int", "default": 1, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 6}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 9998,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focuserNumber",
+        "type": "int",
+        "default": 1,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 6
+        }
+      }
     ]
   },
   {
@@ -316,13 +1537,78 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ONSTEP",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 9998, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 9998,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -332,13 +1618,78 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ONSTEP",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 9998, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 9998,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -348,22 +1699,166 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ONSTEP",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 9998, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "syncTimeOnConnect", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 9998,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "syncTimeOnConnect",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -373,11 +1868,62 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_OPENWEATHER",
     "fields": [
-      {"key": "apiKey", "type": "string", "default": "", "required": true, "secret": true, "role": "Secret"},
-      {"key": "latitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "longitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "pollIntervalSeconds", "type": "int", "default": 600, "required": false, "secret": false, "role": "Plain", "range": {"min": 120, "max": 3600}},
-      {"key": "timeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 60000}}
+      {
+        "key": "apiKey",
+        "type": "string",
+        "default": "",
+        "required": true,
+        "secret": true,
+        "role": "Secret"
+      },
+      {
+        "key": "latitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "longitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "pollIntervalSeconds",
+        "type": "int",
+        "default": 600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 120,
+          "max": 3600
+        }
+      },
+      {
+        "key": "timeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 60000
+        }
+      }
     ]
   },
   {
@@ -388,7 +1934,18 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PLAYERONE",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": 0, "max": 2147483647}}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": 0,
+          "max": 2147483647
+        }
+      }
     ]
   },
   {
@@ -399,8 +1956,25 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PLAYERONE",
     "fields": [
-      {"key": "filterwheelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": 0, "max": 2147483647}},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "filterwheelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": 0,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -411,8 +1985,26 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PLAYERONE",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": -1, "max": 2147483647}},
-      {"key": "serialNumber", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "serialNumber",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -422,10 +2014,46 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PRIMALUCELAB",
     "fields": [
-      {"key": "primaluceCoverModel", "type": "string", "default": "alto", "required": false, "secret": false, "role": "Discriminator", "enum": ["alto", "giotto"]},
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "primaluceIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "primaluceCoverModel",
+        "type": "string",
+        "default": "alto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator",
+        "enum": [
+          "alto",
+          "giotto"
+        ]
+      },
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "primaluceIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -435,9 +2063,34 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PRIMALUCELAB",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "primaluceIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "primaluceIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -447,9 +2100,34 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PRIMALUCELAB",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "primaluceIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "primaluceIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -459,9 +2137,34 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_PRIMALUCELAB",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "primaluceIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "primaluceIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -471,8 +2174,22 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_QHY",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "cameraId", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "cameraId",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      }
     ]
   },
   {
@@ -482,13 +2199,73 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_QHY",
     "fields": [
-      {"key": "wheelType", "type": "string", "default": "integrated", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator", "appliesWhen": {"key": "wheelType", "value": "cfw3-usb"}},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "filterwheelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "appliesWhen": {"key": "wheelType", "value": "cfw3-usb"}},
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "cameraId", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "wheelType",
+        "type": "string",
+        "default": "integrated",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator",
+        "appliesWhen": {
+          "key": "wheelType",
+          "value": "cfw3-usb"
+        }
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "filterwheelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "appliesWhen": {
+          "key": "wheelType",
+          "value": "cfw3-usb"
+        }
+      },
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "cameraId",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -498,16 +2275,110 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_QHY",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "maxStep", "type": "int", "default": 64000, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 2000000}},
-      {"key": "reverse", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "speed", "type": "int", "default": 1, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 8}},
-      {"key": "holdForce", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "holdIhold", "type": "int", "default": 4, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 16}},
-      {"key": "holdIrun", "type": "int", "default": 8, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 30}},
-      {"key": "temperatureSource", "type": "string", "default": "external", "required": false, "secret": false, "role": "Plain", "enum": ["external", "chip"]}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "maxStep",
+        "type": "int",
+        "default": 64000,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 2000000
+        }
+      },
+      {
+        "key": "reverse",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "speed",
+        "type": "int",
+        "default": 1,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 8
+        }
+      },
+      {
+        "key": "holdForce",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "holdIhold",
+        "type": "int",
+        "default": 4,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 16
+        }
+      },
+      {
+        "key": "holdIrun",
+        "type": "int",
+        "default": 8,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 30
+        }
+      },
+      {
+        "key": "temperatureSource",
+        "type": "string",
+        "default": "external",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "enum": [
+          "external",
+          "chip"
+        ]
+      }
     ]
   },
   {
@@ -518,10 +2389,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -532,10 +2431,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -546,10 +2473,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -560,10 +2515,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -574,10 +2557,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -588,10 +2599,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -602,10 +2641,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -616,10 +2683,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -630,10 +2725,38 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -644,10 +2767,160 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_REMOTEALPACA",
     "fields": [
-      {"key": "upstreamHost", "type": "string", "default": "", "required": false, "secret": false, "role": "Host"},
-      {"key": "upstreamPort", "type": "int", "default": 32323, "required": false, "secret": false, "role": "Plain"},
-      {"key": "upstreamDeviceNumber", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollPeriodSeconds", "type": "int", "default": 2, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "upstreamHost",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host"
+      },
+      {
+        "key": "upstreamPort",
+        "type": "int",
+        "default": 32323,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "upstreamDeviceNumber",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollPeriodSeconds",
+        "type": "int",
+        "default": 2,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
+    ]
+  },
+  {
+    "vendor": "scopedome",
+    "deviceType": "dome",
+    "displayName": "ScopeDome (USB Card 2.1)",
+    "available": true,
+    "buildOption": "ALPACACORE_ENABLE_SCOPEDOME",
+    "fields": [
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath"
+      },
+      {
+        "key": "homeAzimuth",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 359.99
+        }
+      },
+      {
+        "key": "parkAzimuth",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 359.99
+        }
+      },
+      {
+        "key": "azimuthTolerance",
+        "type": "double",
+        "default": 1.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.1,
+          "max": 10.0
+        }
+      },
+      {
+        "key": "shutterTimeoutSec",
+        "type": "double",
+        "default": 180.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 10.0,
+          "max": 600.0
+        }
+      }
+    ]
+  },
+  {
+    "vendor": "simulator",
+    "deviceType": "dome",
+    "displayName": "Dome Simulator",
+    "available": true,
+    "buildOption": "ALPACACORE_ENABLE_SIMULATOR",
+    "fields": [
+      {
+        "key": "slewRateDegPerSec",
+        "type": "double",
+        "default": 6.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.5,
+          "max": 60.0
+        }
+      },
+      {
+        "key": "shutterTimeSec",
+        "type": "double",
+        "default": 10.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.5,
+          "max": 300.0
+        }
+      },
+      {
+        "key": "homeAzimuth",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 359.99
+        }
+      },
+      {
+        "key": "parkAzimuth",
+        "type": "double",
+        "default": 180.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 359.99
+        }
+      }
     ]
   },
   {
@@ -658,28 +2931,230 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_SKYWATCHER",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "udpPort", "type": "int", "default": 11880, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 1000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "minAltitudeDeg", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "meridianLimitMinutes", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 0.0, "max": 360.0}},
-      {"key": "decAxisSense", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Plain"},
-      {"key": "backlashStepsRA", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 100000}},
-      {"key": "backlashEnabledRA", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "backlashStepsDec", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 100000}},
-      {"key": "backlashEnabledDec", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "udpPort",
+        "type": "int",
+        "default": 11880,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 1000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "minAltitudeDeg",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "meridianLimitMinutes",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.0,
+          "max": 360.0
+        }
+      },
+      {
+        "key": "decAxisSense",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "backlashStepsRA",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 100000
+        }
+      },
+      {
+        "key": "backlashEnabledRA",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "backlashStepsDec",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 100000
+        }
+      },
+      {
+        "key": "backlashEnabledDec",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -689,7 +3164,18 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_SVBONY",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": 0, "max": 2147483647}}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": 0,
+          "max": 2147483647
+        }
+      }
     ]
   },
   {
@@ -700,24 +3186,182 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_SYNSCAN",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "mountIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "synscanVersion", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Plain"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 11880, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "alignmentMode", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "syncTimeOnConnect", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "mountIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "synscanVersion",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 11880,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "alignmentMode",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "syncTimeOnConnect",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -727,7 +3371,14 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_TOUPTEK",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -737,9 +3388,29 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_TOUPTEK",
     "fields": [
-      {"key": "filterwheelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "filterwheelId", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "filterwheelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "filterwheelId",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -749,8 +3420,22 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_TOUPTEK",
     "fields": [
-      {"key": "focuserIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "focuserId", "type": "string", "default": "", "required": false, "secret": false, "role": "DeviceId"}
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "focuserId",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      }
     ]
   },
   {
@@ -760,15 +3445,96 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_TOUPTEK",
     "fields": [
-      {"key": "switchType", "type": "string", "default": "stellavita", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "cameraIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex", "appliesWhen": {"key": "switchType", "value": "thermal"}},
-      {"key": "gpioChip", "type": "string", "default": "/dev/gpiochip0", "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "stellavita"}},
-      {"key": "pwmFrequencyHz", "type": "int", "default": 100, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "stellavita"}},
-      {"key": "ports", "type": "recordList", "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "stellavita"}, "fields": [
-        {"key": "name", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-        {"key": "pwm", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"}
-        ]},
-      {"key": "powerOnState", "type": "string", "default": "leave", "required": false, "secret": false, "role": "Plain", "enum": ["leave", "restore", "off"], "appliesWhen": {"key": "switchType", "value": "stellavita"}}
+      {
+        "key": "switchType",
+        "type": "string",
+        "default": "stellavita",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "thermal"
+        }
+      },
+      {
+        "key": "gpioChip",
+        "type": "string",
+        "default": "/dev/gpiochip0",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "stellavita"
+        }
+      },
+      {
+        "key": "pwmFrequencyHz",
+        "type": "int",
+        "default": 100,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "stellavita"
+        }
+      },
+      {
+        "key": "ports",
+        "type": "recordList",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "stellavita"
+        },
+        "fields": [
+          {
+            "key": "name",
+            "type": "string",
+            "default": "",
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          },
+          {
+            "key": "pwm",
+            "type": "bool",
+            "default": false,
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          }
+        ]
+      },
+      {
+        "key": "powerOnState",
+        "type": "string",
+        "default": "leave",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "enum": [
+          "leave",
+          "restore",
+          "off"
+        ],
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "stellavita"
+        }
+      }
     ]
   },
   {
@@ -778,10 +3544,46 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_WANDERERASTRO",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 19200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "coverIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 19200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "coverIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -791,11 +3593,53 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_WANDERERASTRO",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 19200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "wandererFilterwheelIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 19200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "wandererFilterwheelIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -805,10 +3649,46 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_WANDERERASTRO",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 19200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "rotatorIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 19200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "rotatorIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -818,11 +3698,54 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_WANDERERASTRO",
     "fields": [
-      {"key": "switchType", "type": "string", "default": "wandererbox-pro-v3", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 19200, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "boxIndex", "type": "int", "default": 0, "required": false, "secret": false, "role": "EnumerationIndex"}
+      {
+        "key": "switchType",
+        "type": "string",
+        "default": "wandererbox-pro-v3",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 19200,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "boxIndex",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      }
     ]
   },
   {
@@ -832,9 +3755,30 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_WEEWX",
     "fields": [
-      {"key": "weewxUrl", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-      {"key": "pollIntervalSeconds", "type": "int", "default": 900, "required": false, "secret": false, "role": "Plain"},
-      {"key": "timeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "weewxUrl",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "pollIntervalSeconds",
+        "type": "int",
+        "default": 900,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "timeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -844,11 +3788,50 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "cameraIndex", "type": "int", "default": -1, "required": false, "secret": false, "role": "EnumerationIndex"},
-      {"key": "cameraId", "type": "int", "default": -1, "required": false, "secret": false, "role": "DeviceId"},
-      {"key": "serialNumber", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-      {"key": "cameraName", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-      {"key": "usbBandwidth", "type": "int", "default": 40, "required": false, "secret": false, "role": "Plain", "range": {"min": 0, "max": 100}}
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex"
+      },
+      {
+        "key": "cameraId",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "DeviceId"
+      },
+      {
+        "key": "serialNumber",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "cameraName",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "usbBandwidth",
+        "type": "int",
+        "default": 40,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0,
+          "max": 100
+        }
+      }
     ]
   },
   {
@@ -858,9 +3841,37 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "filterwheelIndex", "type": "int", "default": -1, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": -1, "max": 2147483647}},
-      {"key": "filterwheelId", "type": "int", "default": -1, "required": false, "secret": false, "role": "DeviceId", "range": {"min": -1, "max": 2147483647}},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"}
+      {
+        "key": "filterwheelIndex",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "filterwheelId",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "DeviceId",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      }
     ]
   },
   {
@@ -870,9 +3881,42 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "focuserIndex", "type": "int", "default": -1, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": -1, "max": 2147483647}},
-      {"key": "focuserId", "type": "int", "default": -1, "required": false, "secret": false, "role": "DeviceId", "range": {"min": -1, "max": 2147483647}},
-      {"key": "maxStep", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 2000000}}
+      {
+        "key": "focuserIndex",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "focuserId",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "DeviceId",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "maxStep",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 2000000
+        }
+      }
     ]
   },
   {
@@ -882,8 +3926,30 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "rotatorIndex", "type": "int", "default": -1, "required": false, "secret": false, "role": "EnumerationIndex", "range": {"min": -1, "max": 2147483647}},
-      {"key": "rotatorId", "type": "int", "default": -1, "required": false, "secret": false, "role": "DeviceId", "range": {"min": -1, "max": 2147483647}}
+      {
+        "key": "rotatorIndex",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "rotatorId",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "DeviceId",
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      }
     ]
   },
   {
@@ -893,19 +3959,136 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "switchType", "type": "string", "default": "dewheater", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "cameraIndex", "type": "int", "default": -1, "required": false, "secret": false, "role": "EnumerationIndex", "appliesWhen": {"key": "switchType", "value": "dewheater"}, "range": {"min": -1, "max": 2147483647}},
-      {"key": "cameraId", "type": "int", "default": -1, "required": false, "secret": false, "role": "DeviceId", "appliesWhen": {"key": "switchType", "value": "dewheater"}, "range": {"min": -1, "max": 2147483647}},
-      {"key": "serialNumber", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "dewheater"}},
-      {"key": "gpioChip", "type": "string", "default": "/dev/gpiochip0", "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "asiair"}},
-      {"key": "devicePath", "type": "string", "default": "/dev/pwm-gpio-misc", "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "switchType", "value": "asiair-plus-rk3568"}},
-      {"key": "pwmFrequencyHz", "type": "int", "default": 1000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "ports", "type": "recordList", "required": false, "secret": false, "role": "Plain", "fields": [
-        {"key": "gpio", "type": "int", "default": 0, "required": false, "secret": false, "role": "Plain"},
-        {"key": "name", "type": "string", "default": "", "required": false, "secret": false, "role": "Plain"},
-        {"key": "pwm", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"}
-        ]},
-      {"key": "powerOnState", "type": "string", "default": "leave", "required": false, "secret": false, "role": "Plain", "enum": ["leave", "restore", "off"]}
+      {
+        "key": "switchType",
+        "type": "string",
+        "default": "dewheater",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "cameraIndex",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "EnumerationIndex",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "dewheater"
+        },
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "cameraId",
+        "type": "int",
+        "default": -1,
+        "required": false,
+        "secret": false,
+        "role": "DeviceId",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "dewheater"
+        },
+        "range": {
+          "min": -1,
+          "max": 2147483647
+        }
+      },
+      {
+        "key": "serialNumber",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "dewheater"
+        }
+      },
+      {
+        "key": "gpioChip",
+        "type": "string",
+        "default": "/dev/gpiochip0",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "asiair"
+        }
+      },
+      {
+        "key": "devicePath",
+        "type": "string",
+        "default": "/dev/pwm-gpio-misc",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "switchType",
+          "value": "asiair-plus-rk3568"
+        }
+      },
+      {
+        "key": "pwmFrequencyHz",
+        "type": "int",
+        "default": 1000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "ports",
+        "type": "recordList",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "fields": [
+          {
+            "key": "gpio",
+            "type": "int",
+            "default": 0,
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          },
+          {
+            "key": "name",
+            "type": "string",
+            "default": "",
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          },
+          {
+            "key": "pwm",
+            "type": "bool",
+            "default": false,
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          }
+        ]
+      },
+      {
+        "key": "powerOnState",
+        "type": "string",
+        "default": "leave",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "enum": [
+          "leave",
+          "restore",
+          "off"
+        ]
+      }
     ]
   },
   {
@@ -915,21 +4098,158 @@
     "available": true,
     "buildOption": "ALPACACORE_ENABLE_ZWO",
     "fields": [
-      {"key": "connectionType", "type": "string", "default": "auto", "required": false, "secret": false, "role": "Discriminator"},
-      {"key": "portPath", "type": "string", "default": "", "required": false, "secret": false, "role": "PortPath", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "baudRate", "type": "int", "default": 9600, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "serial"}},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "tcpPort", "type": "int", "default": 4030, "required": false, "secret": false, "role": "Plain", "appliesWhen": {"key": "connectionType", "value": "network"}},
-      {"key": "responseTimeoutMs", "type": "int", "default": 5000, "required": false, "secret": false, "role": "Plain"},
-      {"key": "siteLatitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -90.0, "max": 90.0}},
-      {"key": "siteLongitude", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain", "range": {"min": -180.0, "max": 180.0}},
-      {"key": "siteElevation", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "syncTimeOnConnect", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "apertureDiameter", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "focalLength", "type": "double", "default": 0.0, "required": false, "secret": false, "role": "Plain"},
-      {"key": "allowRawMotionCommands", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "moveAxisTimeLimitSeconds", "type": "int", "default": 60, "required": false, "secret": false, "role": "Plain", "range": {"min": 5, "max": 300}},
-      {"key": "maxSyncOffsetDegrees", "type": "double", "default": 5.0, "required": false, "secret": false, "role": "Plain", "range": {"min": 1.0, "max": 30.0}}
+      {
+        "key": "connectionType",
+        "type": "string",
+        "default": "auto",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator"
+      },
+      {
+        "key": "portPath",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "PortPath",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "baudRate",
+        "type": "int",
+        "default": 9600,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "serial"
+        }
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "tcpPort",
+        "type": "int",
+        "default": 4030,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "appliesWhen": {
+          "key": "connectionType",
+          "value": "network"
+        }
+      },
+      {
+        "key": "responseTimeoutMs",
+        "type": "int",
+        "default": 5000,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "siteLatitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -90.0,
+          "max": 90.0
+        }
+      },
+      {
+        "key": "siteLongitude",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": -180.0,
+          "max": 180.0
+        }
+      },
+      {
+        "key": "siteElevation",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "syncTimeOnConnect",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "apertureDiameter",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "focalLength",
+        "type": "double",
+        "default": 0.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "allowRawMotionCommands",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "moveAxisTimeLimitSeconds",
+        "type": "int",
+        "default": 60,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 5,
+          "max": 300
+        }
+      },
+      {
+        "key": "maxSyncOffsetDegrees",
+        "type": "double",
+        "default": 5.0,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1.0,
+          "max": 30.0
+        }
+      }
     ]
   },
   {
@@ -939,17 +4259,101 @@
     "available": false,
     "buildOption": "ALPACACORE_ENABLE_ZZZ",
     "fields": [
-      {"key": "enabled", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"},
-      {"key": "count", "type": "int", "default": 1, "required": false, "secret": false, "role": "Plain", "range": {"min": 1, "max": 8}},
-      {"key": "ratio", "type": "double", "default": 1.5, "required": false, "secret": false, "role": "Plain", "range": {"min": 0.5}},
-      {"key": "mode", "type": "string", "default": "a", "required": false, "secret": false, "role": "Discriminator", "enum": ["a", "b"]},
-      {"key": "host", "type": "string", "default": "", "required": false, "secret": false, "role": "Host", "appliesWhen": {"key": "mode", "value": "b"}},
-      {"key": "token", "type": "string", "default": "", "required": false, "secret": true, "role": "Secret"},
-      {"key": "filterNames", "type": "stringList", "required": false, "secret": false, "role": "Plain"},
-      {"key": "ports", "type": "recordList", "required": false, "secret": false, "role": "Plain", "fields": [
-        {"key": "name", "type": "string", "default": "", "required": true, "secret": false, "role": "Plain"},
-        {"key": "pwm", "type": "bool", "default": false, "required": false, "secret": false, "role": "Plain"}
-      ]}
+      {
+        "key": "enabled",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "count",
+        "type": "int",
+        "default": 1,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 1,
+          "max": 8
+        }
+      },
+      {
+        "key": "ratio",
+        "type": "double",
+        "default": 1.5,
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "range": {
+          "min": 0.5
+        }
+      },
+      {
+        "key": "mode",
+        "type": "string",
+        "default": "a",
+        "required": false,
+        "secret": false,
+        "role": "Discriminator",
+        "enum": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": false,
+        "role": "Host",
+        "appliesWhen": {
+          "key": "mode",
+          "value": "b"
+        }
+      },
+      {
+        "key": "token",
+        "type": "string",
+        "default": "",
+        "required": false,
+        "secret": true,
+        "role": "Secret"
+      },
+      {
+        "key": "filterNames",
+        "type": "stringList",
+        "required": false,
+        "secret": false,
+        "role": "Plain"
+      },
+      {
+        "key": "ports",
+        "type": "recordList",
+        "required": false,
+        "secret": false,
+        "role": "Plain",
+        "fields": [
+          {
+            "key": "name",
+            "type": "string",
+            "default": "",
+            "required": true,
+            "secret": false,
+            "role": "Plain"
+          },
+          {
+            "key": "pwm",
+            "type": "bool",
+            "default": false,
+            "required": false,
+            "secret": false,
+            "role": "Plain"
+          }
+        ]
+      }
     ]
   }
 ]

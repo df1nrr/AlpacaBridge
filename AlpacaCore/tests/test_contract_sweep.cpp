@@ -6221,6 +6221,9 @@ const std::vector<std::string>& name_brands_of(const std::string& vendor) {
         {"touptek", {"ToupTek"}},
         {"wandererastro", {"WandererAstro"}},
         {"weewx", {"WeeWX"}},
+        {"allsky", {"Allsky", "Weather"}},     // fork add-on
+        {"scopedome", {"ScopeDome"}},          // fork add-on
+        {"simulator", {"AlpacaBridge"}},       // fork add-on
         {"zwo", {"ZWO"}},
     };
     static const std::vector<std::string> none;
@@ -6815,6 +6818,15 @@ TEST_CASE("Contract sweep - registry is not vacuous", "[contract][contract-sweep
 #endif
 #ifdef ALPACACORE_ENABLE_OPENWEATHER
     CS_EXPECT_VENDOR("OPENWEATHER", "openweather");
+#endif
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+    CS_EXPECT_VENDOR("SIMULATOR", "simulator");
+#endif
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
+    CS_EXPECT_VENDOR("SCOPEDOME", "scopedome");
+#endif
+#ifdef ALPACACORE_ENABLE_ALLSKY
+    CS_EXPECT_VENDOR("ALLSKY", "allsky");
 #endif
 #ifdef ALPACACORE_ENABLE_REMOTEALPACA
     CS_EXPECT_VENDOR("REMOTEALPACA", "remotealpaca");
