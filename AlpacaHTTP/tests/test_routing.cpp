@@ -4465,7 +4465,7 @@ int main() {
         const auto cfg = roundtrip_config(router,
                                           {{"vendor", "allsky"},
                                            {"deviceType", "observingconditions"},
-                                           {"deviceNumber", 9786},
+                                           {"deviceNumber", 9961},
                                            {"imageUrl", "https://example.org/allsky/image.jpg"},
                                            {"latitude", 47.83},
                                            {"longitude", 11.46},
@@ -4474,7 +4474,7 @@ int main() {
                                            {"roiCenterY", 0.48},
                                            {"roiRadius", 0.3},
                                            {"pollIntervalSeconds", 60}},
-                                          "ObservingConditions", 9786);
+                                          "ObservingConditions", 9961);
         EXPECT(cfg.is_object() && !cfg.empty());
         EXPECT(cfg.value("imageUrl", "") == "https://example.org/allsky/image.jpg");
         EXPECT(cfg.value("clearSkyStars", -1) == 250);
@@ -4482,14 +4482,14 @@ int main() {
         EXPECT(cfg.value("roiCenterY", -1.0) == 0.48);
         EXPECT(cfg.value("roiRadius", -1.0) == 0.3);
         EXPECT(cfg.value("pollIntervalSeconds", -1) == 60);
-        remove_device(router, "allsky", "observingconditions", 9786);
+        remove_device(router, "allsky", "observingconditions", 9961);
     }
     {
         // case: allsky safetymonitor limits and hold-off survive the config round-trip
         const auto cfg = roundtrip_config(router,
                                           {{"vendor", "allsky"},
                                            {"deviceType", "safetymonitor"},
-                                           {"deviceNumber", 9787},
+                                           {"deviceNumber", 9962},
                                            {"apiKey", "0123456789abcdef"},
                                            {"latitude", 47.83},
                                            {"longitude", 11.46},
@@ -4500,7 +4500,7 @@ int main() {
                                            {"maxHumidity", 90.0},
                                            {"holdOffMinutes", 20},
                                            {"weatherPollIntervalSeconds", 900}},
-                                          "SafetyMonitor", 9787);
+                                          "SafetyMonitor", 9962);
         EXPECT(cfg.is_object() && !cfg.empty());
         EXPECT(cfg.value("apiKey", "") == "0123456789abcdef");
         EXPECT(cfg.value("imageUrl", "") == "https://example.org/allsky/image.jpg");
@@ -4510,10 +4510,10 @@ int main() {
         EXPECT(cfg.value("maxHumidity", -1.0) == 90.0);
         EXPECT(cfg.value("holdOffMinutes", -1) == 20);
         EXPECT(cfg.value("weatherPollIntervalSeconds", -1) == 900);
-        const auto safe = route_request(router, "GET", "/api/v1/safetymonitor/9787/issafe");
+        const auto safe = route_request(router, "GET", "/api/v1/safetymonitor/9962/issafe");
         EXPECT(safe.status_code() == 200);
-        EXPECT(nlohmann::json::parse(safe.body(), nullptr, false).value("Value", true) == false);  // disconnected
-        remove_device(router, "allsky", "safetymonitor", 9787);
+        EXPECT(nlohmann::json::parse(safe.body(), nullptr, false).value("ErrorNumber", 0) == 0x407);  // NotConnected
+        remove_device(router, "allsky", "safetymonitor", 9962);
     }
 #endif
 
@@ -4525,23 +4525,23 @@ int main() {
         const auto cfg = roundtrip_config(router,
                                           {{"vendor", "scopedome"},
                                            {"deviceType", "dome"},
-                                           {"deviceNumber", 9774},
+                                           {"deviceNumber", 9963},
                                            {"portPath", "/dev/ttyUSB3"},
                                            {"homeAzimuth", 12.5},
                                            {"parkAzimuth", 180.0},
                                            {"azimuthTolerance", 2.0},
                                            {"shutterTimeoutSec", 240.0}},
-                                          "Dome", 9774);
+                                          "Dome", 9963);
         EXPECT(cfg.is_object() && !cfg.empty());
         EXPECT(cfg.value("portPath", "") == "/dev/ttyUSB3");
         EXPECT(cfg.value("homeAzimuth", -1.0) == 12.5);
         EXPECT(cfg.value("parkAzimuth", -1.0) == 180.0);
         EXPECT(cfg.value("azimuthTolerance", -1.0) == 2.0);
         EXPECT(cfg.value("shutterTimeoutSec", -1.0) == 240.0);
-        const auto name = route_request(router, "GET", "/api/v1/dome/9774/name");
+        const auto name = route_request(router, "GET", "/api/v1/dome/9963/name");
         EXPECT(name.status_code() == 200);
         EXPECT(nlohmann::json::parse(name.body(), nullptr, false).value("Value", "") == "ScopeDome USB Card 2.1");
-        remove_device(router, "scopedome", "dome", 9774);
+        remove_device(router, "scopedome", "dome", 9963);
     }
 #endif
 
@@ -4553,21 +4553,21 @@ int main() {
         const auto cfg = roundtrip_config(router,
                                           {{"vendor", "simulator"},
                                            {"deviceType", "dome"},
-                                           {"deviceNumber", 9773},
+                                           {"deviceNumber", 9964},
                                            {"slewRateDegPerSec", 12.5},
                                            {"shutterTimeSec", 20.0},
                                            {"homeAzimuth", 5.0},
                                            {"parkAzimuth", 270.0}},
-                                          "Dome", 9773);
+                                          "Dome", 9964);
         EXPECT(cfg.is_object() && !cfg.empty());
         EXPECT(cfg.value("slewRateDegPerSec", -1.0) == 12.5);
         EXPECT(cfg.value("shutterTimeSec", -1.0) == 20.0);
         EXPECT(cfg.value("homeAzimuth", -1.0) == 5.0);
         EXPECT(cfg.value("parkAzimuth", -1.0) == 270.0);
-        const auto name = route_request(router, "GET", "/api/v1/dome/9773/name");
+        const auto name = route_request(router, "GET", "/api/v1/dome/9964/name");
         EXPECT(name.status_code() == 200);
         EXPECT(nlohmann::json::parse(name.body(), nullptr, false).value("Value", "") == "AlpacaBridge Dome Simulator");
-        remove_device(router, "simulator", "dome", 9773);
+        remove_device(router, "simulator", "dome", 9964);
     }
 #endif
 
