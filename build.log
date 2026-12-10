@@ -1,0 +1,1538 @@
+[  0%] Building CXX object CMakeFiles/test_socket_send.dir/tests/test_socket_send.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/alpaca_defs.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/device_capabilities.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/logging.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/error_handling.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/host_clock.cpp.o
+[  0%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/units.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/device_location_store.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/atomic_file.cpp.o
+[  1%] Linking CXX executable test_socket_send
+[  1%] Built target test_socket_send
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/flat_number_file.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/power_port_state_store.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/soft_pwm_ports.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/rotator_sync_offset_store.cpp.o
+[  1%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/unique_id.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/lock_gate.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/core/util/thermal_camera_choice.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/catalog/device_config.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/catalog/device_catalog.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/catalog/attached_devices.cpp.o
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore.dir/src/management/device_registry.cpp.o
+[  2%] Linking CXX static library libalpacacore.a
+[  2%] Built target alpacacore
+[  2%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_http_client.dir/src/core/util/http_client.cpp.o
+[  2%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_sdk_wrapper.cpp.o
+[  3%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_protocol_wrapper.cpp.o
+[  3%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_sdk_wrapper.cpp.o
+[  3%] Linking CXX static library libalpacacore_http_client.a
+[  3%] Built target alpacacore_http_client
+[  3%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_telescope_driver.cpp.o
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_protocol_wrapper.cpp: In member function 'std::pair<double, double> alpacacore::vendor::ioptron::iOptronProtocolWrapper::get_guide_rates()':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_protocol_wrapper.cpp:1849:67: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 1849 | std::pair<double, double> iOptronProtocolWrapper::get_guide_rates() {
+      |                                                                   ^
+[  3%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_camera_driver.cpp.o
+[  3%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_camera_identity.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp:29:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  3%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_camera_driver.cpp.o
+[  3%] Building CXX object AlpacaCore/src/vendors/synscan/CMakeFiles/alpacacore_synscan.dir/synscan_protocol_wrapper.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_camera_driver.cpp:47:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  4%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_filterwheel_driver.cpp.o
+[  4%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_ieaf_protocol_wrapper.cpp.o
+[  4%] Building CXX object AlpacaCore/src/vendors/synscan/CMakeFiles/alpacacore_synscan.dir/synscan_telescope_driver.cpp.o
+[  4%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_cfw3_protocol_wrapper.cpp.o
+[  4%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_switch_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/synscan/synscan_telescope_driver.cpp:26:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  4%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_ieaf_focuser_driver.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_thermal_listing.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_cfw3_filterwheel_driver.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_iefw_protocol_wrapper.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_asiair_switch_driver.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/synscan/CMakeFiles/alpacacore_synscan.dir/synscan_catalog.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_qfocuser_protocol_wrapper.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/synscan/synscan_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/synscan/synscan_catalog.cpp:30:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  5%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_filterwheel_driver.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/pwm_gpio_misc_backend.cpp.o
+[  5%] Linking CXX static library libalpacacore_synscan.a
+[  5%] Built target alpacacore_synscan
+[  5%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_focuser_driver.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_ifr_protocol_wrapper.cpp.o
+[  5%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_asiair_plus_switch_driver.cpp.o
+[  6%] Building CXX object AlpacaCore/src/vendors/skywatcher/CMakeFiles/alpacacore_skywatcher.dir/skywatcher_protocol_wrapper.cpp.o
+[  6%] Building CXX object AlpacaCore/src/vendors/qhy/CMakeFiles/alpacacore_qhy.dir/qhy_catalog.cpp.o
+[  6%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_eaf_wrapper.cpp.o
+[  7%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_ifr_focuser_driver.cpp.o
+[  7%] Building CXX object AlpacaCore/src/vendors/skywatcher/CMakeFiles/alpacacore_skywatcher.dir/skywatcher_telescope_driver.cpp.o
+[  7%] Linking CXX static library libalpacacore_qhy.a
+[  7%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_focuser_driver.cpp.o
+[  7%] Built target alpacacore_qhy
+[  7%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_ifr_rotator_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/skywatcher/skywatcher_telescope_driver.cpp:25:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  7%] Building CXX object AlpacaCore/src/vendors/skywatcher/CMakeFiles/alpacacore_skywatcher.dir/skywatcher_catalog.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_ifr_rotator_driver.cpp:18:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/skywatcher/skywatcher_fields.h:23,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/skywatcher/skywatcher_catalog.cpp:30:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  7%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_efw_wrapper.cpp.o
+[  7%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_iguider_v4l2_wrapper.cpp.o
+[  7%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_protocol_wrapper.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_filterwheel_driver.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_iguider_camera_driver.cpp.o
+[  8%] Linking CXX static library libalpacacore_skywatcher.a
+[  8%] Built target alpacacore_skywatcher
+[  8%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_caa_wrapper.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_catalog.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_rotator_driver.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_telescope_driver.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/weewx/CMakeFiles/alpacacore_weewx.dir/weewx_observingconditions_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_catalog.cpp:44:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_telescope_driver.cpp:28:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[  8%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_mount_protocol_wrapper.cpp.o
+[  8%] Building CXX object AlpacaCore/src/vendors/ioptron/CMakeFiles/alpacacore_ioptron.dir/ioptron_switch_driver.cpp.o
+[  9%] Building CXX object AlpacaCore/src/vendors/weewx/CMakeFiles/alpacacore_weewx.dir/weewx_catalog.cpp.o
+[  9%] Linking CXX static library libalpacacore_weewx.a
+[  9%] Built target alpacacore_weewx
+[ 10%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_focuser_driver.cpp.o
+[ 10%] Linking CXX static library libalpacacore_ioptron.a
+[ 10%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remote_alpaca_client.cpp.o
+[ 10%] Built target alpacacore_ioptron
+[ 10%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_rotator_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_rotator_driver.cpp:24:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 10%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_telescope_driver.cpp.o
+[ 10%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/self_loop.cpp.o
+[ 10%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_protocol_wrapper.cpp.o
+[ 11%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_observingconditions_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_telescope_driver.cpp:25:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 11%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_switch_driver.cpp.o
+[ 12%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_focuser_driver.cpp.o
+[ 12%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_safetymonitor_driver.cpp.o
+[ 12%] Building CXX object AlpacaCore/src/vendors/zwo/CMakeFiles/alpacacore_zwo.dir/zwo_catalog.cpp.o
+[ 12%] Building CXX object AlpacaCore/src/vendors/onstep/CMakeFiles/alpacacore_onstep.dir/onstep_catalog.cpp.o
+[ 12%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_flatpanel_protocol_wrapper.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_catalog.cpp:31:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_catalog.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 12%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_switch_driver.cpp.o
+[ 12%] Linking CXX static library libalpacacore_onstep.a
+[ 12%] Built target alpacacore_onstep
+[ 12%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_flatpanel_driver.cpp.o
+[ 12%] Linking CXX static library libalpacacore_zwo.a
+[ 12%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_rotator_driver.cpp.o
+[ 12%] Built target alpacacore_zwo
+[ 12%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_pdh_protocol_wrapper.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/remotealpaca/remotealpaca_rotator_driver.cpp:25:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 12%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_pdh_switch_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_protocol.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_bluez_link.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_filterwheel_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_protocol_wrapper.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/gemini/CMakeFiles/alpacacore_gemini.dir/gemini_catalog.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_protocol_wrapper.cpp.o
+[ 13%] Linking CXX static library libalpacacore_gemini.a
+[ 13%] Built target alpacacore_gemini
+[ 13%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_telescope_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_covercalibrator_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_safetymonitor_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/remotealpaca/remotealpaca_telescope_driver.cpp:48:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 13%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony.dir/svbony_sdk_wrapper.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_rotator_protocol_wrapper.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_switch_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony.dir/svbony_camera_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_focuser_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_rotator_driver.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/jackery/CMakeFiles/alpacacore_jackery.dir/jackery_catalog.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/wandererastro/wandererastro_rotator_driver.cpp:17:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 13%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony.dir/svbony_catalog.cpp.o
+[ 13%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_filterwheel_protocol_wrapper.cpp.o
+[ 14%] Linking CXX static library libalpacacore_jackery.a
+[ 14%] Built target alpacacore_jackery
+[ 15%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_camera_driver.cpp.o
+[ 16%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_filterwheel_driver.cpp.o
+[ 17%] Linking CXX static library libalpacacore_svbony.a
+[ 17%] Built target alpacacore_svbony
+[ 17%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_dome_driver.cpp.o
+[ 17%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony_power.dir/svbony_sv241_protocol_wrapper.cpp.o
+[ 17%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_box_protocol_wrapper.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/gphoto/CMakeFiles/alpacacore_gphoto.dir/gphoto_sdk_wrapper.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_covercalibrator_driver.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony_power.dir/svbony_sv241_switch_driver.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/gphoto/CMakeFiles/alpacacore_gphoto.dir/gphoto_camera_driver.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_box_switch_driver.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/remotealpaca/CMakeFiles/alpacacore_remotealpaca.dir/remotealpaca_catalog.cpp.o
+[ 18%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_stream_session.cpp.o
+[ 19%] Building CXX object AlpacaCore/src/vendors/svbony/CMakeFiles/alpacacore_svbony_power.dir/svbony_sv241_catalog.cpp.o
+[ 19%] Building CXX object AlpacaCore/src/vendors/gphoto/CMakeFiles/alpacacore_gphoto.dir/gphoto_catalog.cpp.o
+[ 19%] Building CXX object AlpacaCore/src/vendors/wandererastro/CMakeFiles/alpacacore_wandererastro.dir/wandererastro_catalog.cpp.o
+[ 19%] Linking CXX static library libalpacacore_remotealpaca.a
+[ 19%] Linking CXX static library libalpacacore_svbony_power.a
+[ 19%] Built target alpacacore_remotealpaca
+[ 19%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_aux_beacon.cpp.o
+[ 19%] Built target alpacacore_svbony_power
+[ 19%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_cgx_geometry.cpp.o
+[ 19%] Linking CXX static library libalpacacore_gphoto.a
+[ 19%] Built target alpacacore_gphoto
+[ 19%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_cgx_protocol.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_cgx_geometry.cpp:13:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 19%] Building CXX object AlpacaCore/src/vendors/bisque/CMakeFiles/alpacacore_bisque.dir/bisque_protocol_wrapper.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_sdk_wrapper.cpp.o
+[ 20%] Linking CXX static library libalpacacore_wandererastro.a
+[ 20%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_cgx_protocol_wrapper.cpp.o
+[ 20%] Built target alpacacore_wandererastro
+[ 20%] Building CXX object AlpacaCore/src/vendors/bisque/CMakeFiles/alpacacore_bisque.dir/bisque_telescope_driver.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_camera_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/bisque/bisque_telescope_driver.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 20%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_sdk_wrapper.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_camera_driver.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_cgx_telescope_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_cgx_telescope_driver.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 20%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_focuser_driver.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/bisque/CMakeFiles/alpacacore_bisque.dir/bisque_catalog.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/bisque/bisque_catalog.cpp:17:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 20%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_switch_driver.cpp.o
+[ 20%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_filterwheel_driver.cpp.o
+[ 21%] Linking CXX static library libalpacacore_bisque.a
+[ 21%] Built target alpacacore_bisque
+[ 21%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_pw_wrapper.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_dew_heater_protocol.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_dew_heater_scan.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_thermal_switch_driver.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_filterwheel_driver.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_json.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_transport.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_catalog.cpp.o
+[ 22%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_dew_heater_switch_driver.cpp.o
+[ 23%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_catalog.cpp.o
+[ 23%] Building CXX object AlpacaCore/src/vendors/playerone/CMakeFiles/alpacacore_playerone.dir/playerone_camera_listing.cpp.o
+[ 23%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_thermal_listing.cpp.o
+[ 23%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_protocol_wrapper.cpp.o
+[ 23%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_focuser_driver.cpp.o
+[ 23%] Linking CXX static library libalpacacore_playerone.a
+[ 24%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_camera_listing.cpp.o
+[ 24%] Built target alpacacore_playerone
+[ 25%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_focuser_driver.cpp.o
+[ 25%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_protocol_wrapper.cpp.o
+[ 25%] Building CXX object AlpacaCore/src/vendors/touptek/CMakeFiles/alpacacore_touptek.dir/touptek_switch_driver.cpp.o
+[ 26%] Building CXX object AlpacaCore/src/vendors/astroasis/CMakeFiles/alpacacore_astroasis.dir/astroasis_protocol_wrapper.cpp.o
+[ 26%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_rotator_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/primalucelab/primalucelab_rotator_driver.cpp:18:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 26%] Building CXX object AlpacaCore/src/vendors/astroasis/CMakeFiles/alpacacore_astroasis.dir/astroasis_focuser_driver.cpp.o
+[ 26%] Linking CXX static library libalpacacore_touptek.a
+[ 26%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_telescope_driver.cpp.o
+[ 26%] Built target alpacacore_touptek
+[ 26%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_ecco_protocol_wrapper.cpp.o
+[ 26%] Building CXX object AlpacaCore/src/vendors/astroasis/CMakeFiles/alpacacore_astroasis.dir/astroasis_catalog.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_telescope_driver.cpp:28:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 26%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_ecco_driver.cpp.o
+[ 26%] Building CXX object AlpacaCore/src/vendors/celestron/CMakeFiles/alpacacore_celestron.dir/celestron_catalog.cpp.o
+[ 26%] Linking CXX static library libalpacacore_astroasis.a
+[ 26%] Built target alpacacore_astroasis
+[ 26%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_alto_link.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_catalog.cpp:37:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 26%] Building CXX object AlpacaCore/src/vendors/deepskydad/CMakeFiles/alpacacore_deepskydad.dir/deepskydad_flatpanel_protocol_wrapper.cpp.o
+[ 26%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_alto_driver.cpp.o
+[ 27%] Linking CXX static library libalpacacore_celestron.a
+[ 27%] Built target alpacacore_celestron
+[ 27%] Building CXX object AlpacaCore/src/vendors/deepskydad/CMakeFiles/alpacacore_deepskydad.dir/deepskydad_covercalibrator_driver.cpp.o
+[ 27%] Building CXX object AlpacaCore/src/vendors/simulator/CMakeFiles/alpacacore_simulator.dir/simulator_dome_model.cpp.o
+[ 27%] Building CXX object AlpacaCore/src/vendors/simulator/CMakeFiles/alpacacore_simulator.dir/simulator_dome_driver.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_giotto_link.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/scopedome/CMakeFiles/alpacacore_scopedome.dir/scopedome_usb21_protocol_wrapper.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/deepskydad/CMakeFiles/alpacacore_deepskydad.dir/deepskydad_catalog.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/simulator/CMakeFiles/alpacacore_simulator.dir/simulator_catalog.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_giotto_driver.cpp.o
+[ 28%] Building CXX object AlpacaCore/src/vendors/scopedome/CMakeFiles/alpacacore_scopedome.dir/scopedome_dome_driver.cpp.o
+[ 28%] Linking CXX static library libalpacacore_deepskydad.a
+[ 28%] Built target alpacacore_deepskydad
+[ 28%] Building CXX object AlpacaCore/src/vendors/primalucelab/CMakeFiles/alpacacore_primalucelab.dir/primalucelab_catalog.cpp.o
+[ 28%] Linking CXX static library libalpacacore_simulator.a
+[ 28%] Built target alpacacore_simulator
+[ 29%] Building CXX object AlpacaCore/src/vendors/scopedome/CMakeFiles/alpacacore_scopedome.dir/scopedome_catalog.cpp.o
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_iguider_v4l2_tests.dir/test_iguider_v4l2_wrapper.cpp.o
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/fake_playerone_camera_c_api.cpp.o
+[ 29%] Linking CXX static library libalpacacore_primalucelab.a
+[ 29%] Linking CXX static library libalpacacore_scopedome.a
+[ 29%] Built target alpacacore_primalucelab
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/test_playerone_camera_c_api_wrapper.cpp.o
+[ 29%] Built target alpacacore_scopedome
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_iguider_v4l2_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_iguider_v4l2_wrapper.cpp.o
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_svbony_c_api_tests.dir/fake_svbony_c_api.cpp.o
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/fake_playerone_pw_c_api.cpp.o
+[ 29%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_svbony_c_api_tests.dir/test_svbony_c_api_wrappers.cpp.o
+[ 30%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_qhy_c_api_tests.dir/fake_qhy_c_api.cpp.o
+[ 30%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/test_playerone_pw_c_api_wrapper.cpp.o
+[ 30%] Linking CXX executable alpacacore_iguider_v4l2_tests
+[ 30%] Built target alpacacore_iguider_v4l2_tests
+[ 30%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_svbony_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/svbony/svbony_sdk_wrapper.cpp.o
+[ 30%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_qhy_c_api_tests.dir/test_qhy_c_api_wrappers.cpp.o
+[ 31%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/fake_zwo_c_api.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/playerone/playerone_camera_listing.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/test_zwo_c_api_wrappers.cpp.o
+[ 32%] Linking CXX executable alpacacore_svbony_c_api_tests
+[ 32%] Built target alpacacore_svbony_c_api_tests
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_qhy_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/qhy/qhy_sdk_wrapper.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/playerone/playerone_sdk_wrapper.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_playerone_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/playerone/playerone_pw_wrapper.cpp.o
+[ 32%] Linking CXX executable alpacacore_playerone_c_api_tests
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_camera_driver.cpp.o
+[ 32%] Linking CXX executable alpacacore_qhy_c_api_tests
+[ 32%] Built target alpacacore_playerone_c_api_tests
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_switch_driver.cpp.o
+[ 32%] Built target alpacacore_qhy_c_api_tests
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_sdk_wrapper.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_camera_driver.cpp:47:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_touptek_c_api_tests.dir/fake_toupcam_c_api.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_altair_c_api_tests.dir/fake_altaircam_c_api.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_touptek_c_api_tests.dir/test_touptek_c_api_wrappers.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_altair_c_api_tests.dir/test_altair_c_api_wrappers.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_gphoto_c_api_tests.dir/fake_gphoto_c_api.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_eaf_wrapper.cpp.o
+[ 32%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_gphoto_c_api_tests.dir/test_gphoto_c_api_wrapper.cpp.o
+[ 33%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_efw_wrapper.cpp.o
+[ 33%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_altair_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/altair/altair_sdk_wrapper.cpp.o
+[ 33%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_touptek_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/touptek/touptek_camera_listing.cpp.o
+[ 33%] Linking CXX executable alpacacore_altair_c_api_tests
+[ 33%] Built target alpacacore_altair_c_api_tests
+[ 33%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_gphoto_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/gphoto/gphoto_sdk_wrapper.cpp.o
+[ 33%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_caa_wrapper.cpp.o
+[ 34%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_touptek_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/touptek/touptek_sdk_wrapper.cpp.o
+[ 34%] Linking CXX executable alpacacore_touptek_c_api_tests
+[ 34%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_zwo_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_camera_identity.cpp.o
+[ 34%] Built target alpacacore_touptek_c_api_tests
+[ 35%] Linking CXX executable alpacacore_gphoto_c_api_tests
+[ 35%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_jackery_c_api_tests.dir/fake_jackery_bluez_bus.cpp.o
+[ 35%] Built target alpacacore_gphoto_c_api_tests
+[ 35%] Building CXX object AlpacaCore/src/vendors/openweather/CMakeFiles/alpacacore_openweather.dir/openweather_observingconditions_driver.cpp.o
+[ 35%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_jackery_c_api_tests.dir/test_jackery_bluez_link.cpp.o
+[ 35%] Linking CXX executable alpacacore_zwo_c_api_tests
+[ 35%] Built target alpacacore_zwo_c_api_tests
+[ 35%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_jackery_c_api_tests.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/jackery/jackery_bluez_link.cpp.o
+[ 35%] Building CXX object AlpacaCore/src/vendors/openweather/CMakeFiles/alpacacore_openweather.dir/openweather_catalog.cpp.o
+[ 35%] Building CXX object AlpacaCore/src/vendors/altair/CMakeFiles/alpacacore_altair.dir/altair_sdk_wrapper.cpp.o
+[ 35%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_focuser.cpp.o
+[ 36%] Linking CXX static library libalpacacore_openweather.a
+[ 37%] Building CXX object AlpacaCore/src/vendors/altair/CMakeFiles/alpacacore_altair.dir/altair_camera_driver.cpp.o
+[ 37%] Built target alpacacore_openweather
+[ 37%] Building CXX object AlpacaCore/src/vendors/altair/CMakeFiles/alpacacore_altair.dir/altair_catalog.cpp.o
+[ 37%] Building CXX object AlpacaCore/src/vendors/allsky/CMakeFiles/alpacacore_allsky.dir/allsky_image_analysis.cpp.o
+[ 37%] Linking CXX static library libalpacacore_altair.a
+[ 37%] Built target alpacacore_altair
+[ 37%] Linking CXX executable alpacacore_jackery_c_api_tests
+[ 37%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_rotator.cpp.o
+[ 37%] Built target alpacacore_jackery_c_api_tests
+[ 37%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_link.cpp.o
+[ 37%] Building CXX object AlpacaCore/src/vendors/allsky/CMakeFiles/alpacacore_allsky.dir/allsky_drivers.cpp.o
+[ 37%] Building CXX object AlpacaCore/src/vendors/allsky/CMakeFiles/alpacacore_allsky.dir/allsky_catalog.cpp.o
+[ 38%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_json.cpp.o
+[ 38%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_ecco.cpp.o
+[ 38%] Linking CXX static library libalpacacore_allsky.a
+[ 38%] Built target alpacacore_allsky
+[ 38%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_alto.cpp.o
+[ 38%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/catalog/builtin_catalog.cpp.o
+[ 38%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/altair/altair_schema.cpp.o
+[ 38%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/astroasis/astroasis_schema.cpp.o
+[ 38%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_primalucelab_tests.dir/test_primalucelab_giotto.cpp.o
+[ 38%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/deepskydad/deepskydad_schema.cpp.o
+[ 38%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/simulator/simulator_schema.cpp.o
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/scopedome/scopedome_schema.cpp.o
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/allsky/allsky_schema.cpp.o
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/primalucelab/primalucelab_schema.cpp.o
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/skywatcher/skywatcher_schema.cpp.o
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/weewx/weewx_schema.cpp.o
+[ 39%] Linking CXX executable alpacacore_primalucelab_tests
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/skywatcher/skywatcher_fields.h:23,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/skywatcher/skywatcher_schema.cpp:31:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/openweather/openweather_schema.cpp.o
+[ 39%] Built target alpacacore_primalucelab_tests
+[ 39%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/remotealpaca/remotealpaca_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/svbony/svbony_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/gphoto/gphoto_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/playerone/playerone_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/bisque/bisque_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/onstep/onstep_schema.cpp.o
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/celestron/celestron_schema.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/bisque/bisque_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/bisque/bisque_schema.cpp:26:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 40%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/synscan/synscan_schema.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/onstep/onstep_schema.cpp:32:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/celestron/celestron_schema.cpp:33:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/qhy/qhy_schema.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/synscan/synscan_fields.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/synscan/synscan_schema.cpp:30:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/touptek/touptek_schema.cpp.o
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/gemini/gemini_schema.cpp.o
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/wandererastro/wandererastro_schema.cpp.o
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/zwo/zwo_schema.cpp.o
+[ 41%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/ioptron/ioptron_schema.cpp.o
+[ 42%] Building CXX object AlpacaCore/CMakeFiles/alpacacore_builtins.dir/src/vendors/jackery/jackery_schema.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/zwo/zwo_schema.cpp:29:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/src/vendors/ioptron/ioptron_schema.cpp:22:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 42%] Linking CXX static library libalpacacore_builtins.a
+[ 42%] Built target alpacacore_builtins
+[ 42%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/request.cpp.o
+[ 42%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/config.cpp.o
+[ 42%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/response.cpp.o
+[ 43%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_alpaca_defs.cpp.o
+[ 43%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_contract_sweep.cpp.o
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/json_utils.cpp.o
+[ 44%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_driver_rig.cpp.o
+[ 44%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_async_connectable.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/contract_sweep.h:139,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_contract_sweep.cpp:58:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/core/catalog_json.cpp.o
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/router.cpp.o
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/camera_routes.cpp.o
+[ 44%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_device_catalog.cpp.o
+[ 44%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_attached_devices.cpp.o
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/covercalibrator_routes.cpp.o
+[ 44%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/dome_routes.cpp.o
+[ 44%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_catalog_builtins.cpp.o
+[ 45%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_device_registry.cpp.o
+[ 45%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/filterwheel_routes.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_catalog_builtins.cpp:73:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/focuser_routes.cpp.o
+[ 46%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_device_state.cpp.o
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/observingconditions_routes.cpp.o
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_device_state.cpp: In member function 'virtual std::pair<double, double> {anonymous}::DisconnectedTelescope::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_device_state.cpp:427:71: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  427 |     std::pair<double, double> get_axis_rate_range(int) const override { throw_not_connected(); }
+      |                                                                       ^
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/rotator_routes.cpp.o
+[ 46%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_alpacadriver_defaults.cpp.o
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/safetymonitor_routes.cpp.o
+[ 46%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_error_handling.cpp.o
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/switch_routes.cpp.o
+[ 46%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/routes/telescope_routes.cpp.o
+[ 46%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_fake_pty_write.cpp.o
+[ 46%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_host_clock.cpp.o
+[ 47%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/client_connection_ledger.cpp.o
+[ 47%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_host_clock_write_gate.cpp.o
+[ 47%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/device_call.cpp.o
+[ 47%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/management_call.cpp.o
+[ 47%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/persisted_config_store.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_frame_layout.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_image_validation.cpp.o
+[ 48%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/secret_store.cpp.o
+[ 48%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/image_payload.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_motion_limits.cpp.o
+[ 48%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/server.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_poll_settle.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_atomic_file.cpp.o
+[ 48%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_device_location_store.cpp.o
+[ 49%] Building CXX object CMakeFiles/alpacahttp.dir/src/http/thread_join.cpp.o
+[ 49%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/logging_adapter.cpp.o
+[ 49%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/error_mapping.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_power_port_state_store.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_power_port_switch_driver.cpp.o
+[ 50%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/host_timezone.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_soft_pwm_ports.cpp.o
+[ 50%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/wifi_manager.cpp.o
+[ 50%] Building CXX object CMakeFiles/alpacahttp.dir/src/util/software_update.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_rotator_sync_offset_store.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_unique_id.cpp.o
+[ 50%] Building CXX object CMakeFiles/alpacahttp.dir/src/discovery/discovery.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_device_name.cpp.o
+[ 50%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_polled_state.cpp.o
+[ 51%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_link_epoch.cpp.o
+[ 51%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_tcp_connect.cpp.o
+[ 52%] Linking CXX static library libalpacahttp.a
+[ 52%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_stream_link_health.cpp.o
+[ 52%] Built target alpacahttp
+[ 52%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_shared_open_table.cpp.o
+[ 52%] Building CXX object CMakeFiles/alpacahttp_server.dir/examples/simple_server/main.cpp.o
+[ 52%] Building CXX object CMakeFiles/test_routing.dir/tests/test_routing.cpp.o
+[ 52%] Building CXX object CMakeFiles/fake_conformu_server.dir/tests/fake_conformu_server.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/test_routing.cpp:70:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h: In member function 'virtual std::pair<double, double> route_table_stubs::TelescopeStub::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h:277:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  277 |     std::pair<double, double> get_axis_rate_range(int axis) const override { return std::pair<double, double>{}; }
+      |                                                                            ^
+[ 52%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_state_snapshot.cpp.o
+[ 52%] Linking CXX executable alpacahttp_server
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/../AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/../AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/../AlpacaCore/tests/conformu_covercalibrator_factories.h:54,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/fake_conformu_server.cpp:48:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 52%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_task_clock.cpp.o
+[ 52%] Built target alpacahttp_server
+[ 52%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ttl_status_cache.cpp.o
+[ 52%] Building CXX object CMakeFiles/fake_conformu_server.dir/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/zwo_asiair_stubs.cpp.o
+[ 53%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_filterwheel_slots.cpp.o
+[ 53%] Building CXX object CMakeFiles/test_route_table.dir/tests/test_route_table.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/test_route_table.cpp:69:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h: In member function 'virtual std::pair<double, double> route_table_stubs::TelescopeStub::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h:277:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  277 |     std::pair<double, double> get_axis_rate_range(int axis) const override { return std::pair<double, double>{}; }
+      |                                                                            ^
+[ 53%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_utc_offset.cpp.o
+[ 53%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_hold_window.cpp.o
+[ 54%] Linking CXX executable test_route_table
+[ 54%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_rate_offset_model.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/rate_offset_model.h:15,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_rate_offset_model.cpp:16:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 55%] Linking CXX executable fake_conformu_server
+[ 55%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_pointing_math.cpp.o
+[ 55%] Built target test_route_table
+[ 55%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_fake_mount_motion_model.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_pointing_math.cpp:15:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 55%] Building CXX object CMakeFiles/test_device_call.dir/tests/test_device_call.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_fake_mount_motion_model.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_fake_timed_completion.cpp.o
+[ 56%] Built target fake_conformu_server
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_telescope_command_gate.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/telescope_command_gate.h:17,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_telescope_command_gate.cpp:19:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 56%] Building CXX object CMakeFiles/test_management_call.dir/tests/test_management_call.cpp.o
+[ 56%] Linking CXX executable test_device_call
+[ 56%] Built target test_device_call
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_camera_frame_request.cpp.o
+[ 56%] Building CXX object CMakeFiles/test_image_payload.dir/tests/test_image_payload.cpp.o
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_sexagesimal.cpp.o
+[ 56%] Linking CXX executable test_management_call
+[ 56%] Built target test_management_call
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_thermal_camera_choice.cpp.o
+[ 56%] Building CXX object CMakeFiles/test_persisted_devices_concurrency.dir/tests/test_persisted_devices_concurrency.cpp.o
+[ 56%] Linking CXX executable test_image_payload
+[ 56%] Linking CXX executable test_routing
+[ 56%] Built target test_image_payload
+[ 56%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_async_operation.cpp.o
+[ 57%] Building CXX object CMakeFiles/test_persisted_config_store.dir/tests/test_persisted_config_store.cpp.o
+[ 57%] Linking CXX executable test_persisted_devices_concurrency
+[ 57%] Built target test_routing
+[ 57%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_motion_owner.cpp.o
+[ 57%] Linking CXX executable test_persisted_config_store
+[ 57%] Built target test_persisted_config_store
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_motion_guards.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_motion_guards.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 58%] Building CXX object CMakeFiles/test_secret_store.dir/tests/test_secret_store.cpp.o
+[ 58%] Building CXX object CMakeFiles/test_client_connection_ledger.dir/tests/test_client_connection_ledger.cpp.o
+[ 58%] Built target test_persisted_devices_concurrency
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_raw_command_policy.cpp.o
+[ 58%] Linking CXX executable test_client_connection_ledger
+[ 58%] Built target test_client_connection_ledger
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_move_axis_lease.cpp.o
+[ 58%] Building CXX object CMakeFiles/test_server_socket.dir/tests/test_server_socket.cpp.o
+[ 58%] Building CXX object CMakeFiles/test_thread_join.dir/tests/test_thread_join.cpp.o
+[ 58%] Linking CXX executable test_secret_store
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_move_axis_cap.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/test_server_socket.cpp:55:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h: In member function 'virtual std::pair<double, double> route_table_stubs::TelescopeStub::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h:277:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  277 |     std::pair<double, double> get_axis_rate_range(int axis) const override { return std::pair<double, double>{}; }
+      |                                                                            ^
+[ 58%] Built target test_secret_store
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_lock_gate.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/move_axis_cap.h:19,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_move_axis_cap.cpp:16:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 58%] Linking CXX executable test_thread_join
+[ 58%] Built target test_thread_join
+[ 58%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_capture_session.cpp.o
+[ 58%] Building CXX object CMakeFiles/test_catalog_json.dir/tests/test_catalog_json.cpp.o
+[ 58%] Building CXX object CMakeFiles/test_gpio_config_pin.dir/tests/test_gpio_config_pin.cpp.o
+[ 59%] Linking CXX executable test_server_socket
+[ 60%] Linking CXX executable test_gpio_config_pin
+[ 60%] Linking CXX executable test_catalog_json
+[ 60%] Built target test_catalog_json
+[ 60%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_connection_resolver.cpp.o
+[ 60%] Built target test_server_socket
+[ 61%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_serial_by_id_scan.cpp.o
+[ 61%] Building CXX object CMakeFiles/test_json.dir/tests/test_json.cpp.o
+[ 61%] Building CXX object CMakeFiles/test_discovery.dir/tests/test_discovery.cpp.o
+[ 61%] Built target test_gpio_config_pin
+[ 61%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_serial_link.cpp.o
+[ 61%] Linking CXX executable test_json
+[ 61%] Built target test_json
+[ 61%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_serial_read.cpp.o
+[ 61%] Linking CXX executable test_discovery
+[ 62%] Building CXX object CMakeFiles/test_config.dir/tests/test_config.cpp.o
+[ 62%] Building CXX object CMakeFiles/test_log_text.dir/tests/test_log_text.cpp.o
+[ 62%] Linking CXX executable test_log_text
+[ 62%] Built target test_log_text
+[ 62%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_mount_read_until_hangup.cpp.o
+[ 62%] Building CXX object CMakeFiles/test_log_size_cap.dir/tests/test_log_size_cap.cpp.o
+[ 62%] Linking CXX executable test_config
+[ 62%] Built target test_config
+[ 62%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_mount_tcp_hangup.cpp.o
+[ 62%] Built target test_discovery
+[ 62%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_mount_connect_cancel.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_mount_tcp_hangup.cpp:38:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 63%] Linking CXX executable test_log_size_cap
+[ 63%] Building CXX object CMakeFiles/test_router_log_level.dir/tests/test_router_log_level.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_mount_connect_cancel.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 63%] Built target test_log_size_cap
+[ 64%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_nexstar_frame.cpp.o
+[ 65%] Building CXX object CMakeFiles/test_router_shutdown.dir/tests/test_router_shutdown.cpp.o
+[ 65%] Building CXX object CMakeFiles/test_loglevel_port.dir/tests/test_loglevel_port.cpp.o
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_stress_call_guard.cpp.o
+[ 65%] Linking CXX executable test_router_log_level
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_handset_probe.cpp.o
+[ 65%] Linking CXX executable test_router_shutdown
+[ 65%] Linking CXX executable test_loglevel_port
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_telescope_driver_watchdog.cpp.o
+[ 65%] Built target test_router_log_level
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_units.cpp.o
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_telescope_driver_watchdog.cpp: In member function 'virtual std::pair<double, double> {anonymous}::WatchdogUnitStubDriver::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_telescope_driver_watchdog.cpp:216:71: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  216 |     std::pair<double, double> get_axis_rate_range(int) const override { return {0.0, 0.0}; }
+      |                                                                       ^
+[ 65%] Built target test_router_shutdown
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_version_format.cpp.o
+[ 65%] Building CXX object CMakeFiles/test_atomic_settings.dir/tests/test_atomic_settings.cpp.o
+[ 65%] Built target test_loglevel_port
+[ 65%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_camera.cpp.o
+[ 65%] Building CXX object CMakeFiles/test_yaml_comment.dir/tests/test_yaml_comment.cpp.o
+[ 66%] Building CXX object CMakeFiles/test_wifi_manager.dir/tests/test_wifi_manager.cpp.o
+[ 67%] Linking CXX executable test_yaml_comment
+[ 67%] Built target test_yaml_comment
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_camera_identity.cpp.o
+[ 68%] Linking CXX executable test_atomic_settings
+[ 68%] Building CXX object CMakeFiles/test_wifi_manager.dir/tests/fake_nm_bus.cpp.o
+[ 68%] Building CXX object CMakeFiles/test_router_management.dir/tests/test_router_management.cpp.o
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_camera_catalog.cpp.o
+[ 68%] Linking CXX executable test_wifi_manager
+[ 68%] Built target test_wifi_manager
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_fake_sdk.cpp.o
+[ 68%] Built target test_atomic_settings
+[ 68%] Building CXX object CMakeFiles/test_router_management.dir/tests/fake_nm_bus.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/test_router_management.cpp:55:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h: In member function 'virtual std::pair<double, double> route_table_stubs::TelescopeStub::get_axis_rate_range(int) const':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaHTTP/tests/route_table_stubs.h:277:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  277 |     std::pair<double, double> get_axis_rate_range(int axis) const override { return std::pair<double, double>{}; }
+      |                                                                            ^
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_seam_fakes.cpp.o
+[ 68%] Building CXX object CMakeFiles/test_wifi_ssid.dir/tests/test_wifi_ssid.cpp.o
+[ 68%] Linking CXX executable test_wifi_ssid
+[ 68%] Linking CXX executable test_router_management
+[ 68%] Built target test_wifi_ssid
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_camera_clock.cpp.o
+[ 68%] Building CXX object CMakeFiles/test_response_utf8.dir/tests/test_response_utf8.cpp.o
+[ 68%] Building CXX object CMakeFiles/test_software_update.dir/tests/test_software_update.cpp.o
+[ 68%] Built target test_router_management
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_focuser.cpp.o
+[ 68%] Linking CXX executable test_response_utf8
+[ 68%] Built target test_response_utf8
+[ 68%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_filterwheel.cpp.o
+[ 68%] Linking CXX executable test_software_update
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_concurrency_stress.cpp.o
+[ 69%] Built target test_software_update
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_rotator.cpp.o
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_rotator_reverse_stall.cpp.o
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_efw_caa_link.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_zwo_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_concurrency_stress.cpp:50:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_switch.cpp.o
+[ 69%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_asiair_switch.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/catalog/motion_limit_fields.h:22,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/../src/vendors/zwo/zwo_fields.h:24,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_switch.cpp:31:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_asiair_plus_switch.cpp.o
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/zwo_asiair_stubs.cpp.o
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_asiair_concurrency_stress.cpp.o
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_telescope.cpp.o
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_fake_mount.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_zwo_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_telescope.cpp:39:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_zwo_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_fake_mount.cpp:34:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_telescope_clock.cpp.o
+[ 70%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_telemetry_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_telemetry_concurrency_stress.cpp:17:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_zwo_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_telescope_clock.cpp:41:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_async_slew_failure.cpp.o
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_serial_ownership.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_async_slew_failure.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_reply_sync.cpp.o
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_network_isolation.cpp.o
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_identity.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_zwo_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_mount_network_isolation.cpp:28:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_identity_claim.cpp.o
+[ 71%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_zwo_mount_clock_trust.cpp.o
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_enumeration.cpp.o
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_camera.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_zwo_mount_clock_trust.cpp:25:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/qhy_camera_concurrency_stress.cpp.o
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_filterwheel.cpp.o
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_fake_sdk.cpp.o
+[ 72%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_focuser.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_focuser_snapshot.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_focuser_concurrency_stress.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_focuser_deferred_connect.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_cfw3_filterwheel.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_cfw3_concurrency_stress.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_cfw3_filterwheel_deferred_connect.cpp.o
+[ 73%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_qhy_serial_ownership.cpp.o
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_telescope.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_telescope.cpp:45:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_clock_trust.cpp.o
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_concurrency_stress.cpp.o
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_async_park.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_async_park.cpp:22:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_concurrency_stress.cpp:37:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_async_slew_failure.cpp.o
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_slot.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_async_slew_failure.cpp:23:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_slot.cpp:39:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 74%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_initiator_supersede.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_initiator_supersede.cpp:46:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_telescope_deferred_connect.cpp.o
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_precise_position.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_telescope_deferred_connect.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_goto_landing.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_precise_position.cpp:27:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_telescope_snapshot.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_goto_landing.cpp:31:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_serial_ownership.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_telescope_snapshot.cpp:56:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_serial_ownership.cpp:49:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_motion_owner.cpp.o
+[ 75%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_synscan_superseded_pulse_estimate.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_synscan_handset.h:70,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_synscan_motion_owner.cpp:34:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_telescope.cpp.o
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_async.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_skywatcher_async.cpp:28:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_serial.cpp.o
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_pointing.cpp.o
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_skywatcher_telescope.cpp: In function 'void CATCH2_INTERNAL_TEST_16()':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_skywatcher_telescope.cpp:252:49: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  252 |     auto primary = driver->get_axis_rate_range(0);
+      |                                                 ^
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_link_loss.cpp.o
+[ 76%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_snapshot.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_motion_limits.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_backlash.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_concurrency_stress.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_getter_locks.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_async_slew_failure.cpp.o
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_telescope_deferred_connect.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_skywatcher_async_slew_failure.cpp:24:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 77%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_skywatcher_motion_owner.cpp.o
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_telescope.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_telescope.cpp:19:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_ieaf_focuser.cpp.o
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_filterwheel.cpp.o
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_concurrency_stress.cpp:51:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_ifr_focuser.cpp.o
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_ifr_rotator.cpp.o
+[ 78%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_ifr_concurrency_stress.cpp.o
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_async_slew_failure.cpp.o
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_site_writes.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_async_slew_failure.cpp:47:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_fake_motion_mode.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_site_writes.cpp:34:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_clock_sync_slot.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_fake_motion_mode.cpp:27:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_getter_locks.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_clock_sync_slot.cpp:45:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 79%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_polled_state.cpp.o
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_abort_slew.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_getter_locks.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_polled_state.cpp:41:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_abort_slew.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_telescope_deferred_connect.cpp.o
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_ieaf_focuser_deferred_connect.cpp.o
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_serial_ownership.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_telescope_deferred_connect.cpp:28:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_remembered_location.cpp.o
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_iguider_camera.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_serial_ownership.cpp:56:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 80%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_iguider_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_ioptron_mount.h:48,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_ioptron_remembered_location.cpp:42:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_switch.cpp.o
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_ioptron_switch_concurrency_stress.cpp.o
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_telescope.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_telescope.cpp:17:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_fake_motion_mode.cpp.o
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_clock_trust.cpp.o
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_onstep_mount.h:66,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_fake_motion_mode.cpp:24:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 81%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_telescope_deferred_connect.cpp.o
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_link_loss.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_link_loss.cpp:31:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_serial_ownership.cpp.o
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_getter_locks.cpp.o
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_telescope_snapshot.cpp.o
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_focuser.cpp.o
+[ 82%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_rotator.cpp.o
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_onstep_switch.cpp.o
+In file included from /usr/include/catch2/catch_test_macros.hpp:11,
+                 from /usr/include/catch2/catch_template_test_macros.hpp:20,
+                 from /usr/include/catch2/catch_all.hpp:37,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/catch2_compat.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_telescope_snapshot.cpp:48:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_telescope_snapshot.cpp: In function 'void CATCH2_INTERNAL_TEST_389()':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_onstep_telescope_snapshot.cpp:4503:62: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 4503 |     CHECK(ranges[0].second == rig.driver->get_axis_rate_range(1).second);
+      |                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_http_client.cpp.o
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_client.cpp.o
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_observingconditions.cpp.o
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_safetymonitor.cpp.o
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_rotator.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_observingconditions.cpp:45:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_safetymonitor.cpp:36:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_rotator.cpp:40:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 83%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_concurrency_stress.cpp:49:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_filterwheel.cpp.o
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_switch.cpp.o
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_telescope.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_filterwheel.cpp:41:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_switch.cpp:40:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_telescope.cpp:27:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_focuser.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_focuser.cpp:39:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_covercalibrator.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_covercalibrator.cpp:42:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_dome.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_dome.cpp:40:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 84%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_remotealpaca_camera.cpp.o
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_weewx_observingconditions.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/alpaca_upstream_script.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_remotealpaca_camera.cpp:42:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_weewx_concurrency_stress.cpp.o
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_openweather_observingconditions.cpp.o
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_openweather_concurrency_stress.cpp.o
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_focuser.cpp.o
+[ 85%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_flatpanel.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_flatpanel_v2.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_flatpanel_pro.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_pdh_switch.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_remembered_location.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_concurrency_stress.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_focuser_deferred_connect.cpp.o
+[ 86%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_focuser_snapshot.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_focuser_connect_budget.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gemini_serial_ownership.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_covercalibrator.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_rotator.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_filterwheel.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_box_switch.cpp.o
+[ 87%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_concurrency_stress.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_wandererastro_boundaries.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_serial_port_retune_repro.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_simulator_dome.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_simulator_concurrency_stress.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_scopedome_dome.cpp.o
+[ 88%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_scopedome_concurrency_stress.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_allsky.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_allsky_concurrency_stress.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_deepskydad_covercalibrator.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_deepskydad_concurrency_stress.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_primalucelab_catalog.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_primalucelab_concurrency_stress.cpp.o
+[ 89%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_astroasis_focuser.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_astroasis_concurrency_stress.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_astroasis_focuser_deferred_connect.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/astroasis_hidapi_stubs.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_jackery_protocol.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_jackery_link.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_jackery_safetymonitor.cpp.o
+[ 90%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_jackery_switch.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_jackery_concurrency_stress.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_camera.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_fake_sdk.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_concurrency_stress.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_sv241_protocol.cpp.o
+[ 91%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_sv241_switch.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_svbony_sv241_concurrency_stress.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gphoto_camera.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gphoto_fake_sdk.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_gphoto_concurrency_stress.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_telescope.cpp.o
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_protocol.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_telescope.cpp:19:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_protocol.cpp:42:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 92%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_geometry.cpp.o
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_telescope.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_telescope.cpp:50:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_telemetry.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_telemetry.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_link_loss.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_link_loss.cpp:41:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_tcp_transport.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_aux_tcp_adapter.h:40,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_tcp_transport.cpp:35:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_fake_motion_mode.cpp.o
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_tcp_driver.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_aux_tcp_adapter.h:40,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_fake_motion_mode.cpp:30:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_aux_tcp_adapter.h:40,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_tcp_driver.cpp:37:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 93%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_goto_direction.cpp.o
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_goto_safety.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_goto_direction.cpp:36:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_goto_safety.cpp:33:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_home_reference.cpp.o
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_getter_wait.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_home_reference.cpp:39:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_concurrency_stress.cpp.o
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_clock_trust.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_getter_wait.cpp:32:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_aux_tcp_adapter.h:40,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_concurrency_stress.cpp:24:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 94%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_concurrency_stress.cpp.o
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_async_park.cpp.o
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_telescope_deferred_connect.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_async_park.cpp:22:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_async_slew_failure.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_async_slew_failure.cpp:23:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_dew_heater_protocol.cpp.o
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_dew_heater_switch.cpp.o
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_dew_heater_concurrency_stress.cpp.o
+[ 95%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_focuser.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_focuser_concurrency_stress.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_serial_ownership.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_aux_beacon.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_nexstar_motion_owner.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_celestron_cgx_motion_owner.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_handset.h:74,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_nexstar_motion_owner.cpp:34:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/cgx_motion_bridge.h:43,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_celestron_cgx_mount.h:39,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_celestron_cgx_motion_owner.cpp:39:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_bisque_telescope.cpp.o
+[ 96%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_bisque_telescope_snapshot.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/motion_guards.h:21,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_bisque_telescope.cpp:19:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_bisque_telescope_snapshot.cpp:21:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_bisque_fake_motion_mode.cpp.o
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_bisque_getter_locks.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_mount_motion_model.h:47,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/fake_bisque_mount.h:31,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_bisque_fake_motion_mode.cpp:26:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_bisque_getter_locks.cpp:18:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_bisque_concurrency_stress.cpp.o
+In file included from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/vendor/bisque/bisque_telescope_driver.h:16,
+                 from /__w/AlpacaBridge/AlpacaBridge/AlpacaCore/tests/test_bisque_concurrency_stress.cpp:29:
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h: In function 'std::pair<double, double> alpacacore::util::alt_az_from_ra_dec(double, double, double, double)':
+/__w/AlpacaBridge/AlpacaBridge/AlpacaCore/include/alpacacore/util/pointing.h:114:76: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  114 |                                                     double latitude_degrees) {
+      |                                                                            ^
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_camera.cpp.o
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_focuser.cpp.o
+[ 97%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_filterwheel.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_thermal_switch.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_fake_sdk.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_toupcam_family_sdk.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_concurrency_stress.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_switch.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_touptek_stellavita_gpio.cpp.o
+[ 98%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_altair_camera.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/altair_concurrency_stress.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_playerone_camera.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_playerone_filterwheel.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_playerone_switch.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_playerone_concurrency_stress.cpp.o
+[100%] Building CXX object AlpacaCore/tests/CMakeFiles/alpacacore_tests.dir/test_filterwheel_move_model.cpp.o
+[100%] Linking CXX executable alpacacore_tests
+[100%] Built target alpacacore_tests
