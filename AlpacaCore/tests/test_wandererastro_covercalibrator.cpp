@@ -388,6 +388,133 @@ TEST_CASE("WandererAstro CoverCalibrator Driver - a frame from another product i
 }
 
 // ---------------------------------------------------------------------------
+// Issue #3380: a cover move that never arrives is a failed move (ascom-contract.instructions.md, "A failed async
+// operation body keeps its error"): CoverState Error and CoverMoving false after kMoveTimeout (120 s), kept until the
+// next cover command or a reconnect. The fake keeps streaming the closed angle, so an Open never arrives.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const char* const kCoverOpenFrame = "WandererCoverV4ProA20240301A10.0A270.0A270.0A12.5A0A0A0\n";
+
+// Steps virtual time by @p total in 5 s steps (under the 10 s silence limit), letting fresh frames land at each
+// new time so the link stays healthy and only the stuck move is under test.
+void step_with_frames(alpacacore::test::FakeTaskClock& clock, std::chrono::seconds total) {
+    for (auto t = std::chrono::seconds(0); t < total; t += std::chrono::seconds(5)) {
+        REQUIRE(advance_one_pass(clock, std::chrono::seconds(5)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // frames every 50 ms
+    }
+}
+
+// Connects, opens, and waits out the move bound: the driver reads Error.
+void fail_an_open(alpacacore::CoverCalibratorDriver& driver, alpacacore::test::FakeTaskClock& clock) {
+    driver.set_connected(true);
+    REQUIRE(driver.get_cover_state() == alpacacore::CoverState::Closed);
+    driver.open_cover();
+    step_with_frames(clock, std::chrono::seconds(125));
+    REQUIRE(driver.get_link_fault().empty());
+    REQUIRE(driver.get_cover_state() == alpacacore::CoverState::Error);
+}
+
+}  // namespace
+
+// #3380: Falsified by: wandererastro_covercalibrator_driver.cpp cover_state_locked() returning Moving for an
+// Opening target that has not arrived, with no time bound.
+TEST_CASE("WandererAstro CoverCalibrator Driver - an Open the cover never carries out ends in CoverState Error",
+          "[wandererastro][covercalibrator][unit][fake]") {
+    using alpacacore::CoverState;
+    alpacacore::test::FakeTaskClock clock;  // outlives the driver
+    alpacacore::test::FakeSerialStreamer cover(kCoverFrame, std::chrono::milliseconds(50));
+    auto driver =
+        alpacacore::vendor::wandererastro::create_wandererastro_covercalibrator(0, cover.slave_path(), 19200, clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_cover_state() == CoverState::Closed);
+
+    driver->open_cover();
+    step_with_frames(clock, std::chrono::seconds(115));
+    CHECK(driver->get_cover_state() == CoverState::Moving);  // inside the bound
+    CHECK(driver->get_cover_moving());
+    step_with_frames(clock, std::chrono::seconds(10));
+    REQUIRE(driver->get_link_fault().empty());
+    CHECK(driver->get_cover_state() == CoverState::Error);
+    CHECK_FALSE(driver->get_cover_moving());
+
+    // The failure is kept even if the cover turns up at the open angle later.
+    cover.set_frame(kCoverOpenFrame);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(driver->get_cover_state() == CoverState::Error);
+
+    // The next cover command clears it: a Close from the open angle is a fresh move.
+    driver->close_cover();
+    CHECK(driver->get_cover_state() == CoverState::Moving);
+    driver->set_connected(false);
+}
+
+// #3380: Falsified by: wandererastro_covercalibrator_driver.cpp halt_cover() not clearing move_failed_.
+TEST_CASE("WandererAstro CoverCalibrator Driver - HaltCover clears a failed cover move",
+          "[wandererastro][covercalibrator][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;  // outlives the driver
+    alpacacore::test::FakeSerialStreamer cover(kCoverFrame, std::chrono::milliseconds(50));
+    auto driver =
+        alpacacore::vendor::wandererastro::create_wandererastro_covercalibrator(0, cover.slave_path(), 19200, clock);
+    fail_an_open(*driver, clock);
+    driver->halt_cover();
+    CHECK(driver->get_cover_state() == alpacacore::CoverState::Closed);
+    CHECK_FALSE(driver->get_cover_moving());
+    driver->set_connected(false);
+}
+
+// #3380: Falsified by: wandererastro_covercalibrator_driver.cpp set_connected(true) not clearing move_failed_.
+TEST_CASE("WandererAstro CoverCalibrator Driver - reconnect clears a failed cover move",
+          "[wandererastro][covercalibrator][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;  // outlives the driver
+    alpacacore::test::FakeSerialStreamer cover(kCoverFrame, std::chrono::milliseconds(50));
+    auto driver =
+        alpacacore::vendor::wandererastro::create_wandererastro_covercalibrator(0, cover.slave_path(), 19200, clock);
+    fail_an_open(*driver, clock);
+    driver->set_connected(false);
+    driver->set_connected(true);
+    CHECK(driver->get_cover_state() == alpacacore::CoverState::Closed);
+    driver->set_connected(false);
+}
+
+// #3380: Falsified by: wandererastro_covercalibrator_driver.cpp open_cover() not clearing move_failed_.
+TEST_CASE("WandererAstro CoverCalibrator Driver - an Open clears a failed Close",
+          "[wandererastro][covercalibrator][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;  // outlives the driver
+    alpacacore::test::FakeSerialStreamer cover(kCoverOpenFrame, std::chrono::milliseconds(50));
+    auto driver =
+        alpacacore::vendor::wandererastro::create_wandererastro_covercalibrator(0, cover.slave_path(), 19200, clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_cover_state() == alpacacore::CoverState::Open);
+    driver->close_cover();  // the fake keeps streaming the open angle, so the Close never arrives
+    step_with_frames(clock, std::chrono::seconds(125));
+    REQUIRE(driver->get_link_fault().empty());
+    REQUIRE(driver->get_cover_state() == alpacacore::CoverState::Error);
+    driver->open_cover();
+    CHECK(driver->get_cover_state() == alpacacore::CoverState::Open);
+    CHECK_FALSE(driver->get_cover_moving());
+    driver->set_connected(false);
+}
+
+// #3380: Falsified by: wandererastro_covercalibrator_driver.cpp open_cover() not stamping command_at_ with the
+// clock time of the command.
+TEST_CASE("WandererAstro CoverCalibrator Driver - the move bound counts from the Open, not from the clock start",
+          "[wandererastro][covercalibrator][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;  // outlives the driver
+    alpacacore::test::FakeSerialStreamer cover(kCoverFrame, std::chrono::milliseconds(50));
+    auto driver =
+        alpacacore::vendor::wandererastro::create_wandererastro_covercalibrator(0, cover.slave_path(), 19200, clock);
+    driver->set_connected(true);
+    step_with_frames(clock, std::chrono::seconds(300));  // the clock is well past the bound before the Open
+    REQUIRE(driver->get_link_fault().empty());
+    driver->open_cover();
+    CHECK(driver->get_cover_state() == alpacacore::CoverState::Moving);
+    CHECK(driver->get_cover_moving());
+    driver->set_connected(false);
+}
+
+// ---------------------------------------------------------------------------
 // Decision 0009 (issue #1988): a hangup is a lost link at once, a silence fault
 // standing for util::kLinkStalenessBound is one too, the loss reason is the one
 // fault text until the next Connect or Disconnect, and only the client relinks.
@@ -861,7 +988,8 @@ TEST_CASE("WandererAstro Cover scan - a port that hangs up mid-probe is read at 
     namespace util = alpacacore::util;
     alpacacore::test::FakeUsbSerialTree tree;
     const alpacacore::test::wanderer::ScopedScanRoots roots(wanderer::set_wanderer_cover_scan_roots_for_testing, tree);
-    alpacacore::test::FakeSerialStreamer cover(kCoverFrame, std::chrono::milliseconds(20), std::chrono::seconds(60));
+    // A line that is no status keeps the probe reading, so the first counted read says it is past open().
+    alpacacore::test::FakeSerialStreamer cover("noise\n", std::chrono::milliseconds(20));
     const std::string port = cover.slave_path();
     tree.add_linked_port("ttyUSB0", port, "1a86", "", "USB Serial");
     g_cover_probe_reads.store(0);
@@ -872,7 +1000,8 @@ TEST_CASE("WandererAstro Cover scan - a port that hangs up mid-probe is read at 
     } restore{util::tty_read_syscall_for_testing().exchange(counting_probe_read)};
 
     auto scan = std::async(std::launch::async, [] { return wanderer::enumerate_wanderer_ports(); });
-    REQUIRE(wait_until([&] { return alpacacore::util::is_serial_port_in_use(port); }, std::chrono::seconds(5)));
+    // Not the registry claim: a cut between the claim and open() leaves the probe nothing to read.
+    REQUIRE(wait_until([] { return g_cover_probe_reads.load() > 0; }, std::chrono::seconds(5)));
     cover.sever_link();
     CHECK(scan.get().empty());
     // A 50 ms pause per failed read over the 2.5 s window is about 50 reads; a spin makes tens of thousands.
