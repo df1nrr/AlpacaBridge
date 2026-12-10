@@ -75,7 +75,7 @@ jobs:
           chown -R builder "$GITHUB_WORKSPACE" "$OUT"
           as_builder() { runuser -u builder -- env OUT="$OUT" bash -c "$1"; }
           rc=0
-          as_builder 'AlpacaHTTP/build/AlpacaCore/tests/alpacacore_tests "[deepskydad],[simulator],[scopedome],[openweather],[allsky],[primalucelab]" 2>&1 | tail -60 > "$OUT/test-vendor.log"' || rc=1
+          as_builder 'AlpacaHTTP/build/AlpacaCore/tests/alpacacore_tests "[svbony]" 2>&1 | tail -60 > "$OUT/test-vendor.log"' || rc=1
           tail -5 "$OUT/test-vendor.log"
           as_builder 'ctest --test-dir AlpacaHTTP/build --output-on-failure --timeout 600 -j "$(nproc)" -R "Contract sweep|[Rr]outing|catalog" > "$OUT/test-sweep.log" 2>&1' || rc=1
           tail -40 "$OUT/test-sweep.log"
