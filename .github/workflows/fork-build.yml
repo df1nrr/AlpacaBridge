@@ -1,0 +1,150 @@
+# Fork-only build (df1nrr/AlpacaBridge): on a push to a driver/** or fork/** branch,
+# build every vendor with the tests on arm64 Debian 13, run the suite, then build the
+# .deb. The test log and the .deb are uploaded as artifacts and committed to the
+# `fork-build-output` branch so they can be fetched with plain git.
+name: Fork build
+
+on:
+  push:
+    branches:
+      - 'driver/**'
+      - 'fork/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to push the output branch
+
+concurrency:
+  group: fork-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 150
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      OUT: /tmp/out   # outside the workspace, which actions/checkout cleans
+    steps:
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          { apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates git python3 dpkg-dev binutils \
+              build-essential catch2 file nodejs
+          } > "$OUT/setup.log" 2>&1 || { tail -50 "$OUT/setup.log"; exit 1; }
+          git config --global --add safe.directory '*'
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4.x pinned
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -o pipefail
+          apt-get build-dep -y ./ 2>&1 | tail -60 > "$OUT/build-dep.log"
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Build (all vendors, tests on)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The gphoto vendor links the bundled libgphoto2: build it and install it into
+          # its real prefix, as ci.yml does (we are root in the container).
+          scripts/build_bundled_gphoto.sh --destdir /tmp/gphoto-stage --build-dir /tmp/gphoto-src \
+            --jobs "$(nproc)" > "$OUT/gphoto.log" 2>&1 || { tail -60 "$OUT/gphoto.log"; exit 1; }
+          cp -a --no-preserve=ownership /tmp/gphoto-stage/. /
+          ldconfig
+          cmake -S AlpacaHTTP -B AlpacaHTTP/build -DALPACAHTTP_BUILD_TESTS=ON -DALPACACORE_BUILD_TESTS=ON \
+            -DALPACACORE_ENABLE_ALL_VENDORS=ON > "$OUT/configure.log" 2>&1 || { tail -60 "$OUT/configure.log"; exit 1; }
+          cmake --build AlpacaHTTP/build --parallel "$(nproc)" 2>&1 | tee "$OUT/build.log" | grep -E "error|warning: " || true
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Test (new vendor, contract sweep, routing)
+        # Tests run as an unprivileged user: root ignores file permissions, and
+        # test_routing checks that a read-only config directory refuses a write.
+        shell: bash
+        run: |
+          set -o pipefail
+          id builder >/dev/null 2>&1 || useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE" "$OUT"
+          as_builder() { runuser -u builder -- env OUT="$OUT" bash -c "$1"; }
+          rc=0
+          as_builder 'AlpacaHTTP/build/AlpacaCore/tests/alpacacore_tests "[deepskydad],[simulator],[scopedome],[openweather],[allsky],[primalucelab]" 2>&1 | tail -60 > "$OUT/test-vendor.log"' || rc=1
+          tail -5 "$OUT/test-vendor.log"
+          as_builder 'ctest --test-dir AlpacaHTTP/build --output-on-failure --timeout 600 -j "$(nproc)" -R "Contract sweep|[Rr]outing|catalog" > "$OUT/test-sweep.log" 2>&1' || rc=1
+          tail -40 "$OUT/test-sweep.log"
+          # test_routing is one process for every case: keep its whole output.
+          as_builder 'cd AlpacaHTTP/build/test_routing_cwd && ../test_routing > "$OUT/test-routing.log" 2>&1' || { rc=1; grep -A3 "EXPECT failed" "$OUT/test-routing.log" | tail -20; }
+          exit $rc
+
+      - name: Test (web UI)
+        shell: bash
+        run: |
+          mapfile -t tests < <(git ls-files 'AlpacaHTTP/tests/web/*.test.js')
+          node --test "${tests[@]}" > "$OUT/test-web.log" 2>&1 || { grep -B2 -A25 "^not ok" "$OUT/test-web.log" | head -80; exit 1; }
+          tail -8 "$OUT/test-web.log"
+
+      - name: Test (full suite)
+        shell: bash
+        run: |
+          runuser -u builder -- env OUT="$OUT" bash -c 'ctest --test-dir AlpacaHTTP/build --output-on-failure --timeout 600 -j "$(nproc)" -E "\[stress\]" > "$OUT/test-full.log" 2>&1' \
+            || { tail -120 "$OUT/test-full.log"; exit 1; }
+
+      - name: Build the .deb
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf AlpacaHTTP/build
+          scripts/build_deb.sh > "$OUT/build-deb.log" 2>&1 || { tail -60 "$OUT/build-deb.log"; exit 1; }
+          # Repack with a fork version above the upstream one it is built from
+          # (6.0.0~beta4 -> 6.0.0~beta4+df1nrr.<UTC stamp>), so apt installs it as an
+          # upgrade over upstream and over an older fork build.
+          deb="$(ls ../alpacabridge_*_arm64.deb)"
+          base="$(dpkg-deb -f "$deb" Version)"
+          ver="${base}+df1nrr.$(date -u +%Y%m%d%H%M)"
+          rm -rf /tmp/repack && dpkg-deb -R "$deb" /tmp/repack
+          sed -i "s/^Version: .*/Version: ${ver}/" /tmp/repack/DEBIAN/control
+          dpkg-deb -Zxz -b /tmp/repack "$OUT/alpacabridge_${ver}_arm64.deb" > /dev/null
+          dpkg-deb --info "$OUT/alpacabridge_${ver}_arm64.deb" > "$OUT/deb-info.txt"
+          grep -E "Package|Version|Architecture" "$OUT/deb-info.txt" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fork-build
+          path: /tmp/out/
+
+      - name: Commit outputs to fork-build-output branch
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+          REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          src_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+          mkdir -p "$OUT" /tmp/publish-out && cd /tmp/publish-out
+          git init -q -b fork-build-output
+          for f in "$OUT"/*; do
+            [ -f "$f" ] || continue
+            if [ "$(stat -c %s "$f")" -gt 95000000 ]; then
+              split -b 90m -d "$f" "$(basename "$f").part"
+            else
+              cp "$f" .
+            fi
+          done
+          { echo "source: $REF $src_sha"; echo "run: $RUN_URL"; echo "job status: $JOB_STATUS"; } > BUILD_INFO.txt
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "fork build of $REF $src_sha"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" fork-build-output

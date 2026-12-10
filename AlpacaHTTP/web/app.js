@@ -3384,6 +3384,15 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('astroasis-config').style.display = 'block';
     } else if (vendor === 'deepskydad') {
         document.getElementById('deepskydad-config').style.display = 'block';
+    } else if (vendor === 'simulator') {
+        document.getElementById('simulator-config').style.display = 'block';
+    } else if (vendor === 'scopedome') {
+        document.getElementById('scopedome-config').style.display = 'block';
+    } else if (vendor === 'allsky') {
+        document.getElementById('allsky-config').style.display = 'block';
+        const allskyType = normalizeDeviceType(document.getElementById('device-type').value);
+        document.getElementById('allsky-oc-fields').style.display = allskyType === 'observingconditions' ? 'block' : 'none';
+        document.getElementById('allsky-safety-fields').style.display = allskyType === 'safetymonitor' ? 'block' : 'none';
     } else if (vendor === 'ioptron') {
         document.getElementById('ioptron-config').style.display = 'block';
         updateIoptronConfigFields();
@@ -5101,6 +5110,48 @@ document.getElementById('device-form').addEventListener('submit', async function
         if (deviceData.connectionType !== 'serial') {
             const panelIndex = readOptionalNumber(formData, 'deepskydadPanelIndex');
             deviceData.panelIndex = panelIndex !== null ? panelIndex : 0;
+        }
+    } else if (deviceData.vendor === 'simulator') {
+        const simNumber = (name, fallback) => {
+            const value = readOptionalNumber(formData, name);
+            return value !== null ? value : fallback;
+        };
+        deviceData.slewRateDegPerSec = simNumber('simulatorDomeSlewRate', 6);
+        deviceData.shutterTimeSec = simNumber('simulatorDomeShutterTime', 10);
+        deviceData.homeAzimuth = simNumber('simulatorDomeHomeAzimuth', 0);
+        deviceData.parkAzimuth = simNumber('simulatorDomeParkAzimuth', 180);
+    } else if (deviceData.vendor === 'scopedome') {
+        const sdNumber = (name, fallback) => {
+            const value = readOptionalNumber(formData, name);
+            return value !== null ? value : fallback;
+        };
+        deviceData.portPath = (formData.get('scopedomePortPath') || '').trim();
+        deviceData.homeAzimuth = sdNumber('scopedomeHomeAzimuth', 0);
+        deviceData.parkAzimuth = sdNumber('scopedomeParkAzimuth', 0);
+        deviceData.azimuthTolerance = sdNumber('scopedomeAzimuthTolerance', 1);
+        deviceData.shutterTimeoutSec = sdNumber('scopedomeShutterTimeout', 180);
+    } else if (deviceData.vendor === 'allsky') {
+        const asNumber = (name, fallback) => {
+            const value = readOptionalNumber(formData, name);
+            return value !== null ? value : fallback;
+        };
+        const p = normalizeDeviceType(deviceData.deviceType) === 'safetymonitor' ? 'allskySafety' : 'allskyOc';
+        deviceData.imageUrl = (formData.get(p + 'ImageUrl') || '').trim();
+        deviceData.latitude = asNumber(p + 'Latitude', 0);
+        deviceData.longitude = asNumber(p + 'Longitude', 0);
+        deviceData.clearSkyStars = asNumber(p + 'ClearSkyStars', 200);
+        deviceData.roiCenterX = asNumber(p + 'RoiCenterX', 0.47);
+        deviceData.roiCenterY = asNumber(p + 'RoiCenterY', 0.5);
+        deviceData.roiRadius = asNumber(p + 'RoiRadius', 0.36);
+        deviceData.pollIntervalSeconds = asNumber(p + 'PollInterval', 60);
+        if (p === 'allskySafety') {
+            deviceData.apiKey = (formData.get('allskySafetyApiKey') || '').trim();
+            deviceData.weatherPollIntervalSeconds = asNumber('allskySafetyWeatherPoll', 600);
+            deviceData.maxCloudCover = asNumber('allskySafetyMaxCloud', 50);
+            deviceData.maxWindSpeed = asNumber('allskySafetyMaxWind', 10);
+            deviceData.maxWindGust = asNumber('allskySafetyMaxGust', 15);
+            deviceData.maxHumidity = asNumber('allskySafetyMaxHumidity', 95);
+            deviceData.holdOffMinutes = asNumber('allskySafetyHoldOff', 15);
         }
     } else if (deviceData.vendor === 'astroasis') {
         if (!deviceData.hidPath) {

@@ -92,6 +92,15 @@
 #ifdef ALPACACORE_ENABLE_OPENWEATHER
 #include <alpacacore/vendor/openweather/openweather_observingconditions_driver.h>
 #endif
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+#include <alpacacore/vendor/simulator/simulator_dome_driver.h>
+#endif
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
+#include <alpacacore/vendor/scopedome/scopedome_dome_driver.h>
+#endif
+#ifdef ALPACACORE_ENABLE_ALLSKY
+#include <alpacacore/vendor/allsky/allsky_drivers.h>
+#endif
 #ifdef ALPACACORE_ENABLE_JACKERY
 #include <alpacacore/vendor/jackery/jackery_config.h>
 #include <alpacacore/vendor/jackery/jackery_safetymonitor_driver.h>
@@ -1175,6 +1184,52 @@ inline ContractEntry contract_entry_astroasis_focuser() {
 }
 #endif
 
+// fork (df1nrr): add-on drivers not in upstream (tier 1 only).
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+inline ContractEntry contract_entry_simulator_dome() {
+    return make_entry(
+        "simulator_dome", "simulator", "dome", DeviceType::Dome,
+        [](int n) -> std::unique_ptr<AlpacaDriver> { return vendor::simulator::create_simulator_dome(n); }, kSrcAgents);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_ALLSKY
+inline ContractEntry contract_entry_allsky_observingconditions() {
+    return make_entry(
+        "allsky_observingconditions", "allsky", "observingconditions", DeviceType::ObservingConditions,
+        [](int n) -> std::unique_ptr<AlpacaDriver> {
+            vendor::allsky::AllskyCameraConfig cfg;
+            cfg.image_url = "http://allsky.invalid/image.jpg";
+            return vendor::allsky::create_allsky_observingconditions(n, cfg);
+        },
+        kSrcAgents);
+}
+
+inline ContractEntry contract_entry_allsky_safetymonitor() {
+    auto e = make_entry(
+        "allsky_safetymonitor", "allsky", "safetymonitor", DeviceType::SafetyMonitor,
+        [](int n) -> std::unique_ptr<AlpacaDriver> {
+            vendor::allsky::WeatherSafetyConfig cfg;
+            cfg.weather.api_key = "contract-sweep";
+            return vendor::allsky::create_weather_safetymonitor(n, cfg);
+        },
+        kSrcAgents);
+    e.actions = {"status"};  // allsky_drivers.cpp get_supported_actions()
+    return e;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
+inline ContractEntry contract_entry_scopedome_dome() {
+    return make_entry(
+        "scopedome_dome", "scopedome", "dome", DeviceType::Dome,
+        [](int n) -> std::unique_ptr<AlpacaDriver> {
+            return vendor::scopedome::create_scopedome_dome(n, vendor::scopedome::ScopeDomeDomeConfig{"/dev/ttyUSB0"});
+        },
+        kSrcAgents);
+}
+#endif
+
 }  // namespace alpacacore::test::contract
 
 // ---------------------------------------------------------------------------
@@ -1212,6 +1267,21 @@ inline ContractEntry contract_entry_astroasis_focuser() {
 #define CS_IOPTRON_POWERBOX(X) X(ioptron_switch)
 #else
 #define CS_IOPTRON_POWERBOX(X)
+#endif
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+#define CS_SIMULATOR(X) X(simulator_dome)
+#else
+#define CS_SIMULATOR(X)
+#endif
+#ifdef ALPACACORE_ENABLE_ALLSKY
+#define CS_ALLSKY(X) X(allsky_observingconditions) X(allsky_safetymonitor)
+#else
+#define CS_ALLSKY(X)
+#endif
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
+#define CS_SCOPEDOME(X) X(scopedome_dome)
+#else
+#define CS_SCOPEDOME(X)
 #endif
 #ifdef ALPACACORE_ENABLE_JACKERY
 #define CS_JACKERY(X) X(jackery_safetymonitor) X(jackery_switch)
@@ -1361,6 +1431,9 @@ inline ContractEntry contract_entry_astroasis_focuser() {
     CS_BISQUE(X) \
     CS_WEEWX(X) \
     CS_OPENWEATHER(X) \
+    CS_SIMULATOR(X) \
+    CS_SCOPEDOME(X) \
+    CS_ALLSKY(X) \
     CS_REMOTEALPACA(X) \
     CS_GEMINI(X) \
     CS_SVBONY(X) \
