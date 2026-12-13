@@ -43,6 +43,15 @@ const withAvailable = (vendor, deviceType, available) =>
 const normalized = (fields) =>
     JSON.parse(JSON.stringify(fields)).sort((a, b) => a.fieldId.localeCompare(b.fieldId));
 
+test('the vendor list names each vendor once', () => {
+    // The fork add-ons once listed OpenWeather twice, and the Add Device list showed it twice.
+    const select = html.match(/<select id="vendor"[^>]*>([\s\S]*?)<\/select>/);
+    assert.ok(select, 'the vendor select is in index.html');
+    const values = [...select[1].matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+    const repeated = values.filter((v, i) => values.indexOf(v) !== i);
+    assert.deepEqual(repeated, []);
+});
+
 test('catalogFromResponse returns the descriptors from the management envelope', () => {
     const payload = { Value: catalog, ErrorNumber: 0, ErrorMessage: '', ClientTransactionID: 0, ServerTransactionID: 7 };
     assert.deepEqual(schema().catalogFromResponse(payload), catalog);
