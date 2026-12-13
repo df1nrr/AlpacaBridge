@@ -4506,7 +4506,8 @@ int main() {
                                            {"roiCenterX", 0.5},
                                            {"roiCenterY", 0.48},
                                            {"roiRadius", 0.3},
-                                           {"pollIntervalSeconds", 60}},
+                                           {"pollIntervalSeconds", 300},
+                                           {"timeoutSeconds", 180}},
                                           "ObservingConditions", 9961);
         EXPECT(cfg.is_object() && !cfg.empty());
         EXPECT(cfg.value("imageUrl", "") == "https://example.org/allsky/image.jpg");
@@ -4514,7 +4515,8 @@ int main() {
         EXPECT(cfg.value("roiCenterX", -1.0) == 0.5);
         EXPECT(cfg.value("roiCenterY", -1.0) == 0.48);
         EXPECT(cfg.value("roiRadius", -1.0) == 0.3);
-        EXPECT(cfg.value("pollIntervalSeconds", -1) == 60);
+        EXPECT(cfg.value("pollIntervalSeconds", -1) == 300);
+        EXPECT(cfg.value("timeoutSeconds", -1) == 180);
         remove_device(router, "allsky", "observingconditions", 9961);
     }
 #endif

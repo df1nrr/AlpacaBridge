@@ -31,6 +31,7 @@ vendor::allsky::AllskyCameraConfig camera_config(const DeviceConfig& config) {
     cfg.roi.center_y = config.get(kAllskyRoiCenterY);
     cfg.roi.radius = config.get(kAllskyRoiRadius);
     cfg.poll_interval = std::chrono::seconds(config.get(kAllskyPollIntervalSeconds));
+    cfg.timeout = std::chrono::seconds(config.get(kAllskyTimeoutSeconds));
     return cfg;
 }
 

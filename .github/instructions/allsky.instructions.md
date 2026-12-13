@@ -9,7 +9,8 @@ here (a SafetyMonitor with its own OpenWeather client) moved to the `conditions`
 the OpenWeather (or any other) ObservingConditions device: see `conditions.instructions.md`.
 
 The image is any JPEG an allsky camera publishes over HTTP (the Allsky software's `image.jpg`); nothing runs on the
-camera computer. It is fetched through a seam (`AllskyFetcher`; default libcurl, http/https, 16 MiB cap) and decoded
+camera computer. It is fetched through a seam (`AllskyFetcher`, one `AllskyRequest` in, one `AllskyImage` out;
+default `allsky_http_get`: libcurl, http/https, 16 MiB cap) and decoded
 to grayscale at half size by the vendored `external/stb/stb_image.h`, compiled static into
 `allsky_image_analysis.cpp`. Not libjpeg: the server process already holds libjpeg builds of two ABI versions, and a
 mixed call aborts the decode ("Wrong JPEG library version: library is 90, caller expects 62", the first fork build).
@@ -24,8 +25,22 @@ mixed call aborts the decode ("Wrong JPEG library version: library is 90, caller
   stopped publishing ages out instead of looking fresh. The Allsky software writes a frame about every minute
   (60 s exposures): the default poll is 60 s.
 - CloudCover = 100 % minus the share of `clearSkyStars` (default 200), measured only while the sun is below -6
-  degrees (`sun_altitude_deg`, NOAA low-precision); in daylight and twilight it is ValueNotSet. The count depends
+  degrees (`sun_altitude_deg`, NOAA low-precision, decided when CloudCover is read: a 304 keeps the frame, so the
+  frame's own time would leave a night frame "night" past sunrise); in daylight and twilight it is ValueNotSet. The count depends
   on the camera, lens, exposure and moon: the operator sets `clearSkyStars` from a clear night's log (debug level).
-- Connect fetches the image once: a wrong image URL fails the connect rather than reading cloudy.
+- Each poll is a conditional GET: the held frame's `ETag` and `Last-Modified` go back as `If-None-Match` and
+  `If-Modified-Since`, and a 304 downloads nothing and keeps the held reading (and its age). A frame is several MB
+  (Isartalsternwarte: 4.2 MB): the rig Pi's WLAN fetches about 20-40 KB/s, so a full frame every minute would never
+  arrive and would fill the link. Validators are dropped with the reading on disconnect; a 304 to a request without
+  them is an error. Header values are sent back only without control bytes and up to 256 characters.
+- `timeoutSeconds` (default 60, 5-600) bounds one download; it is no connection timeout. A slow link wants a few
+  minutes here and `pollIntervalSeconds` of 300 or more.
+- Connect only probes the image (HEAD; a 405 or 501 counts as reachable): a wrong URL or a dead server fails the
+  connect rather than reading cloudy, but no client waits minutes for a whole frame. The poll thread starts with an
+  immediate first fetch; until it lands CloudCover is ValueNotSet ("No allsky image measured yet"), and the
+  `conditions` monitor reads the weather device's clouds meanwhile.
+- Disconnect and the destructor set `stop_fetch_` before joining the poll thread: the libcurl progress callback
+  aborts the download in flight, so a disconnect does not wait out `timeoutSeconds`. A frame that lands after a
+  disconnect is not stored.
 - The poll thread joins in the destructor after `shutdown_connection()`; the reading is under a leaf mutex and no
   lock is held across a fetch.

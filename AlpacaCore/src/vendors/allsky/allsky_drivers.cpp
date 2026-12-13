@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -71,15 +72,16 @@ std::chrono::system_clock::time_point system_now() { return std::chrono::system_
 class Poller {
 public:
     ~Poller() { stop(); }
-    void start(std::chrono::milliseconds period, std::function<void()> body) {
+    // @p run_now: the first run is right away, not one period on.
+    void start(std::chrono::milliseconds period, std::function<void()> body, bool run_now = false) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (running_) return;
         running_ = true;
-        thread_ = std::thread([this, period, body = std::move(body)] {
-            for (;;) {
+        thread_ = std::thread([this, period, run_now, body = std::move(body)] {
+            for (bool wait = !run_now;; wait = true) {
                 {
                     std::unique_lock<std::mutex> lock(mutex_);
-                    if (cv_.wait_for(lock, period, [this] { return !running_; })) return;
+                    if (wait ? cv_.wait_for(lock, period, [this] { return !running_; }) : !running_) return;
                 }
                 body();
             }
@@ -123,22 +125,41 @@ std::string fmt(double v, const char* f = "%.1f") {
 // One camera measurement.
 struct CameraReading {
     std::size_t image_hash = 0;  // the frame's bytes: an unchanged frame is not a new reading
+    AllskyValidators validators;  // sent with the next request, so an unchanged frame is not downloaded
     AllskyAnalysis analysis;
     double cloud_cover = 0.0;
-    bool night = false;
     std::chrono::system_clock::time_point at{};
 };
 
-CameraReading measure_camera(const AllskyCameraConfig& cfg, const AllskyFetcher& fetcher, const AllskyClock& clock) {
-    const std::string jpeg = fetcher(cfg.image_url, cfg.timeout);
+// Fetches and measures the latest frame. nullopt: the server says the frame behind @p held is still the
+// latest (304), so there is nothing new to measure.
+std::optional<CameraReading> measure_camera(const AllskyCameraConfig& cfg, const AllskyFetcher& fetcher,
+                                            const AllskyClock& clock, const AllskyValidators& held,
+                                            std::function<bool()> cancelled) {
+    AllskyRequest request;
+    request.url = cfg.image_url;
+    request.timeout = cfg.timeout;
+    request.held = held;
+    request.cancelled = std::move(cancelled);
+    AllskyImage image = fetcher(request);
+    if (image.not_modified) {
+        if (held.empty()) {
+            throw AlpacaException("Allsky image request answered 304 to an unconditional request",
+                                  AlpacaError::DriverException);
+        }
+        ALPACA_LOG_DEBUG(kTag, "Image unchanged (304): nothing downloaded");
+        return std::nullopt;
+    }
+    const std::string& jpeg = image.body;
     CameraReading r;
+    r.validators = std::move(image.validators);
     r.image_hash = std::hash<std::string>{}(jpeg);
     r.analysis = analyse_allsky_image(decode_allsky_jpeg(jpeg), cfg.roi);
     r.cloud_cover = allsky_cloud_cover(r.analysis.stars, cfg.clear_sky_stars);
     r.at = clock();
-    r.night = sun_altitude_deg(r.at, cfg.latitude, cfg.longitude) < kAllskyNightSunAltitude;
+    const bool night = sun_altitude_deg(r.at, cfg.latitude, cfg.longitude) < kAllskyNightSunAltitude;
     ALPACA_LOG_DEBUG(kTag, "Image: " + std::to_string(r.analysis.stars) + " stars, cloud " + fmt(r.cloud_cover, "%.0f") +
-                               " %, sky median " + fmt(r.analysis.sky_median) + (r.night ? ", night" : ", day"));
+                               " %, sky median " + fmt(r.analysis.sky_median) + (night ? ", night" : ", day"));
     return r;
 }
 
@@ -164,6 +185,7 @@ public:
           clock_(clock ? std::move(clock) : AllskyClock(system_now)) {}
 
     ~AllskyObservingConditionsDriver() override {
+        stop_fetch_.store(true);  // a download in flight ends now instead of at its timeout
         shutdown_connection();
         poller_.stop();
     }
@@ -186,6 +208,7 @@ public:
         if (connected && consume_pending_disconnect(connected_.load())) return;
         if (connected == connected_.load()) return;
         if (!connected) {
+            stop_fetch_.store(true);  // the poll's download in flight ends now: stop() joins it
             poller_.stop();
             connected_.store(false);
             std::lock_guard<std::mutex> lock(mutex_);
@@ -195,15 +218,26 @@ public:
         if (config_.image_url.empty()) {
             throw AlpacaException("Allsky: set imageUrl to the camera's latest image", AlpacaError::NotConnected);
         }
-        store(measure_camera(config_, fetcher_, clock_));  // an unreachable or broken image fails the connect
+        stop_fetch_.store(false);
+        // An unreachable image or a wrong URL fails the connect. Only the headers are fetched: a whole frame
+        // takes minutes over a slow link, which no client waits for. The first frame follows right away.
+        AllskyRequest probe;
+        probe.url = config_.image_url;
+        probe.timeout = config_.timeout;
+        probe.probe = true;
+        probe.cancelled = [this] { return stop_fetch_.load(); };
+        (void)fetcher_(probe);
         connected_.store(true);
-        poller_.start(config_.poll_interval, [this] {
-            try {
-                store(measure_camera(config_, fetcher_, clock_));
-            } catch (const std::exception& e) {
-                ALPACA_LOG_WARN(kTag, std::string("Image poll failed: ") + e.what());
-            }
-        });
+        poller_.start(
+            config_.poll_interval,
+            [this] {
+                try {
+                    poll_once();
+                } catch (const std::exception& e) {
+                    if (!stop_fetch_.load()) ALPACA_LOG_WARN(kTag, std::string("Image poll failed: ") + e.what());
+                }
+            },
+            /*run_now=*/true);
     }
 
     std::vector<std::string> get_supported_actions() const override { return {}; }
@@ -228,7 +262,8 @@ public:
         require_connected();
         std::lock_guard<std::mutex> lock(mutex_);
         if (!reading_) throw AlpacaException("No allsky image measured yet", AlpacaError::ValueNotSet);
-        if (!reading_->night) {
+        // Night is decided now, not when the frame came: a 304 keeps the frame, and with it the time it was taken.
+        if (sun_altitude_deg(clock_(), config_.latitude, config_.longitude) >= kAllskyNightSunAltitude) {
             throw AlpacaException("Cloud cover is only measured at night (sun below -6 degrees)",
                                   AlpacaError::ValueNotSet);
         }
@@ -272,7 +307,7 @@ public:
 
     void refresh() override {
         require_connected();
-        store(measure_camera(config_, fetcher_, clock_));
+        poll_once();
     }
 
 private:
@@ -284,9 +319,20 @@ private:
         throw AlpacaException(std::string(name) + " not implemented: the allsky camera measures cloud cover only",
                               AlpacaError::PropertyNotImplemented);
     }
-    void store(const CameraReading& r) {
+    // One request for the latest frame, sent with the held frame's validators; throws when it fails.
+    void poll_once() {
+        AllskyValidators held;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (reading_) held = reading_->validators;
+        }
+        auto r = measure_camera(config_, fetcher_, clock_, held, [this] { return stop_fetch_.load(); });
+        if (r) store(std::move(*r));
+    }
+    void store(CameraReading r) {
         std::lock_guard<std::mutex> lock(mutex_);
-        merge_camera_reading(reading_, r);
+        if (!connected_.load()) return;  // a frame that lands after a disconnect is not kept
+        merge_camera_reading(reading_, std::move(r));
     }
 
     int device_number_;
@@ -294,6 +340,7 @@ private:
     AllskyFetcher fetcher_;
     AllskyClock clock_;
     std::atomic<bool> connected_{false};
+    std::atomic<bool> stop_fetch_{false};  // set on disconnect: ends a download in flight
     std::mutex transition_mutex_;
     mutable std::mutex mutex_;  // leaf: the reading only
     std::optional<CameraReading> reading_;
@@ -304,43 +351,92 @@ private:
 
 namespace {
 
-// One GET with libcurl; `what` names the request in errors, which never carry the URL. A reply larger than
-// `max_bytes` fails.
-std::string http_get(const std::string& url, std::chrono::milliseconds timeout, const char* what,
-                     curl_off_t max_bytes) {
+// A header value from the server, safe to send back in a request header: no CR, LF or other control bytes.
+std::string header_value(std::string_view v) {
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+    std::string out;
+    for (char ch : v) {
+        if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7F) out.push_back(ch);
+    }
+    return out.size() <= 256 ? out : std::string();  // an absurd validator is not sent back
+}
+
+size_t curl_header(char* ptr, size_t size, size_t nitems, void* userdata) {
+    auto* v = static_cast<AllskyValidators*>(userdata);
+    const std::string_view line(ptr, size * nitems);
+    if (line.substr(0, 5) == "HTTP/") {
+        *v = AllskyValidators{};  // a redirect's headers are not the image's
+        return size * nitems;
+    }
+    const auto colon = line.find(':');
+    if (colon == std::string_view::npos) return size * nitems;
+    const std::string name = normalize_property_name(line.substr(0, colon));
+    if (name == "etag") v->etag = header_value(line.substr(colon + 1));
+    if (name == "lastmodified") v->last_modified = header_value(line.substr(colon + 1));
+    return size * nitems;
+}
+
+int curl_progress(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    const auto* cancelled = static_cast<const std::function<bool()>*>(userdata);
+    return (*cancelled && (*cancelled)()) ? 1 : 0;  // nonzero aborts the transfer
+}
+
+}  // namespace
+
+AllskyImage allsky_http_get(const AllskyRequest& request) {
     static std::once_flag init_flag;
     std::call_once(init_flag, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     CURL* curl = curl_easy_init();
     if (curl == nullptr) throw AlpacaException("Unable to initialize HTTP client", AlpacaError::DriverException);
-    std::string body;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    AllskyImage image;
+    curl_slist* headers = nullptr;
+    if (!request.probe) {
+        if (!request.held.etag.empty()) {
+            headers = curl_slist_append(headers, ("If-None-Match: " + request.held.etag).c_str());
+        }
+        if (!request.held.last_modified.empty()) {
+            headers = curl_slist_append(headers, ("If-Modified-Since: " + request.held.last_modified).c_str());
+        }
+    }
+    curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeout.count()));
-    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, max_bytes);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(request.timeout.count()));
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(kMaxImageBytes));
+    curl_easy_setopt(curl, CURLOPT_NOBODY, request.probe ? 1L : 0L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &image.body);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &image.validators);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &request.cancelled);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "AlpacaBridge-Allsky/1.0");
     const CURLcode result = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    // Errors never carry the URL.
+    if (result == CURLE_ABORTED_BY_CALLBACK) {
+        throw AlpacaException("Allsky image request stopped: disconnecting", AlpacaError::NotConnected);
+    }
     if (result != CURLE_OK) {
-        throw AlpacaException(std::string(what) + " request failed: " + curl_easy_strerror(result),
+        throw AlpacaException(std::string("Allsky image request failed: ") + curl_easy_strerror(result),
                               AlpacaError::DriverException);
     }
+    // A server that does not answer HEAD still serves the image: the probe only asks that it is reachable.
+    if (request.probe && (status == 405 || status == 501)) return image;
     if (status >= 400) {
-        throw AlpacaException(std::string(what) + " request answered HTTP " + std::to_string(status),
+        throw AlpacaException("Allsky image request answered HTTP " + std::to_string(status),
                               AlpacaError::DriverException);
     }
-    return body;
-}
-
-}  // namespace
-
-std::string allsky_http_get(const std::string& url, std::chrono::milliseconds timeout) {
-    return http_get(url, timeout, "Allsky image", static_cast<curl_off_t>(kMaxImageBytes));
+    image.not_modified = (status == 304);
+    if (image.not_modified) image.body.clear();
+    return image;
 }
 
 std::unique_ptr<ObservingConditionsDriver> create_allsky_observingconditions(int device_number,

@@ -23,11 +23,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <memory>
 #include <mutex>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define STB_IMAGE_WRITE_STATIC
@@ -96,18 +98,50 @@ std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, b
     return bytes;
 }
 
-// A scripted camera and a settable wall clock.
+// A scripted camera server and a settable wall clock. Like Apache it answers a conditional request for the
+// frame it still serves with 304; with `validators` off it sends none and every request downloads.
 struct Sky {
     std::mutex m;
     std::string jpeg = star_field_jpeg(150);
     bool camera_fails = false;
+    bool validators = true;
+    int frame = 1;                         // bumped by set(): the frame's ETag
+    std::vector<as::AllskyRequest> asked;  // every request, probes included
+    std::size_t bytes_sent = 0;
     std::atomic<long long> now_s{std::chrono::duration_cast<std::chrono::seconds>(kNight.time_since_epoch()).count()};
     as::AllskyFetcher camera() {
-        return [this](const std::string&, std::chrono::milliseconds) {
+        return [this](const as::AllskyRequest& request) {
             std::lock_guard<std::mutex> lock(m);
+            asked.push_back(request);
             if (camera_fails) throw alpacacore::AlpacaException("camera offline", AlpacaError::DriverException);
-            return jpeg;
+            as::AllskyImage image;
+            if (validators) {
+                image.validators.etag = "\"" + std::to_string(frame) + "\"";
+                image.validators.last_modified = "Sun, 13 Dec 2026 04:" + std::to_string(10 + frame) + ":00 GMT";
+            }
+            if (request.probe) return image;
+            if (validators && request.held.etag == image.validators.etag) {
+                image.not_modified = true;
+                return image;
+            }
+            image.body = jpeg;
+            bytes_sent += jpeg.size();
+            return image;
         };
+    }
+    std::size_t downloads() {
+        std::lock_guard<std::mutex> lock(m);
+        std::size_t n = 0;
+        for (const auto& r : asked) n += r.probe ? 0 : 1;
+        return n;
+    }
+    std::size_t bytes() {
+        std::lock_guard<std::mutex> lock(m);
+        return bytes_sent;
+    }
+    as::AllskyRequest last() {
+        std::lock_guard<std::mutex> lock(m);
+        return asked.back();
     }
     as::AllskyClock clock() {
         return [this] { return SysClock::time_point(std::chrono::seconds(now_s.load())); };
@@ -116,6 +150,7 @@ struct Sky {
     void set(const std::string& j) {
         std::lock_guard<std::mutex> lock(m);
         jpeg = j;
+        ++frame;
     }
 };
 
@@ -171,6 +206,7 @@ TEST_CASE("Allsky ObservingConditions Driver - cloud cover at night, none by day
     Sky sky;
     auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
     d->set_connected(true);
+    d->refresh();  // the poll thread's first fetch may still be on its way
     CHECK(d->get_cloud_cover() <= 10.0);
     sky.set(star_field_jpeg(0, 70));
     d->refresh();
@@ -178,8 +214,10 @@ TEST_CASE("Allsky ObservingConditions Driver - cloud cover at night, none by day
     CHECK(d->get_time_since_last_update("CloudCover") == Approx(0.0).margin(1.0));
     sky.advance(std::chrono::seconds(90));
     CHECK(d->get_time_since_last_update("") == Approx(90.0).margin(1.0));
-    d->refresh();  // the camera serves the same frame again: the reading does not get younger
+    d->refresh();  // the camera serves the same frame again (304): the reading does not get younger
     CHECK(d->get_time_since_last_update("") == Approx(90.0).margin(1.0));
+    sky.set(star_field_jpeg(0, 70, 8));  // the night sky changed: a new frame, younger reading
+    d->refresh();
     sky.now_s = std::chrono::duration_cast<std::chrono::seconds>(kNoon.time_since_epoch()).count();
     d->refresh();
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::ValueNotSet);
@@ -207,7 +245,7 @@ TEST_CASE("Allsky ObservingConditions Driver - state machine and unsupported sen
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::NotConnected);
     CHECK(d->get_device_state().empty());
     d->set_connected(true);
-    CHECK_FALSE(d->get_device_state().empty());
+    CHECK(alpacacore::test::wait_until([&] { return !d->get_device_state().empty(); }));  // once the first frame is in
     require_alpaca_error([&] { (void)d->get_temperature(); }, AlpacaError::PropertyNotImplemented);
     require_alpaca_error([&] { (void)d->get_sky_quality(); }, AlpacaError::PropertyNotImplemented);
     require_alpaca_error([&] { (void)d->get_time_since_last_update("Humidity"); }, AlpacaError::PropertyNotImplemented);
@@ -215,4 +253,157 @@ TEST_CASE("Allsky ObservingConditions Driver - state machine and unsupported sen
     require_alpaca_error([&] { (void)d->command_bool("x", false); }, AlpacaError::MethodNotImplemented);
     d->set_connected(false);
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::NotConnected);
+}
+
+namespace {
+
+bool has_cloud_cover(alpacacore::ObservingConditionsDriver& d) {
+    try {
+        (void)d.get_cloud_cover();
+        return true;
+    } catch (const alpacacore::AlpacaException&) {
+        return false;
+    }
+}
+
+}  // namespace
+
+TEST_CASE("Allsky ObservingConditions Driver - an unchanged frame is not downloaded again",
+          "[allsky][observingconditions][unit]") {
+    Sky sky;
+    auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
+    d->set_connected(true);
+    REQUIRE(alpacacore::test::wait_until([&] { return sky.downloads() >= 1; }));
+    REQUIRE(alpacacore::test::wait_until([&] { return has_cloud_cover(*d); }));
+    const std::size_t frame_bytes = sky.bytes();
+    CHECK(frame_bytes > 0);
+    for (int i = 0; i < 5; ++i) d->refresh();
+    CHECK(sky.bytes() == frame_bytes);  // five polls, five 304s, nothing downloaded
+    const auto conditional = sky.last();
+    CHECK_FALSE(conditional.probe);
+    CHECK(conditional.held.etag == "\"1\"");
+    CHECK(conditional.held.last_modified == "Sun, 13 Dec 2026 04:11:00 GMT");
+    CHECK(conditional.timeout == std::chrono::seconds(60));  // the default download timeout
+    sky.set(star_field_jpeg(0, 70));
+    d->refresh();
+    CHECK(sky.bytes() > frame_bytes);  // a new frame is downloaded
+    CHECK(d->get_cloud_cover() == 100.0);
+    d->refresh();
+    CHECK(sky.last().held.etag == "\"2\"");  // the new frame's validators go out with the next poll
+    // A reconnect drops the reading and its validators: the first fetch after it is unconditional.
+    d->set_connected(false);
+    d->set_connected(true);
+    d->refresh();
+    CHECK(has_cloud_cover(*d));
+    CHECK(alpacacore::test::wait_until([&] {
+        std::lock_guard<std::mutex> lock(sky.m);
+        for (std::size_t i = sky.asked.size(); i-- > 0;) {
+            if (sky.asked[i].probe) {
+                return i + 1 < sky.asked.size() && sky.asked[i + 1].held.empty();
+            }
+        }
+        return false;
+    }));
+}
+
+TEST_CASE("Allsky ObservingConditions Driver - a server without validators downloads every poll",
+          "[allsky][observingconditions][unit]") {
+    Sky sky;
+    sky.validators = false;
+    auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
+    d->set_connected(true);
+    d->refresh();
+    REQUIRE(alpacacore::test::wait_until([&] { return sky.downloads() >= 2; }));  // the poll thread's first fetch and refresh()
+    const std::size_t before = sky.downloads();
+    sky.advance(std::chrono::seconds(120));
+    d->refresh();
+    CHECK(sky.downloads() == before + 1);
+    CHECK(sky.last().held.empty());
+    // The same bytes again are still no new reading: the camera that stopped publishing ages out.
+    CHECK(d->get_time_since_last_update("CloudCover") == Approx(120.0).margin(1.0));
+    // A 304 to a request that held nothing is the server's error, not "unchanged".
+    auto liar = as::create_allsky_observingconditions(
+        0, camera_config(),
+        [](const as::AllskyRequest& r) {
+            as::AllskyImage image;
+            image.not_modified = !r.probe;
+            return image;
+        },
+        sky.clock());
+    liar->set_connected(true);
+    require_alpaca_error([&] { liar->refresh(); }, AlpacaError::DriverException);
+    require_alpaca_error([&] { (void)liar->get_cloud_cover(); }, AlpacaError::ValueNotSet);
+}
+
+TEST_CASE("Allsky ObservingConditions Driver - connect probes; the first frame follows on the poll thread",
+          "[allsky][observingconditions][unit]") {
+    Sky sky;
+    std::mutex gate_m;
+    bool gate_open = false;
+    std::condition_variable gate;
+    auto slow = [&, inner = sky.camera()](const as::AllskyRequest& r) {
+        if (!r.probe) {  // a full frame over a slow link
+            std::unique_lock<std::mutex> lock(gate_m);
+            gate.wait_for(lock, std::chrono::seconds(10), [&] { return gate_open; });
+        }
+        return inner(r);
+    };
+    auto cfg = camera_config();
+    cfg.timeout = std::chrono::seconds(180);
+    auto d = as::create_allsky_observingconditions(0, cfg, slow, sky.clock());
+    d->set_connected(true);  // returns while the frame is still on its way
+    CHECK(d->get_connected());
+    {
+        std::lock_guard<std::mutex> lock(sky.m);
+        REQUIRE_FALSE(sky.asked.empty());
+        CHECK(sky.asked.front().probe);
+        CHECK(sky.asked.front().timeout == std::chrono::seconds(180));
+    }
+    require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::ValueNotSet);
+    CHECK(d->get_time_since_last_update("CloudCover") == -1.0);
+    {
+        std::lock_guard<std::mutex> lock(gate_m);
+        gate_open = true;
+    }
+    gate.notify_all();
+    CHECK(alpacacore::test::wait_until([&] { return has_cloud_cover(*d); }));
+    CHECK(d->get_cloud_cover() <= 10.0);
+}
+
+TEST_CASE("Allsky ObservingConditions Driver - a disconnect stops a download in flight",
+          "[allsky][observingconditions][unit]") {
+    Sky sky;
+    std::atomic<bool> saw_cancel{false};
+    std::atomic<bool> in_download{false};
+    auto stuck = [&, inner = sky.camera()](const as::AllskyRequest& r) {
+        if (r.probe) return inner(r);
+        in_download = true;
+        // A download that would take the whole timeout: it ends only when the driver cancels it.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < until) {
+            if (r.cancelled && r.cancelled()) {
+                saw_cancel = true;
+                throw alpacacore::AlpacaException("stopped", AlpacaError::NotConnected);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return inner(r);
+    };
+    auto d = as::create_allsky_observingconditions(0, camera_config(), stuck, sky.clock());
+    d->set_connected(true);
+    REQUIRE(alpacacore::test::wait_until([&] { return in_download.load(); }));
+    const auto t0 = std::chrono::steady_clock::now();
+    d->set_connected(false);
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
+    CHECK(saw_cancel.load());
+    CHECK_FALSE(d->get_connected());
+    // The destructor stops one the same way.
+    in_download = false;
+    saw_cancel = false;
+    d->set_connected(true);
+    REQUIRE(alpacacore::test::wait_until([&] { return in_download.load(); }));
+    const auto t1 = std::chrono::steady_clock::now();
+    d.reset();
+    CHECK(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(5));
+    CHECK(saw_cancel.load());
 }

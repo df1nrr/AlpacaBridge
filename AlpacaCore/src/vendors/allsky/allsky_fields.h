@@ -37,11 +37,15 @@ inline const Field<double> kAllskyRoiCenterY{.key = "roiCenterY", .default_value
 inline const Field<double> kAllskyRoiRadius{.key = "roiRadius", .default_value = 0.36, .min = 0.05, .max = 1.0};
 inline const Field<std::int64_t> kAllskyPollIntervalSeconds{
     .key = "pollIntervalSeconds", .default_value = 60, .min = 30, .max = 3600};
+// One image download may take this long: a frame is several MB, a slow link needs minutes for it.
+inline const Field<std::int64_t> kAllskyTimeoutSeconds{
+    .key = "timeoutSeconds", .default_value = 60, .min = 5, .max = 600};
 
 inline const std::vector<FieldRef>& allsky_observingconditions_fields() {
     static const std::vector<FieldRef> fields{kAllskyImageUrl.ref(),    kAllskyLatitude.ref(),   kAllskyLongitude.ref(),
                                               kAllskyClearSkyStars.ref(), kAllskyRoiCenterX.ref(), kAllskyRoiCenterY.ref(),
-                                              kAllskyRoiRadius.ref(),   kAllskyPollIntervalSeconds.ref()};
+                                              kAllskyRoiRadius.ref(),   kAllskyPollIntervalSeconds.ref(),
+                                              kAllskyTimeoutSeconds.ref()};
     return fields;
 }
 
