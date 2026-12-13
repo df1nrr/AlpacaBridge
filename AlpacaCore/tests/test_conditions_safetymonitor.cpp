@@ -129,7 +129,7 @@ TEST_CASE("Conditions SafetyMonitor Driver - safe only after the hold-off, unsaf
     CHECK_FALSE(d->get_is_safe());
     site.advance(std::chrono::minutes(2));
     CHECK(d->get_is_safe());
-    CHECK(status(*d) == "safe: clouds 10 % (ObservingConditions 1)");
+    CHECK(status(*d) == "safe: clouds 20 % (ObservingConditions 0); ObservingConditions 1: 10 %");
 
     site.weather->set("rainrate", 0.3);  // unsafe at once, and the hold-off starts over
     CHECK_FALSE(d->get_is_safe());
@@ -170,14 +170,24 @@ TEST_CASE("Conditions SafetyMonitor Driver - each rule makes it unsafe", "[condi
     CHECK(d->get_is_safe());
 }
 
-TEST_CASE("Conditions SafetyMonitor Driver - clouds from the camera, else from the weather device",
-          "[conditions][safetymonitor][unit]") {
+TEST_CASE("Conditions SafetyMonitor Driver - the cloudier source decides", "[conditions][safetymonitor][unit]") {
     Site site;
     site.camera->set("cloudcover", 80.0);  // the camera sees clouds the weather model does not
     auto d = cs::create_conditions_safetymonitor(0, no_hold_off(), site.source(), site.clock());
     d->set_connected(true);
     CHECK_FALSE(d->get_is_safe());
     CHECK(status(*d) == "unsafe: clouds 80 % (ObservingConditions 1)");
+
+    // A camera that reads a clear sky cannot overrule a cloudy weather device: an overlay or hot pixels in its sky
+    // circle count as stars, so its error is toward "clear", the unsafe side.
+    site.camera->set("cloudcover", 10.0);
+    site.weather->set("cloudcover", 88.0);
+    CHECK_FALSE(d->get_is_safe());
+    CHECK(status(*d) == "unsafe: clouds 88 % (ObservingConditions 0)");
+    site.weather->set("cloudcover", 40.0);
+    CHECK(d->get_is_safe());
+    CHECK(status(*d) == "safe: clouds 40 % (ObservingConditions 0); ObservingConditions 1: 10 %");
+    site.weather->set("cloudcover", 20.0);
 
     // By day the camera has no CloudCover (ValueNotSet): the weather device's cover decides.
     site.camera->fail("cloudcover", AlpacaError::ValueNotSet);

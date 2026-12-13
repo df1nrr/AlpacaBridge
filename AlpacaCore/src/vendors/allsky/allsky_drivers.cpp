@@ -24,6 +24,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -127,9 +128,22 @@ struct CameraReading {
     std::size_t image_hash = 0;  // the frame's bytes: an unchanged frame is not a new reading
     AllskyValidators validators;  // sent with the next request, so an unchanged frame is not downloaded
     AllskyAnalysis analysis;
-    double cloud_cover = 0.0;
+    int moving = -1;  // stars that moved since a frame kAllskyStaticCompareAge older; -1: no such frame yet
+    double cloud_cover = 0.0;  // from `moving`
     std::chrono::system_clock::time_point at{};
 };
+
+// The star positions of one earlier frame, kept to tell stars (they drift) from what stands still.
+struct FrameStars {
+    std::chrono::system_clock::time_point at{};
+    int width = 0;
+    int height = 0;
+    std::vector<AllskyPoint> positions;
+};
+
+// How long star positions are kept: a frame is compared with the newest one kAllskyStaticCompareAge older, so this
+// only bounds the memory when frames come seldom.
+constexpr std::chrono::hours kStarHistory{2};
 
 // Fetches and measures the latest frame. nullopt: the server says the frame behind @p held is still the
 // latest (304), so there is nothing new to measure.
@@ -155,19 +169,8 @@ std::optional<CameraReading> measure_camera(const AllskyCameraConfig& cfg, const
     r.validators = std::move(image.validators);
     r.image_hash = std::hash<std::string>{}(jpeg);
     r.analysis = analyse_allsky_image(decode_allsky_jpeg(jpeg), cfg.roi);
-    r.cloud_cover = allsky_cloud_cover(r.analysis.stars, cfg.clear_sky_stars);
     r.at = clock();
-    const bool night = sun_altitude_deg(r.at, cfg.latitude, cfg.longitude) < kAllskyNightSunAltitude;
-    ALPACA_LOG_DEBUG(kTag, "Image: " + std::to_string(r.analysis.stars) + " stars, cloud " + fmt(r.cloud_cover, "%.0f") +
-                               " %, sky median " + fmt(r.analysis.sky_median) + (night ? ", night" : ", day"));
     return r;
-}
-
-// The camera that stops publishing keeps serving its last frame: an identical frame keeps the
-// previous reading's time, so the reading ages instead of looking fresh.
-void merge_camera_reading(std::optional<CameraReading>& held, CameraReading r) {
-    if (held && held->image_hash == r.image_hash) r.at = held->at;
-    held = r;
 }
 
 // ---------------------------------------------------------------- ObservingConditions
@@ -213,6 +216,7 @@ public:
             connected_.store(false);
             std::lock_guard<std::mutex> lock(mutex_);
             reading_.reset();
+            history_.clear();
             return;
         }
         if (config_.image_url.empty()) {
@@ -262,6 +266,11 @@ public:
         require_connected();
         std::lock_guard<std::mutex> lock(mutex_);
         if (!reading_) throw AlpacaException("No allsky image measured yet", AlpacaError::ValueNotSet);
+        if (reading_->moving < 0) {
+            throw AlpacaException("Cloud cover needs a second frame 5 minutes after the first: stars move, overlays "
+                                  "and hot pixels do not",
+                                  AlpacaError::ValueNotSet);
+        }
         // Night is decided now, not when the frame came: a 304 keeps the frame, and with it the time it was taken.
         if (sun_altitude_deg(clock_(), config_.latitude, config_.longitude) >= kAllskyNightSunAltitude) {
             throw AlpacaException("Cloud cover is only measured at night (sun below -6 degrees)",
@@ -301,8 +310,8 @@ public:
         if (!is_ascom_sensor_name(key)) throw AlpacaException("Unknown sensor property", AlpacaError::InvalidValue);
         require_connected();
         if (key != "cloudcover") throw AlpacaException("Sensor not implemented", AlpacaError::PropertyNotImplemented);
-        return "Cloud cover from the allsky image's star count (" + std::to_string(config_.clear_sky_stars) +
-               " stars = clear); night only";
+        return "Cloud cover from the allsky image's star count, stars that moved over 5 minutes only (" +
+               std::to_string(config_.clear_sky_stars) + " stars = clear); night only";
     }
 
     void refresh() override {
@@ -332,7 +341,35 @@ private:
     void store(CameraReading r) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!connected_.load()) return;  // a frame that lands after a disconnect is not kept
-        merge_camera_reading(reading_, std::move(r));
+        // The camera that stops publishing keeps serving its last frame: the same frame again is no new reading,
+        // so the reading ages instead of looking fresh.
+        if (reading_ && reading_->image_hash == r.image_hash) {
+            reading_->validators = std::move(r.validators);
+            return;
+        }
+        // Only what moved since a frame at least kAllskyStaticCompareAge older counts: overlay text, a logo, a frame
+        // edge or a hot pixel inside the sky circle would count as stars, which reads the sky clearer than it is.
+        const FrameStars* reference = nullptr;
+        for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
+            if (it->at <= r.at - kAllskyStaticCompareAge && it->width == r.analysis.width &&
+                it->height == r.analysis.height) {
+                reference = &*it;
+                break;
+            }
+        }
+        if (reference != nullptr) {
+            r.moving = allsky_moving_stars(r.analysis.positions, reference->positions);
+            r.cloud_cover = allsky_cloud_cover(r.moving, config_.clear_sky_stars);
+        }
+        const bool night = sun_altitude_deg(r.at, config_.latitude, config_.longitude) < kAllskyNightSunAltitude;
+        ALPACA_LOG_DEBUG(kTag, "Image: " + std::to_string(r.analysis.stars) + " stars, " +
+                                   (r.moving >= 0 ? std::to_string(r.moving) + " moved, cloud " +
+                                                        fmt(r.cloud_cover, "%.0f") + " %"
+                                                  : std::string("no frame 5 min older to compare yet")) +
+                                   ", sky median " + fmt(r.analysis.sky_median) + (night ? ", night" : ", day"));
+        history_.push_back(FrameStars{r.at, r.analysis.width, r.analysis.height, r.analysis.positions});
+        while (!history_.empty() && history_.front().at < r.at - kStarHistory) history_.pop_front();
+        reading_ = std::move(r);
     }
 
     int device_number_;
@@ -344,6 +381,7 @@ private:
     std::mutex transition_mutex_;
     mutable std::mutex mutex_;  // leaf: the reading only
     std::optional<CameraReading> reading_;
+    std::deque<FrameStars> history_;  // under mutex_
     Poller poller_;  // last: joins before the members its body touches go
 };
 

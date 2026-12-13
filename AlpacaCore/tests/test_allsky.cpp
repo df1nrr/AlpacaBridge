@@ -62,8 +62,11 @@ const SysClock::time_point kNight = SysClock::time_point(std::chrono::seconds(17
 // 2026-06-21 11:00 UTC: the sun about 65 degrees up.
 const SysClock::time_point kNoon = SysClock::time_point(std::chrono::seconds(1782039600));
 
-// A 640x480 sky (two decoder-reduced to 320x240): background, noise and @p stars point sources.
-std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, bool moon = false) {
+// A 640x480 sky (two decoder-reduced to 320x240): background, noise and @p stars point sources, the stars moved
+// @p drift px to the right (the sky's rotation between frames), and @p fixed points that never move (overlay text,
+// a logo, hot pixels).
+std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, bool moon = false, int drift = 0,
+                            int fixed = 0) {
     const int w = 640;
     const int h = 480;
     std::vector<float> img(static_cast<std::size_t>(w) * h);
@@ -74,7 +77,7 @@ std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, b
     for (int s = 0; s < stars; ++s) {
         const double r = 0.33 * h * std::sqrt(rad(rng));
         const double a = ang(rng);
-        const int sx = static_cast<int>(0.47 * w + r * std::cos(a));
+        const int sx = static_cast<int>(0.47 * w + r * std::cos(a)) + drift;
         const int sy = static_cast<int>(0.50 * h + r * std::sin(a));
         for (int dy = -4; dy <= 4; ++dy) {
             for (int dx = -4; dx <= 4; ++dx) {
@@ -83,6 +86,15 @@ std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, b
                 img[static_cast<std::size_t>(y) * w + x] += 90.0f * std::exp(-(dx * dx + dy * dy) / (2.0f * 1.4f * 1.4f));
             }
         }
+    }
+    std::mt19937 fixed_rng(99);  // the same places in every frame
+    std::uniform_int_distribution<int> fx(static_cast<int>(0.25 * w), static_cast<int>(0.69 * w));
+    std::uniform_int_distribution<int> fy(static_cast<int>(0.25 * h), static_cast<int>(0.75 * h));
+    for (int f = 0; f < fixed; ++f) {
+        const int px = fx(fixed_rng);
+        const int py = fy(fixed_rng);
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) img[static_cast<std::size_t>(py + dy) * w + px + dx] = 230.0f;
     }
     if (moon) {
         for (int y = 0; y < h; ++y)
@@ -206,7 +218,16 @@ TEST_CASE("Allsky ObservingConditions Driver - cloud cover at night, none by day
     Sky sky;
     auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
     d->set_connected(true);
-    d->refresh();  // the poll thread's first fetch may still be on its way
+    d->refresh();
+    // One frame alone has no cover: nothing yet tells its stars from what stands still.
+    require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::ValueNotSet);
+    sky.advance(std::chrono::minutes(4));
+    sky.set(star_field_jpeg(150, 30, 7, false, 4));
+    d->refresh();  // four minutes is too little to tell
+    require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::ValueNotSet);
+    sky.advance(std::chrono::minutes(1));
+    sky.set(star_field_jpeg(150, 30, 7, false, 6));
+    d->refresh();
     CHECK(d->get_cloud_cover() <= 10.0);
     sky.set(star_field_jpeg(0, 70));
     d->refresh();
@@ -245,7 +266,11 @@ TEST_CASE("Allsky ObservingConditions Driver - state machine and unsupported sen
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::NotConnected);
     CHECK(d->get_device_state().empty());
     d->set_connected(true);
-    CHECK(alpacacore::test::wait_until([&] { return !d->get_device_state().empty(); }));  // once the first frame is in
+    d->refresh();
+    sky.advance(as::kAllskyStaticCompareAge);  // a second frame, the stars drifted: now it has a cloud cover
+    sky.set(star_field_jpeg(150, 30, 7, false, 6));
+    d->refresh();
+    CHECK_FALSE(d->get_device_state().empty());
     require_alpaca_error([&] { (void)d->get_temperature(); }, AlpacaError::PropertyNotImplemented);
     require_alpaca_error([&] { (void)d->get_sky_quality(); }, AlpacaError::PropertyNotImplemented);
     require_alpaca_error([&] { (void)d->get_time_since_last_update("Humidity"); }, AlpacaError::PropertyNotImplemented);
@@ -255,18 +280,6 @@ TEST_CASE("Allsky ObservingConditions Driver - state machine and unsupported sen
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::NotConnected);
 }
 
-namespace {
-
-bool has_cloud_cover(alpacacore::ObservingConditionsDriver& d) {
-    try {
-        (void)d.get_cloud_cover();
-        return true;
-    } catch (const alpacacore::AlpacaException&) {
-        return false;
-    }
-}
-
-}  // namespace
 
 TEST_CASE("Allsky ObservingConditions Driver - an unchanged frame is not downloaded again",
           "[allsky][observingconditions][unit]") {
@@ -274,7 +287,7 @@ TEST_CASE("Allsky ObservingConditions Driver - an unchanged frame is not downloa
     auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
     d->set_connected(true);
     REQUIRE(alpacacore::test::wait_until([&] { return sky.downloads() >= 1; }));
-    REQUIRE(alpacacore::test::wait_until([&] { return has_cloud_cover(*d); }));
+    REQUIRE(alpacacore::test::wait_until([&] { return d->get_time_since_last_update("") >= 0.0; }));
     const std::size_t frame_bytes = sky.bytes();
     CHECK(frame_bytes > 0);
     for (int i = 0; i < 5; ++i) d->refresh();
@@ -284,6 +297,7 @@ TEST_CASE("Allsky ObservingConditions Driver - an unchanged frame is not downloa
     CHECK(conditional.held.etag == "\"1\"");
     CHECK(conditional.held.last_modified == "Sun, 13 Dec 2026 04:11:00 GMT");
     CHECK(conditional.timeout == std::chrono::seconds(60));  // the default download timeout
+    sky.advance(as::kAllskyStaticCompareAge);
     sky.set(star_field_jpeg(0, 70));
     d->refresh();
     CHECK(sky.bytes() > frame_bytes);  // a new frame is downloaded
@@ -294,7 +308,8 @@ TEST_CASE("Allsky ObservingConditions Driver - an unchanged frame is not downloa
     d->set_connected(false);
     d->set_connected(true);
     d->refresh();
-    CHECK(has_cloud_cover(*d));
+    CHECK(d->get_time_since_last_update("") >= 0.0);
+    require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::ValueNotSet);  // the history went too
     CHECK(alpacacore::test::wait_until([&] {
         std::lock_guard<std::mutex> lock(sky.m);
         for (std::size_t i = sky.asked.size(); i-- > 0;) {
@@ -366,8 +381,10 @@ TEST_CASE("Allsky ObservingConditions Driver - connect probes; the first frame f
         gate_open = true;
     }
     gate.notify_all();
-    CHECK(alpacacore::test::wait_until([&] { return has_cloud_cover(*d); }));
-    CHECK(d->get_cloud_cover() <= 10.0);
+    CHECK(alpacacore::test::wait_until([&] { return d->get_time_since_last_update("") >= 0.0; }));
+    std::string message;
+    CHECK(alpacacore::test::error_code_of([&] { (void)d->get_cloud_cover(); }, &message) == AlpacaError::ValueNotSet);
+    CHECK(message.find("second frame") != std::string::npos);
 }
 
 TEST_CASE("Allsky ObservingConditions Driver - a disconnect stops a download in flight",
@@ -406,4 +423,44 @@ TEST_CASE("Allsky ObservingConditions Driver - a disconnect stops a download in 
     d.reset();
     CHECK(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(5));
     CHECK(saw_cancel.load());
+}
+
+TEST_CASE("Allsky - only stars that moved count", "[allsky][observingconditions][unit]") {
+    const std::vector<as::AllskyPoint> before{{10, 10}, {50, 50}, {100, 20}};
+    CHECK(as::allsky_moving_stars({{10, 10}, {51, 49}, {104, 20}}, before) == 1);  // within 1 px stands still
+    CHECK(as::allsky_moving_stars({{10, 10}, {50, 50}, {100, 20}}, before) == 0);
+    CHECK(as::allsky_moving_stars({{13, 10}, {50, 53}}, before) == 2);
+    CHECK(as::allsky_moving_stars({{13, 10}}, {}) == 1);
+    CHECK(as::allsky_moving_stars({}, before) == 0);
+    const auto field = as::analyse_allsky_image(as::decode_allsky_jpeg(star_field_jpeg(60)));
+    CHECK(static_cast<int>(field.positions.size()) == field.stars);
+    CHECK(field.width == 320);
+    CHECK(field.height == 240);
+}
+
+TEST_CASE("Allsky ObservingConditions Driver - overlay text and hot pixels are no stars",
+          "[allsky][observingconditions][unit]") {
+    // An overcast sky with 60 bright points that never move: an overlay in the sky circle. Counted as stars they
+    // would read 50 % cloud on a sky that is 100 % cloudy.
+    Sky sky;
+    sky.set(star_field_jpeg(0, 70, 7, false, 0, 60));
+    const auto still = as::analyse_allsky_image(as::decode_allsky_jpeg(star_field_jpeg(0, 70, 7, false, 0, 60)));
+    REQUIRE(still.stars >= 50);  // the analysis alone takes them for stars
+    auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
+    d->set_connected(true);
+    d->refresh();
+    sky.advance(as::kAllskyStaticCompareAge);
+    sky.set(star_field_jpeg(0, 70, 8, false, 0, 60));  // new noise, the same overlay
+    d->refresh();
+    CHECK(d->get_cloud_cover() >= 95.0);
+
+    // A clear sky behind the same overlay: the stars that drifted count, the overlay still does not.
+    sky.advance(as::kAllskyStaticCompareAge);
+    sky.set(star_field_jpeg(150, 30, 7, false, 0, 60));
+    d->refresh();
+    sky.advance(as::kAllskyStaticCompareAge);
+    sky.set(star_field_jpeg(150, 30, 7, false, 6, 60));
+    d->refresh();
+    CHECK(d->get_cloud_cover() <= 20.0);  // a few real stars fall next to an overlay point
+    CHECK(d->get_sensor_description("CloudCover").find("moved") != std::string::npos);
 }
