@@ -249,6 +249,12 @@
                         <div class="form-group">
                             <label for="allsky-oc-poll">Image interval (seconds):</label>
                             <input type="number" id="allsky-oc-poll" name="allskyOcPollInterval" data-config-key="pollIntervalSeconds" value="60" min="30" max="3600" step="1" data-config-save="manual">
+                            <small>Each poll asks only whether there is a new frame: an unchanged one is not downloaded again.</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="allsky-oc-timeout">Download timeout (seconds):</label>
+                            <input type="number" id="allsky-oc-timeout" name="allskyOcTimeout" data-config-key="timeoutSeconds" value="60" min="5" max="600" step="1" data-config-save="manual">
+                            <small>How long one frame may take to download. A full frame is several MB: over a slow link (WLAN at the edge of its range) raise this to a few minutes and the image interval to 300 s or more.</small>
                         </div>
                         <div class="form-group">
                             <label for="allsky-oc-latitude">Latitude (degrees, north positive):</label>

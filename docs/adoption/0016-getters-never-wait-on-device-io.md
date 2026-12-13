@@ -64,6 +64,7 @@ Symbol: `transition_mutex_`
 | WandererAstro rotator |  | `AlpacaCore/src/vendors/wandererastro/wandererastro_rotator_driver.cpp` | adopted |  |  |
 | WeeWX observing conditions |  | `AlpacaCore/src/vendors/weewx/weewx_observingconditions_driver.cpp` | adopted |  |  |
 | OpenWeather observing conditions |  | `AlpacaCore/src/vendors/openweather/openweather_observingconditions_driver.cpp` | adopted |  |  |
+| Conditions safety monitor |  | `AlpacaCore/src/vendors/conditions/conditions_safetymonitor_driver.cpp` | adopted |  | IsSafe reads the source devices' cached readings, no device I/O; the sources are read with no lock of the monitor held, and only Connect and the poll connect a source |
 | ZWO ASIAIR Plus switch |  | `AlpacaCore/src/vendors/zwo/zwo_asiair_plus_switch_driver.cpp`, `AlpacaCore/include/alpacacore/util/power_port_switch_driver.h` | adopted |  |  |
 | ZWO ASIAIR switch |  | `AlpacaCore/src/vendors/zwo/zwo_asiair_switch_driver.cpp`, `AlpacaCore/include/alpacacore/util/power_port_switch_driver.h` | adopted |  |  |
 | ZWO camera |  | `AlpacaCore/src/vendors/zwo/zwo_camera_driver.cpp` | adopted |  |  |

@@ -5111,6 +5111,7 @@ document.getElementById('device-form').addEventListener('submit', async function
         deviceData.roiCenterY = asNumber('allskyOcRoiCenterY', 0.5);
         deviceData.roiRadius = asNumber('allskyOcRoiRadius', 0.36);
         deviceData.pollIntervalSeconds = asNumber('allskyOcPollInterval', 60);
+        deviceData.timeoutSeconds = asNumber('allskyOcTimeout', 60);
     } else if (deviceData.vendor === 'conditions') {
         const cNumber = (name, fallback) => {
             const value = readOptionalNumber(formData, name);

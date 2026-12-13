@@ -58,7 +58,17 @@ std::string tiny_jpeg() {
 }
 
 as::AllskyFetcher camera() {
-    return [](const std::string&, std::chrono::milliseconds) { return tiny_jpeg(); };
+    return [](const as::AllskyRequest& r) {
+        as::AllskyImage image;
+        image.validators.etag = "\"tiny\"";
+        if (r.probe) return image;
+        if (r.held.etag == image.validators.etag) {
+            image.not_modified = true;  // the steady state: polls that download nothing
+            return image;
+        }
+        image.body = tiny_jpeg();
+        return image;
+    };
 }
 
 as::AllskyCameraConfig fast_camera() {

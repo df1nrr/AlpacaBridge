@@ -1815,7 +1815,8 @@
       "roiCenterX": 0.47,
       "roiCenterY": 0.5,
       "roiRadius": 0.36,
-      "pollIntervalSeconds": 60
+      "pollIntervalSeconds": 60,
+      "timeoutSeconds": 60
     },
     "filled": {
       "deviceType": "observingconditions",
@@ -1829,7 +1830,8 @@
       "roiCenterX": 27.5,
       "roiCenterY": 27.5,
       "roiRadius": 27.5,
-      "pollIntervalSeconds": 27.5
+      "pollIntervalSeconds": 27.5,
+      "timeoutSeconds": 27.5
     }
   },
   "conditions/safetymonitor": {
