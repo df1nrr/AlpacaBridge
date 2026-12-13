@@ -117,6 +117,7 @@
                         <option value="weewx">WeeWX</option>
                         <option value="openweather">OpenWeather</option>
                         <option value="allsky">Allsky camera</option>
+                        <option value="conditions">Conditions safety</option>
                         <option value="zwo">ZWO</option>
                     </select>
                 </div>
@@ -216,7 +217,7 @@
                     </div>
                 </div>
 
-                <!-- Allsky camera: cloud cover (ObservingConditions) and the weather safety monitor (SafetyMonitor) -->
+                <!-- Allsky camera: cloud cover (ObservingConditions) -->
                 <div id="allsky-config" data-vendor="allsky" class="vendor-config" style="display: none;">
                     <div id="allsky-oc-fields" data-device-type="observingconditions">
                         <h3>Allsky camera (cloud cover)</h3>
@@ -258,74 +259,55 @@
                             <input type="number" id="allsky-oc-longitude" name="allskyOcLongitude" data-config-key="longitude" value="0" min="-180" max="180" step="0.0001" data-config-save="manual">
                         </div>
                     </div>
-                    <div id="allsky-safety-fields" data-device-type="safetymonitor">
-                        <h3>Weather safety (OpenWeather + allsky camera)</h3>
-                        <p><small>Unsafe at once when it rains, the wind, gusts or humidity exceed their limits, the clouds exceed
-                           theirs (the allsky star count at night, OpenWeather's cover by day) or a reading is too old. Safe again
-                           only after everything has been fine for the hold-off time.</small></p>
-                        <div class="form-group">
-                            <label for="allsky-safety-api-key">OpenWeather API key:</label>
-                            <input type="password" id="allsky-safety-api-key" name="allskySafetyApiKey" data-config-key="apiKey" placeholder="your OpenWeather API key" autocomplete="off" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-latitude">Latitude (degrees, north positive):</label>
-                            <input type="number" id="allsky-safety-latitude" name="allskySafetyLatitude" data-config-key="latitude" value="0" min="-90" max="90" step="0.0001" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-longitude">Longitude (degrees, east positive):</label>
-                            <input type="number" id="allsky-safety-longitude" name="allskySafetyLongitude" data-config-key="longitude" value="0" min="-180" max="180" step="0.0001" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-image-url">Allsky image URL (optional):</label>
-                            <input type="text" id="allsky-safety-image-url" name="allskySafetyImageUrl" data-config-key="imageUrl" placeholder="https://isartalsternwarte.de/allsky/image.jpg" autocomplete="off" data-config-save="manual">
-                            <small>The latest frame the Allsky software publishes (image.jpg). Leave empty to judge clouds from OpenWeather only.</small>
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-clear-sky-stars">Stars on a clear night:</label>
-                            <input type="number" id="allsky-safety-clear-sky-stars" name="allskySafetyClearSkyStars" data-config-key="clearSkyStars" value="200" min="10" max="5000" step="1" data-config-save="manual">
-                            <small>Cloud cover is 0 % at or above this count and grows as stars disappear. Watch the log (debug level) on a clear night and set it to about what it counts.</small>
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-roi-x">Sky circle centre x (fraction of the width):</label>
-                            <input type="number" id="allsky-safety-roi-x" name="allskySafetyRoiCenterX" data-config-key="roiCenterX" value="0.47" min="0" max="1" step="0.01" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-roi-y">Sky circle centre y (fraction of the height):</label>
-                            <input type="number" id="allsky-safety-roi-y" name="allskySafetyRoiCenterY" data-config-key="roiCenterY" value="0.5" min="0" max="1" step="0.01" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-roi-r">Sky circle radius (fraction of the height):</label>
-                            <input type="number" id="allsky-safety-roi-r" name="allskySafetyRoiRadius" data-config-key="roiRadius" value="0.36" min="0.05" max="1" step="0.01" data-config-save="manual">
-                            <small>Only stars inside this circle count: keep the horizon, trees, overlay text and dome edge outside it.</small>
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-poll">Image interval (seconds):</label>
-                            <input type="number" id="allsky-safety-poll" name="allskySafetyPollInterval" data-config-key="pollIntervalSeconds" value="60" min="30" max="3600" step="1" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-weather-poll">OpenWeather interval (seconds):</label>
-                            <input type="number" id="allsky-safety-weather-poll" name="allskySafetyWeatherPoll" data-config-key="weatherPollIntervalSeconds" value="600" min="120" max="3600" step="1" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-max-cloud">Maximum cloud cover (%):</label>
-                            <input type="number" id="allsky-safety-max-cloud" name="allskySafetyMaxCloud" data-config-key="maxCloudCover" value="50" min="0" max="100" step="1" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-max-wind">Maximum wind speed (m/s):</label>
-                            <input type="number" id="allsky-safety-max-wind" name="allskySafetyMaxWind" data-config-key="maxWindSpeed" value="10" min="0" max="60" step="0.5" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-max-gust">Maximum gust (m/s):</label>
-                            <input type="number" id="allsky-safety-max-gust" name="allskySafetyMaxGust" data-config-key="maxWindGust" value="15" min="0" max="80" step="0.5" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-max-humidity">Maximum humidity (%):</label>
-                            <input type="number" id="allsky-safety-max-humidity" name="allskySafetyMaxHumidity" data-config-key="maxHumidity" value="95" min="0" max="100" step="1" data-config-save="manual">
-                        </div>
-                        <div class="form-group">
-                            <label for="allsky-safety-hold-off">Hold-off before safe (minutes):</label>
-                            <input type="number" id="allsky-safety-hold-off" name="allskySafetyHoldOff" data-config-key="holdOffMinutes" value="15" min="0" max="240" step="1" data-config-save="manual">
-                        </div>
+                </div>
+
+                <!-- Conditions safety: rules over ObservingConditions devices of this bridge (SafetyMonitor) -->
+                <div id="conditions-config" data-vendor="conditions" data-device-type="safetymonitor" class="vendor-config" style="display: none;">
+                    <h3>Conditions safety (rules over ObservingConditions devices)</h3>
+                    <p><small>Measures nothing itself: reads rain, wind, gusts and humidity from a weather device (OpenWeather,
+                       WeeWX, ...) and the cloud cover from a cloud device (an allsky camera at night), or from the weather
+                       device when the cloud device has none. Unsafe at once when a limit is exceeded or a reading is missing
+                       or too old; safe again only after the hold-off. Connecting it connects both devices.</small></p>
+                    <div class="form-group">
+                        <label for="conditions-weather-device">Weather device (ObservingConditions device number):</label>
+                        <input type="number" id="conditions-weather-device" name="conditionsWeatherDevice" data-config-key="weatherDevice" value="0" min="0" max="999" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-cloud-device">Cloud device (ObservingConditions device number, -1 for none):</label>
+                        <input type="number" id="conditions-cloud-device" name="conditionsCloudDevice" data-config-key="cloudDevice" value="-1" min="-1" max="999" step="1" data-config-save="manual">
+                        <small>For example the allsky camera. Leave -1 to judge clouds from the weather device only.</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-max-cloud">Maximum cloud cover (%):</label>
+                        <input type="number" id="conditions-max-cloud" name="conditionsMaxCloud" data-config-key="maxCloudCover" value="50" min="0" max="100" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-max-wind">Maximum wind speed (m/s):</label>
+                        <input type="number" id="conditions-max-wind" name="conditionsMaxWind" data-config-key="maxWindSpeed" value="10" min="0" max="60" step="0.5" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-max-gust">Maximum gust (m/s):</label>
+                        <input type="number" id="conditions-max-gust" name="conditionsMaxGust" data-config-key="maxWindGust" value="15" min="0" max="80" step="0.5" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-max-humidity">Maximum humidity (%):</label>
+                        <input type="number" id="conditions-max-humidity" name="conditionsMaxHumidity" data-config-key="maxHumidity" value="95" min="0" max="100" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-hold-off">Hold-off before safe (minutes):</label>
+                        <input type="number" id="conditions-hold-off" name="conditionsHoldOff" data-config-key="holdOffMinutes" value="15" min="0" max="240" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-weather-age">Oldest weather reading (minutes):</label>
+                        <input type="number" id="conditions-weather-age" name="conditionsWeatherAge" data-config-key="maxWeatherAgeMinutes" value="30" min="1" max="240" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-cloud-age">Oldest cloud reading (minutes):</label>
+                        <input type="number" id="conditions-cloud-age" name="conditionsCloudAge" data-config-key="maxCloudAgeMinutes" value="15" min="1" max="240" step="1" data-config-save="manual">
+                    </div>
+                    <div class="form-group">
+                        <label for="conditions-poll">Check interval (seconds):</label>
+                        <input type="number" id="conditions-poll" name="conditionsPollInterval" data-config-key="pollIntervalSeconds" value="30" min="5" max="600" step="1" data-config-save="manual">
                     </div>
                 </div>
 

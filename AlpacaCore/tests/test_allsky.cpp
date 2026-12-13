@@ -10,9 +10,8 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// Allsky camera cloud cover and the weather safety monitor. The image and the weather
-// are injected (AllskyFetcher, OpenWeatherFetcher) and the wall clock is fixed, so the
-// cases run with no network and decide night or day themselves. Synthetic star fields
+// Allsky camera cloud cover. The image is injected (AllskyFetcher) and the wall clock is
+// fixed, so the cases run with no network and decide night or day themselves. Synthetic star fields
 // are encoded to JPEG here with stb_image_write, as the camera would serve them.
 
 #include <alpacacore/util/error_handling.h>
@@ -25,7 +24,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -53,7 +51,6 @@ namespace {
 
 namespace AlpacaError = alpacacore::AlpacaError;
 namespace as = alpacacore::vendor::allsky;
-namespace ow = alpacacore::vendor::openweather;
 using alpacacore::test::require_alpaca_error;
 using Catch::Approx;
 using SysClock = std::chrono::system_clock;
@@ -99,21 +96,10 @@ std::string star_field_jpeg(int stars, int background = 30, unsigned seed = 7, b
     return bytes;
 }
 
-std::string weather_reply(double wind = 2.0, double humidity = 70.0, double clouds = 20.0, bool rain = false) {
-    char buf[512];
-    std::snprintf(buf, sizeof(buf),
-                  R"({"weather":[{"main":"Clear"}],"main":{"temp":3.0,"pressure":1020,"humidity":%.0f},)"
-                  R"("wind":{"speed":%.1f,"deg":200,"gust":%.1f},"clouds":{"all":%.0f},%s"dt":%lld})",
-                  humidity, wind, wind * 1.5, clouds, rain ? R"("rain":{"1h":0.3},)" : "",
-                  static_cast<long long>(std::time(nullptr)));
-    return buf;
-}
-
-// Scripted sources and a settable wall clock.
+// A scripted camera and a settable wall clock.
 struct Sky {
     std::mutex m;
     std::string jpeg = star_field_jpeg(150);
-    std::string weather = weather_reply();
     bool camera_fails = false;
     std::atomic<long long> now_s{std::chrono::duration_cast<std::chrono::seconds>(kNight.time_since_epoch()).count()};
     as::AllskyFetcher camera() {
@@ -123,20 +109,13 @@ struct Sky {
             return jpeg;
         };
     }
-    alpacacore::vendor::allsky::WeatherFetcher openweather() {
-        return [this](const std::string&, std::chrono::milliseconds) {
-            std::lock_guard<std::mutex> lock(m);
-            return weather;
-        };
-    }
     as::AllskyClock clock() {
         return [this] { return SysClock::time_point(std::chrono::seconds(now_s.load())); };
     }
     void advance(std::chrono::seconds s) { now_s += s.count(); }
-    void set(const std::string& j, const std::string& w) {
+    void set(const std::string& j) {
         std::lock_guard<std::mutex> lock(m);
         jpeg = j;
-        weather = w;
     }
 };
 
@@ -147,18 +126,6 @@ as::AllskyCameraConfig camera_config() {
     c.longitude = 11.46;
     c.clear_sky_stars = 120;  // what the counter finds in a 150-star synthetic field
     c.poll_interval = std::chrono::seconds(3600);
-    return c;
-}
-
-as::WeatherSafetyConfig safety_config(bool camera = true) {
-    as::WeatherSafetyConfig c;
-    c.weather.api_key = "abc";
-    c.weather.latitude = 47.83;
-    c.weather.longitude = 11.46;
-    c.weather.poll_interval = std::chrono::seconds(3600);
-    c.camera = camera_config();
-    if (!camera) c.camera.image_url.clear();
-    c.hold_off = std::chrono::minutes(10);
     return c;
 }
 
@@ -205,7 +172,7 @@ TEST_CASE("Allsky ObservingConditions Driver - cloud cover at night, none by day
     auto d = as::create_allsky_observingconditions(0, camera_config(), sky.camera(), sky.clock());
     d->set_connected(true);
     CHECK(d->get_cloud_cover() <= 10.0);
-    sky.set(star_field_jpeg(0, 70), sky.weather);
+    sky.set(star_field_jpeg(0, 70));
     d->refresh();
     CHECK(d->get_cloud_cover() == 100.0);
     CHECK(d->get_time_since_last_update("CloudCover") == Approx(0.0).margin(1.0));
@@ -248,121 +215,4 @@ TEST_CASE("Allsky ObservingConditions Driver - state machine and unsupported sen
     require_alpaca_error([&] { (void)d->command_bool("x", false); }, AlpacaError::MethodNotImplemented);
     d->set_connected(false);
     require_alpaca_error([&] { (void)d->get_cloud_cover(); }, AlpacaError::NotConnected);
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - Defaults and metadata", "[allsky][safetymonitor][unit]") {
-    Sky sky;
-    auto d = as::create_weather_safetymonitor(1, safety_config(), sky.openweather(), sky.camera(), sky.clock());
-    CHECK_FALSE(d->get_connected());
-    {
-        int code = 0;
-        try {
-            (void)d->get_is_safe();
-        } catch (const alpacacore::AlpacaException& e) {
-            code = static_cast<int>(e.error_code());
-        }
-        CHECK(code == static_cast<int>(alpacacore::AlpacaError::NotConnected));  // NotConnected while disconnected
-    }
-    CHECK(d->get_name() == "Weather Safety Monitor");
-    CHECK(d->get_device_type() == alpacacore::DeviceType::SafetyMonitor);
-    CHECK(d->get_interface_version() == 3);
-    CHECK(d->get_unique_id() == "WEATHER_SAFETY_1");
-    CHECK(d->get_driver_version() == alpacacore::kVersion);
-    CHECK(d->get_device_state().empty());
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - safe only after the hold-off, unsafe at once", "[allsky][safetymonitor][unit]") {
-    Sky sky;
-    auto d = as::create_weather_safetymonitor(0, safety_config(), sky.openweather(), sky.camera(), sky.clock());
-    d->set_connected(true);
-    CHECK_FALSE(d->get_is_safe());  // good conditions, hold-off running
-    CHECK(d->action("Status", "").find("hold-off") != std::string::npos);
-    sky.advance(std::chrono::minutes(9));
-    CHECK_FALSE(d->get_is_safe());
-    sky.advance(std::chrono::minutes(2));  // 11 min: past the hold-off, the image still recent
-    CHECK(d->get_is_safe());
-    CHECK_FALSE(d->get_device_state().empty());
-    d->set_connected(false);
-    CHECK_THROWS_AS(d->get_is_safe(), alpacacore::AlpacaException);  // NotConnected once disconnected
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - each rule makes it unsafe", "[allsky][safetymonitor][unit]") {
-    struct Case {
-        const char* what;
-        std::string jpeg;
-        std::string weather;
-    };
-    const std::vector<Case> cases = {
-        {"rain", star_field_jpeg(150), weather_reply(2, 70, 20, true)},
-        {"wind", star_field_jpeg(150), weather_reply(12, 70, 20)},
-        {"humidity", star_field_jpeg(150), weather_reply(2, 98, 20)},
-        {"allsky clouds", star_field_jpeg(10, 60), weather_reply(2, 70, 20)},
-    };
-    for (const auto& c : cases) {
-        INFO(c.what);
-        Sky sky;
-        sky.set(c.jpeg, c.weather);
-        auto cfg = safety_config();
-        cfg.hold_off = std::chrono::seconds(0);
-        auto d = as::create_weather_safetymonitor(0, cfg, sky.openweather(), sky.camera(), sky.clock());
-        d->set_connected(true);
-        CHECK_FALSE(d->get_is_safe());
-        CHECK(d->action("status", "").find(c.what) != std::string::npos);
-    }
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - by day the clouds come from OpenWeather", "[allsky][safetymonitor][unit]") {
-    Sky sky;
-    sky.now_s = std::chrono::duration_cast<std::chrono::seconds>(kNoon.time_since_epoch()).count();
-    sky.set(star_field_jpeg(0, 200), weather_reply(2, 60, 10));  // a bright frame with no stars: daylight
-    auto cfg = safety_config();
-    cfg.hold_off = std::chrono::seconds(0);
-    auto d = as::create_weather_safetymonitor(0, cfg, sky.openweather(), sky.camera(), sky.clock());
-    d->set_connected(true);
-    CHECK(d->get_is_safe());
-    CHECK(d->action("status", "").find("OpenWeather clouds") != std::string::npos);
-
-    Sky cloudy;
-    cloudy.now_s = sky.now_s.load();
-    cloudy.set(star_field_jpeg(0, 200), weather_reply(2, 60, 90));
-    auto d2 = as::create_weather_safetymonitor(0, cfg, cloudy.openweather(), cloudy.camera(), cloudy.clock());
-    d2->set_connected(true);
-    CHECK_FALSE(d2->get_is_safe());
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - old readings are unsafe", "[allsky][safetymonitor][unit]") {
-    Sky sky;
-    auto cfg = safety_config();
-    cfg.hold_off = std::chrono::seconds(0);
-    auto d = as::create_weather_safetymonitor(0, cfg, sky.openweather(), sky.camera(), sky.clock());
-    d->set_connected(true);
-    CHECK(d->get_is_safe());
-    sky.advance(std::chrono::minutes(16));  // the camera's last image is now too old (nothing polled)
-    CHECK_FALSE(d->get_is_safe());
-    CHECK(d->action("status", "").find("no recent allsky image") != std::string::npos);
-    sky.advance(std::chrono::minutes(20));
-    CHECK(d->action("status", "").find("no recent OpenWeather reading") != std::string::npos);
-}
-
-TEST_CASE("Weather SafetyMonitor Driver - OpenWeather only, and connect failures", "[allsky][safetymonitor][unit]") {
-    Sky sky;
-    auto cfg = safety_config(false);
-    cfg.hold_off = std::chrono::seconds(0);
-    auto d = as::create_weather_safetymonitor(0, cfg, sky.openweather(), sky.camera(), sky.clock());
-    d->set_connected(true);
-    CHECK(d->get_is_safe());
-
-    auto no_key_cfg = safety_config();
-    no_key_cfg.weather.api_key.clear();
-    auto no_key = as::create_weather_safetymonitor(0, no_key_cfg, sky.openweather(), sky.camera(), sky.clock());
-    require_alpaca_error([&] { no_key->set_connected(true); }, AlpacaError::NotConnected);
-
-    Sky dark;
-    dark.camera_fails = true;
-    auto broken = as::create_weather_safetymonitor(0, safety_config(), dark.openweather(), dark.camera(), dark.clock());
-    require_alpaca_error([&] { broken->set_connected(true); }, AlpacaError::DriverException);
-    CHECK_FALSE(broken->get_connected());
-    require_alpaca_error([&] { (void)broken->action("status", ""); }, AlpacaError::NotConnected);
-    require_alpaca_error([&] { (void)broken->action("reboot", ""); }, AlpacaError::ActionNotImplemented);
-    require_alpaca_error([&] { (void)broken->command_string("x", false); }, AlpacaError::MethodNotImplemented);
 }

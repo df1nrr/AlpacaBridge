@@ -10,7 +10,7 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// The allsky schemas: the camera's cloud cover and the weather safety monitor.
+// The allsky schema: the camera's cloud cover.
 // No vendor header: compiles in every build.
 
 #include "../../catalog/builtin_descriptors.h"
@@ -26,12 +26,6 @@ void register_allsky_schema(DeviceCatalog& catalog) {
     camera.fields = allsky_observingconditions_fields();
     catalog.add(std::move(camera));
 
-    Schema safety;
-    safety.key = DeviceKey{"allsky", DeviceType::SafetyMonitor};
-    safety.display_name = "Weather safety (OpenWeather + allsky camera)";
-    safety.build_option = "ALPACACORE_ENABLE_ALLSKY";
-    safety.fields = allsky_safetymonitor_fields();
-    catalog.add(std::move(safety));
 }
 
 }  // namespace alpacacore::catalog

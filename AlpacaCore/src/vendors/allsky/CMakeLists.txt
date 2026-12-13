@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Allsky camera cloud cover and the weather safety monitor (libcurl; JPEGs decoded by the vendored
-# stb_image, compiled static into allsky_image_analysis.cpp; the
-# safety monitor asks OpenWeather through alpacacore_openweather).
+# Allsky camera cloud cover (libcurl; JPEGs decoded by the vendored stb_image, compiled static into
+# allsky_image_analysis.cpp). The safety rules live in the conditions vendor, which reads this device.
 find_package(CURL REQUIRED)
 
 set(ALLSKY_SOURCES
@@ -19,7 +18,7 @@ target_include_directories(alpacacore_allsky PRIVATE
 )
 
 find_package(Threads REQUIRED)
-target_link_libraries(alpacacore_allsky PRIVATE Threads::Threads CURL::libcurl alpacacore_openweather)
+target_link_libraries(alpacacore_allsky PRIVATE Threads::Threads CURL::libcurl)
 
 # Links down to alpacacore, never the reverse (open-astro#710).
 target_link_libraries(alpacacore_allsky PRIVATE alpacacore)
