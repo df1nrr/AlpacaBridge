@@ -8,8 +8,10 @@ Device: SafetyMonitor (vendor `conditions`, name "AlpacaBridge Conditions Safety
 safety rules to other ObservingConditions devices of the same bridge, chosen by device number, much as the ASCOM
 ObservingConditions Hub picks a driver per property. A weather device (`weatherDevice`: OpenWeather, WeeWX, ...)
 gives RainRate, WindSpeed, WindGust and Humidity; a cloud device (`cloudDevice`, -1 for none: an allsky camera)
-gives CloudCover, and the weather device's CloudCover stands in while the cloud device has none (ValueNotSet: the
-allsky camera by day) or when there is no cloud device.
+gives CloudCover too. Every CloudCover that has a value counts and the cloudiest decides (the status text names the
+other): a camera that an overlay or hot pixels fool reads too few clouds, so neither source may overrule the other
+toward "clear". The weather device's CloudCover decides alone while the cloud device has none (ValueNotSet: the
+allsky camera by day, or before it has compared two frames) or when there is no cloud device.
 
 - Sources are looked up through a seam (`ConditionsSource`; default `registered_observingconditions`, the
   `management::DeviceRegistry`) on every evaluation and never cached, so a device removed or re-added in the web UI

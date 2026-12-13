@@ -283,7 +283,9 @@ private:
             }
         }
 
-        // Clouds: the cloud device's CloudCover when it has one (an allsky camera at night), else the weather device's.
+        // Clouds: every source that has a value counts and the cloudiest decides. An allsky camera that an overlay or
+        // hot pixels fool reads too few clouds, and so can a weather service: neither may overrule the other toward
+        // "clear". The cloud device has no value in daylight and twilight; the weather device's then decides alone.
         std::optional<double> cover;
         int cover_from = -1;
         const int cn = config_.cloud_device;
@@ -309,11 +311,24 @@ private:
                 }
             }
         }
-        if (cover_from < 0 && weather_ok) {
-            check(f, wn, "clouds", " %", "%.0f", read_sensor([&] { return weather->get_cloud_cover(); }),
-                  config_.max_cloud_cover, &f.clouds);
-        } else if (cover) {
-            check(f, cn, "clouds", " %", "%.0f", SensorRead{cover, {}}, config_.max_cloud_cover, &f.clouds);
+        std::vector<std::pair<int, SensorRead>> covers;
+        if (cover) covers.emplace_back(cover_from, SensorRead{cover, {}});
+        if (weather_ok) covers.emplace_back(wn, read_sensor([&] { return weather->get_cloud_cover(); }));
+        const std::pair<int, SensorRead>* worst = nullptr;
+        for (const auto& c : covers) {
+            if (!c.second.error.empty()) {
+                check(f, c.first, "clouds", " %", "%.0f", c.second, config_.max_cloud_cover);
+            } else if (c.second.value && (worst == nullptr || *c.second.value > *worst->second.value)) {
+                worst = &c;
+            }
+        }
+        if (worst != nullptr) {
+            check(f, worst->first, "clouds", " %", "%.0f", worst->second, config_.max_cloud_cover, &f.clouds);
+            for (const auto& c : covers) {  // the status text names the other reading too
+                if (&c != worst && c.second.value && !f.clouds.empty()) {
+                    f.clouds += "; " + device_label(c.first) + ": " + fmt(*c.second.value, "%.0f") + " %";
+                }
+            }
         }
         return f;
     }
