@@ -11,9 +11,8 @@
 // https://www.gnu.org/licenses/agpl-3.0.html
 #pragma once
 
-// Allsky camera and weather-safety catalog field declarations, shared by allsky_schema.cpp
-// (no vendor header, compiled in every build) and allsky_catalog.cpp (the factories). The
-// OpenWeather API key is a Plain field: a Role::Secret field is never persisted.
+// Allsky camera catalog field declarations, shared by allsky_schema.cpp (no vendor header,
+// compiled in every build) and allsky_catalog.cpp (the factory).
 
 #include <alpacacore/catalog/device_catalog.h>
 
@@ -39,30 +38,10 @@ inline const Field<double> kAllskyRoiRadius{.key = "roiRadius", .default_value =
 inline const Field<std::int64_t> kAllskyPollIntervalSeconds{
     .key = "pollIntervalSeconds", .default_value = 60, .min = 30, .max = 3600};
 
-inline const Field<std::string> kSafetyApiKey{.key = "apiKey", .default_value = ""};
-inline const Field<std::int64_t> kSafetyWeatherPollIntervalSeconds{
-    .key = "weatherPollIntervalSeconds", .default_value = 600, .min = 120, .max = 3600};
-inline const Field<double> kSafetyMaxCloudCover{.key = "maxCloudCover", .default_value = 50.0, .min = 0.0, .max = 100.0};
-inline const Field<double> kSafetyMaxWindSpeed{.key = "maxWindSpeed", .default_value = 10.0, .min = 0.0, .max = 60.0};
-inline const Field<double> kSafetyMaxWindGust{.key = "maxWindGust", .default_value = 15.0, .min = 0.0, .max = 80.0};
-inline const Field<double> kSafetyMaxHumidity{.key = "maxHumidity", .default_value = 95.0, .min = 0.0, .max = 100.0};
-inline const Field<std::int64_t> kSafetyHoldOffMinutes{
-    .key = "holdOffMinutes", .default_value = 15, .min = 0, .max = 240};
-
 inline const std::vector<FieldRef>& allsky_observingconditions_fields() {
     static const std::vector<FieldRef> fields{kAllskyImageUrl.ref(),    kAllskyLatitude.ref(),   kAllskyLongitude.ref(),
                                               kAllskyClearSkyStars.ref(), kAllskyRoiCenterX.ref(), kAllskyRoiCenterY.ref(),
                                               kAllskyRoiRadius.ref(),   kAllskyPollIntervalSeconds.ref()};
-    return fields;
-}
-
-inline const std::vector<FieldRef>& allsky_safetymonitor_fields() {
-    static const std::vector<FieldRef> fields{
-        kSafetyApiKey.ref(),        kAllskyLatitude.ref(),     kAllskyLongitude.ref(),
-        kAllskyImageUrl.ref(),      kAllskyClearSkyStars.ref(), kAllskyRoiCenterX.ref(),
-        kAllskyRoiCenterY.ref(),    kAllskyRoiRadius.ref(),    kAllskyPollIntervalSeconds.ref(),
-        kSafetyWeatherPollIntervalSeconds.ref(), kSafetyMaxCloudCover.ref(), kSafetyMaxWindSpeed.ref(),
-        kSafetyMaxWindGust.ref(),   kSafetyMaxHumidity.ref(),  kSafetyHoldOffMinutes.ref()};
     return fields;
 }
 

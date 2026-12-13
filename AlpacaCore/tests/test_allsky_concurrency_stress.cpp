@@ -10,14 +10,13 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// Connect/disconnect/operate concurrency stress for the allsky camera and the weather
-// safety monitor (issue #101). Image and weather are injected, so connects succeed and
-// the poll threads (one round a second here) run through the storm.
+// Connect/disconnect/operate concurrency stress for the allsky camera (issue #101). The image
+// is injected, so connects succeed and the poll thread (one round a second here) runs through
+// the storm.
 
 #include <alpacacore/vendor/allsky/allsky_drivers.h>
 
 #include <chrono>
-#include <ctime>
 #include <memory>
 #include <string>
 
@@ -62,25 +61,10 @@ as::AllskyFetcher camera() {
     return [](const std::string&, std::chrono::milliseconds) { return tiny_jpeg(); };
 }
 
-alpacacore::vendor::allsky::WeatherFetcher weather() {
-    return [](const std::string&, std::chrono::milliseconds) {
-        return std::string(R"({"main":{"temp":3,"pressure":1020,"humidity":70},"wind":{"speed":2},"clouds":{"all":10},"dt":)") +
-               std::to_string(static_cast<long long>(std::time(nullptr))) + "}";
-    };
-}
-
 as::AllskyCameraConfig fast_camera() {
     as::AllskyCameraConfig c;
     c.image_url = "http://allsky.invalid/image.jpg";
     c.poll_interval = std::chrono::seconds(1);
-    return c;
-}
-
-as::WeatherSafetyConfig fast_safety() {
-    as::WeatherSafetyConfig c;
-    c.weather.api_key = "abc";
-    c.weather.poll_interval = std::chrono::seconds(1);
-    c.camera = fast_camera();
     return c;
 }
 
@@ -104,37 +88,12 @@ TEST_CASE("Allsky camera - concurrent connect/disconnect/operate stress", "[alls
     CHECK(guard.total_calls() > 0);
 }
 
-TEST_CASE("Weather safety monitor - concurrent connect/disconnect/operate stress", "[allsky][safetymonitor][stress]") {
-    auto driver = as::create_weather_safetymonitor(0, fast_safety(), weather(), camera());
-    alpacacore::test::StressCallGuard guard({alpacacore::AlpacaError::NotConnected});
-    alpacacore::test::run_lifecycle_stress(*driver, [&guard](AlpacaDriver& d) {
-        auto& sm = static_cast<alpacacore::SafetyMonitorDriver&>(d);
-        guard([&] { static_cast<void>(sm.get_is_safe()); });
-        guard([&] { static_cast<void>(sm.get_device_state()); });
-        guard([&] { static_cast<void>(sm.action("status", "")); });
-    });
-    CHECK(alpacacore::test::settle_connected(*driver, false));
-    INFO(guard.report());
-    CHECK(guard.unexpected_count() == 0);
-    CHECK(guard.total_calls() > 0);
-}
-
 TEST_CASE("Allsky camera - destruction races an in-flight connect", "[allsky][observingconditions][stress]") {
     alpacacore::test::run_destruction_during_connect_stress(
         []() { return as::create_allsky_observingconditions(0, fast_camera(), camera()); });
 }
 
-TEST_CASE("Weather safety monitor - destruction races an in-flight connect", "[allsky][safetymonitor][stress]") {
-    alpacacore::test::run_destruction_during_connect_stress(
-        []() { return as::create_weather_safetymonitor(0, fast_safety(), weather(), camera()); });
-}
-
 TEST_CASE("Allsky camera - racing disconnect is never dropped", "[allsky][observingconditions][stress]") {
     auto driver = as::create_allsky_observingconditions(0, fast_camera(), camera());
-    CHECK(alpacacore::test::connect_then_disconnect_settles_disconnected(*driver) == false);
-}
-
-TEST_CASE("Weather safety monitor - racing disconnect is never dropped", "[allsky][safetymonitor][stress]") {
-    auto driver = as::create_weather_safetymonitor(0, fast_safety(), weather(), camera());
     CHECK(alpacacore::test::connect_then_disconnect_settles_disconnected(*driver) == false);
 }

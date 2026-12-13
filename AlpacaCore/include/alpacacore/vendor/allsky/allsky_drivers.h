@@ -13,9 +13,7 @@
 #pragma once
 
 #include <alpacacore/observingconditions_driver.h>
-#include <alpacacore/safetymonitor_driver.h>
 #include <alpacacore/vendor/allsky/allsky_image_analysis.h>
-#include <alpacacore/vendor/openweather/openweather_observingconditions_driver.h>
 
 #include <chrono>
 #include <functional>
@@ -26,17 +24,6 @@ namespace alpacacore::vendor::allsky {
 
 /// The HTTP seam for the camera image: returns the body (the JPEG) or throws AlpacaException.
 using AllskyFetcher = std::function<std::string(const std::string& url, std::chrono::milliseconds timeout)>;
-
-/// Fetches an OpenWeather reply body (fork: upstream's OpenWeather driver talks through util::HttpClient and keeps
-/// no fetcher type, so the safety monitor keeps its own; same shape as AllskyFetcher).
-using WeatherFetcher = std::function<std::string(const std::string& url, std::chrono::milliseconds timeout)>;
-
-/// GET `url` for the safety monitor's OpenWeather poll. Errors never name the URL (it holds the key).
-std::string weather_http_get(const std::string& url, std::chrono::milliseconds timeout);
-
-/// One OpenWeather current-weather reply for `config`, via `fetcher`, parsed by upstream's parser.
-openweather::OpenWeatherCurrentValues fetch_weather_current(const openweather::OpenWeatherConfig& config,
-                                                            const WeatherFetcher& fetcher);
 
 /// The default fetcher: a GET through libcurl, http/https only, 16 MiB cap.
 std::string allsky_http_get(const std::string& url, std::chrono::milliseconds timeout);
@@ -65,31 +52,5 @@ std::unique_ptr<ObservingConditionsDriver> create_allsky_observingconditions(int
                                                                              const AllskyCameraConfig& config,
                                                                              AllskyFetcher fetcher = {},
                                                                              AllskyClock clock = {});
-
-struct WeatherSafetyConfig {
-    openweather::OpenWeatherConfig weather;  ///< api_key, latitude, longitude, poll interval
-    AllskyCameraConfig camera;               ///< image_url empty: no camera, OpenWeather clouds only
-    double max_cloud_cover = 50.0;           ///< %
-    double max_wind_speed = 10.0;            ///< m/s
-    double max_wind_gust = 15.0;             ///< m/s
-    double max_humidity = 95.0;              ///< %
-    std::chrono::seconds hold_off{std::chrono::minutes(15)};
-    /// A reading older than this is no reading: unsafe.
-    std::chrono::seconds max_weather_age{std::chrono::minutes(30)};
-    std::chrono::seconds max_camera_age{std::chrono::minutes(15)};
-};
-
-/**
- * @brief A rules-based SafetyMonitor over OpenWeather and, optionally, an allsky camera.
- *
- * Unsafe at once when it rains, the wind, gusts or humidity exceed their limits, the
- * clouds exceed theirs (the camera's count at night, OpenWeather's cover otherwise), or a
- * reading is missing or too old; safe only after every rule has held for the hold-off
- * time. IsSafe is false while disconnected (ISafetyMonitor).
- */
-std::unique_ptr<SafetyMonitorDriver> create_weather_safetymonitor(int device_number, const WeatherSafetyConfig& config,
-                                                                  WeatherFetcher weather_fetcher = {},
-                                                                  AllskyFetcher camera_fetcher = {},
-                                                                  AllskyClock clock = {});
 
 }  // namespace alpacacore::vendor::allsky

@@ -10,7 +10,7 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// The allsky factories, compiled only under ALPACACORE_ENABLE_ALLSKY.
+// The allsky factory, compiled only under ALPACACORE_ENABLE_ALLSKY.
 
 #include <alpacacore/vendor/allsky/allsky_drivers.h>
 
@@ -43,24 +43,6 @@ void register_allsky_factory(DeviceCatalog& catalog) {
         return vendor::allsky::create_allsky_observingconditions(device_number, camera_config(config));
     };
     catalog.add(std::move(camera));
-
-    Factory safety;
-    safety.key = DeviceKey{"allsky", DeviceType::SafetyMonitor};
-    safety.create = [](const DeviceConfig& config, int device_number) -> std::unique_ptr<AlpacaDriver> {
-        vendor::allsky::WeatherSafetyConfig cfg;
-        cfg.camera = camera_config(config);
-        cfg.weather.api_key = config.get(kSafetyApiKey);
-        cfg.weather.latitude = cfg.camera.latitude;
-        cfg.weather.longitude = cfg.camera.longitude;
-        cfg.weather.poll_interval = std::chrono::seconds(config.get(kSafetyWeatherPollIntervalSeconds));
-        cfg.max_cloud_cover = config.get(kSafetyMaxCloudCover);
-        cfg.max_wind_speed = config.get(kSafetyMaxWindSpeed);
-        cfg.max_wind_gust = config.get(kSafetyMaxWindGust);
-        cfg.max_humidity = config.get(kSafetyMaxHumidity);
-        cfg.hold_off = std::chrono::minutes(config.get(kSafetyHoldOffMinutes));
-        return vendor::allsky::create_weather_safetymonitor(device_number, cfg);
-    };
-    catalog.add(std::move(safety));
 }
 
 }  // namespace alpacacore::catalog

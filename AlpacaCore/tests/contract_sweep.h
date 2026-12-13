@@ -101,6 +101,9 @@
 #ifdef ALPACACORE_ENABLE_ALLSKY
 #include <alpacacore/vendor/allsky/allsky_drivers.h>
 #endif
+#ifdef ALPACACORE_ENABLE_CONDITIONS
+#include <alpacacore/vendor/conditions/conditions_safetymonitor_driver.h>
+#endif
 #ifdef ALPACACORE_ENABLE_JACKERY
 #include <alpacacore/vendor/jackery/jackery_config.h>
 #include <alpacacore/vendor/jackery/jackery_safetymonitor_driver.h>
@@ -1185,17 +1188,19 @@ inline ContractEntry contract_entry_allsky_observingconditions() {
         },
         kSrcAgents);
 }
+#endif
 
-inline ContractEntry contract_entry_allsky_safetymonitor() {
+#ifdef ALPACACORE_ENABLE_CONDITIONS
+inline ContractEntry contract_entry_conditions_safetymonitor() {
     auto e = make_entry(
-        "allsky_safetymonitor", "allsky", "safetymonitor", DeviceType::SafetyMonitor,
+        "conditions_safetymonitor", "conditions", "safetymonitor", DeviceType::SafetyMonitor,
         [](int n) -> std::unique_ptr<AlpacaDriver> {
-            vendor::allsky::WeatherSafetyConfig cfg;
-            cfg.weather.api_key = "contract-sweep";
-            return vendor::allsky::create_weather_safetymonitor(n, cfg);
+            vendor::conditions::ConditionsSafetyConfig cfg;
+            cfg.weather_device = 0;
+            return vendor::conditions::create_conditions_safetymonitor(n, cfg);
         },
         kSrcAgents);
-    e.actions = {"status"};  // allsky_drivers.cpp get_supported_actions()
+    e.actions = {"status"};  // conditions_safetymonitor_driver.cpp get_supported_actions()
     return e;
 }
 #endif
@@ -1255,9 +1260,14 @@ inline ContractEntry contract_entry_scopedome_dome() {
 #define CS_SIMULATOR(X)
 #endif
 #ifdef ALPACACORE_ENABLE_ALLSKY
-#define CS_ALLSKY(X) X(allsky_observingconditions) X(allsky_safetymonitor)
+#define CS_ALLSKY(X) X(allsky_observingconditions)
 #else
 #define CS_ALLSKY(X)
+#endif
+#ifdef ALPACACORE_ENABLE_CONDITIONS
+#define CS_CONDITIONS(X) X(conditions_safetymonitor)
+#else
+#define CS_CONDITIONS(X)
 #endif
 #ifdef ALPACACORE_ENABLE_SCOPEDOME
 #define CS_SCOPEDOME(X) X(scopedome_dome)
@@ -1410,6 +1420,7 @@ inline ContractEntry contract_entry_scopedome_dome() {
     CS_SIMULATOR(X) \
     CS_SCOPEDOME(X) \
     CS_ALLSKY(X) \
+    CS_CONDITIONS(X) \
     CS_REMOTEALPACA(X) \
     CS_GEMINI(X) \
     CS_SVBONY(X) \

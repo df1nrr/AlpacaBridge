@@ -4,8 +4,9 @@ applyTo: "AlpacaCore/src/vendors/allsky/**,AlpacaCore/include/alpacacore/vendor/
 
 ### Allsky
 
-Devices: ObservingConditions (cloud cover from an allsky camera's latest image) and SafetyMonitor (rules over
-OpenWeather and, optionally, the camera).
+Device: ObservingConditions (cloud cover from an allsky camera's latest image). The safety rules that used to live
+here (a SafetyMonitor with its own OpenWeather client) moved to the `conditions` vendor, which reads this device and
+the OpenWeather (or any other) ObservingConditions device: see `conditions.instructions.md`.
 
 The image is any JPEG an allsky camera publishes over HTTP (the Allsky software's `image.jpg`); nothing runs on the
 camera computer. It is fetched through a seam (`AllskyFetcher`; default libcurl, http/https, 16 MiB cap) and decoded
@@ -25,11 +26,6 @@ mixed call aborts the decode ("Wrong JPEG library version: library is 90, caller
 - CloudCover = 100 % minus the share of `clearSkyStars` (default 200), measured only while the sun is below -6
   degrees (`sun_altitude_deg`, NOAA low-precision); in daylight and twilight it is ValueNotSet. The count depends
   on the camera, lens, exposure and moon: the operator sets `clearSkyStars` from a clear night's log (debug level).
-- The safety monitor is unsafe at once on rain (`rain.1h` > 0), wind, gusts or humidity over their limits, clouds
-  over `maxCloudCover` (the camera's at night when an image URL is set, OpenWeather's `clouds.all` otherwise), an
-  OpenWeather reading older than 30 minutes or, at night, a camera reading older than 15. It is safe only after every
-  rule has held for `holdOffMinutes` (also after a connect). IsSafe is false while disconnected (ISafetyMonitor);
-  the `status` Action returns the verdict and its reasons.
-- Connect fetches both sources once: a wrong key or image URL fails the connect rather than reading "unsafe".
-- Poll threads join in the destructor after `shutdown_connection()`; readings are under a leaf mutex and no lock is
-  held across a fetch.
+- Connect fetches the image once: a wrong image URL fails the connect rather than reading cloudy.
+- The poll thread joins in the destructor after `shutdown_connection()`; the reading is under a leaf mutex and no
+  lock is held across a fetch.
