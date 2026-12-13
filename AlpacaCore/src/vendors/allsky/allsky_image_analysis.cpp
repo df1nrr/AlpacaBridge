@@ -15,8 +15,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 // stb_image, compiled into this file only and with every symbol static: no decoder symbol is
@@ -218,13 +220,37 @@ AllskyAnalysis analyse_allsky_image(const GrayImage& image, const AllskyRoi& roi
     int stars = 0;
     for (std::size_t i : roi_index) {
         if (sat_grown[i] > 0.0f) continue;
-        if (th[i] > threshold && th[i] >= local_max[i]) ++stars;
+        if (th[i] > threshold && th[i] >= local_max[i]) {
+            ++stars;
+            result.positions.push_back(AllskyPoint{static_cast<int>(i % static_cast<std::size_t>(w)),
+                                                   static_cast<int>(i / static_cast<std::size_t>(w))});
+        }
     }
     result.stars = stars;
+    result.width = w;
+    result.height = h;
     result.sky_median = median_of(roi_sky);
     result.noise = sigma;
     result.saturated = static_cast<double>(roi_sat) / static_cast<double>(roi_n);
     return result;
+}
+
+int allsky_moving_stars(const std::vector<AllskyPoint>& now, const std::vector<AllskyPoint>& earlier, int tolerance) {
+    std::unordered_set<std::uint64_t> seen;
+    seen.reserve(earlier.size() * 2);
+    const auto key = [](int x, int y) {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(y);
+    };
+    for (const auto& p : earlier) seen.insert(key(p.x, p.y));
+    int moving = 0;
+    for (const auto& p : now) {
+        bool still = false;
+        for (int dy = -tolerance; dy <= tolerance && !still; ++dy) {
+            for (int dx = -tolerance; dx <= tolerance && !still; ++dx) still = seen.count(key(p.x + dx, p.y + dy)) > 0;
+        }
+        if (!still) ++moving;
+    }
+    return moving;
 }
 
 double allsky_cloud_cover(int stars, int clear_sky_stars) {

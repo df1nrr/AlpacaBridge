@@ -24,7 +24,17 @@ mixed call aborts the decode ("Wrong JPEG library version: library is 90, caller
   fill the rest grey, a starless "cloudy" sky. An identical frame keeps the previous reading's time, so a camera that
   stopped publishing ages out instead of looking fresh. The Allsky software writes a frame about every minute
   (60 s exposures): the default poll is 60 s.
-- CloudCover = 100 % minus the share of `clearSkyStars` (default 200), measured only while the sun is below -6
+- Only stars that moved count (`allsky_moving_stars`, `kAllskyStaticCompareAge` = 5 min). Each new frame's star
+  positions are compared with the newest frame at least 5 minutes older (positions kept 2 h, dropped on disconnect
+  and when the analysed size changes); a detection within 1 px of one there stands still and is no star: overlay
+  text and graphics, a logo, a frame edge or a hot pixel. Seen on the Isartalsternwarte on 2026-12-13: the overlay's
+  graph panel reached into the sky circle and an overcast sky read 128 "stars", 38 % cloud. Counting them errs
+  toward "clear", the unsafe side, so CloudCover is ValueNotSet until a frame 5 minutes older exists (the
+  `conditions` monitor reads the weather device's clouds meanwhile). Five minutes move a star 1.25 degrees at the
+  celestial equator, several pixels on any allsky frame; stars within about 10 degrees of the pole move less and
+  are dropped, which also errs toward cloudy. The sky circle should still leave out overlays: a clock's changing
+  digits land on new pixels.
+- CloudCover = 100 % minus the share of `clearSkyStars` (default 200) in the moved stars, measured only while the sun is below -6
   degrees (`sun_altitude_deg`, NOAA low-precision, decided when CloudCover is read: a 304 keeps the frame, so the
   frame's own time would leave a night frame "night" past sunrise); in daylight and twilight it is ValueNotSet. The count depends
   on the camera, lens, exposure and moon: the operator sets `clearSkyStars` from a clear night's log (debug level).
