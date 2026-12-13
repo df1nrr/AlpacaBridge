@@ -51,6 +51,8 @@ void register_scopedome_schema(DeviceCatalog& catalog);
 void register_scopedome_factory(DeviceCatalog& catalog);
 void register_allsky_schema(DeviceCatalog& catalog);
 void register_allsky_factory(DeviceCatalog& catalog);
+void register_conditions_schema(DeviceCatalog& catalog);
+void register_conditions_factory(DeviceCatalog& catalog);
 void register_primalucelab_schema(DeviceCatalog& catalog);
 void register_primalucelab_factory(DeviceCatalog& catalog);
 void register_skywatcher_schema(DeviceCatalog& catalog);

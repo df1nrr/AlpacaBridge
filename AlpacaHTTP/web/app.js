@@ -3390,9 +3390,8 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('scopedome-config').style.display = 'block';
     } else if (vendor === 'allsky') {
         document.getElementById('allsky-config').style.display = 'block';
-        const allskyType = normalizeDeviceType(document.getElementById('device-type').value);
-        document.getElementById('allsky-oc-fields').style.display = allskyType === 'observingconditions' ? 'block' : 'none';
-        document.getElementById('allsky-safety-fields').style.display = allskyType === 'safetymonitor' ? 'block' : 'none';
+    } else if (vendor === 'conditions') {
+        document.getElementById('conditions-config').style.display = 'block';
     } else if (vendor === 'ioptron') {
         document.getElementById('ioptron-config').style.display = 'block';
         updateIoptronConfigFields();
@@ -5104,24 +5103,30 @@ document.getElementById('device-form').addEventListener('submit', async function
             const value = readOptionalNumber(formData, name);
             return value !== null ? value : fallback;
         };
-        const p = normalizeDeviceType(deviceData.deviceType) === 'safetymonitor' ? 'allskySafety' : 'allskyOc';
-        deviceData.imageUrl = (formData.get(p + 'ImageUrl') || '').trim();
-        deviceData.latitude = asNumber(p + 'Latitude', 0);
-        deviceData.longitude = asNumber(p + 'Longitude', 0);
-        deviceData.clearSkyStars = asNumber(p + 'ClearSkyStars', 200);
-        deviceData.roiCenterX = asNumber(p + 'RoiCenterX', 0.47);
-        deviceData.roiCenterY = asNumber(p + 'RoiCenterY', 0.5);
-        deviceData.roiRadius = asNumber(p + 'RoiRadius', 0.36);
-        deviceData.pollIntervalSeconds = asNumber(p + 'PollInterval', 60);
-        if (p === 'allskySafety') {
-            deviceData.apiKey = (formData.get('allskySafetyApiKey') || '').trim();
-            deviceData.weatherPollIntervalSeconds = asNumber('allskySafetyWeatherPoll', 600);
-            deviceData.maxCloudCover = asNumber('allskySafetyMaxCloud', 50);
-            deviceData.maxWindSpeed = asNumber('allskySafetyMaxWind', 10);
-            deviceData.maxWindGust = asNumber('allskySafetyMaxGust', 15);
-            deviceData.maxHumidity = asNumber('allskySafetyMaxHumidity', 95);
-            deviceData.holdOffMinutes = asNumber('allskySafetyHoldOff', 15);
-        }
+        deviceData.imageUrl = (formData.get('allskyOcImageUrl') || '').trim();
+        deviceData.latitude = asNumber('allskyOcLatitude', 0);
+        deviceData.longitude = asNumber('allskyOcLongitude', 0);
+        deviceData.clearSkyStars = asNumber('allskyOcClearSkyStars', 200);
+        deviceData.roiCenterX = asNumber('allskyOcRoiCenterX', 0.47);
+        deviceData.roiCenterY = asNumber('allskyOcRoiCenterY', 0.5);
+        deviceData.roiRadius = asNumber('allskyOcRoiRadius', 0.36);
+        deviceData.pollIntervalSeconds = asNumber('allskyOcPollInterval', 60);
+        deviceData.timeoutSeconds = asNumber('allskyOcTimeout', 60);
+    } else if (deviceData.vendor === 'conditions') {
+        const cNumber = (name, fallback) => {
+            const value = readOptionalNumber(formData, name);
+            return value !== null ? value : fallback;
+        };
+        deviceData.weatherDevice = cNumber('conditionsWeatherDevice', 0);
+        deviceData.cloudDevice = cNumber('conditionsCloudDevice', -1);
+        deviceData.maxCloudCover = cNumber('conditionsMaxCloud', 50);
+        deviceData.maxWindSpeed = cNumber('conditionsMaxWind', 10);
+        deviceData.maxWindGust = cNumber('conditionsMaxGust', 15);
+        deviceData.maxHumidity = cNumber('conditionsMaxHumidity', 95);
+        deviceData.holdOffMinutes = cNumber('conditionsHoldOff', 15);
+        deviceData.maxWeatherAgeMinutes = cNumber('conditionsWeatherAge', 30);
+        deviceData.maxCloudAgeMinutes = cNumber('conditionsCloudAge', 15);
+        deviceData.pollIntervalSeconds = cNumber('conditionsPollInterval', 30);
     } else if (deviceData.vendor === 'astroasis') {
         if (!deviceData.hidPath) {
             const astroasisFocuserIndex = readOptionalNumber(formData, 'astroasisFocuserIndex');

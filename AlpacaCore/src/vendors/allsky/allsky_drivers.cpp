@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -71,15 +72,16 @@ std::chrono::system_clock::time_point system_now() { return std::chrono::system_
 class Poller {
 public:
     ~Poller() { stop(); }
-    void start(std::chrono::milliseconds period, std::function<void()> body) {
+    // @p run_now: the first run is right away, not one period on.
+    void start(std::chrono::milliseconds period, std::function<void()> body, bool run_now = false) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (running_) return;
         running_ = true;
-        thread_ = std::thread([this, period, body = std::move(body)] {
-            for (;;) {
+        thread_ = std::thread([this, period, run_now, body = std::move(body)] {
+            for (bool wait = !run_now;; wait = true) {
                 {
                     std::unique_lock<std::mutex> lock(mutex_);
-                    if (cv_.wait_for(lock, period, [this] { return !running_; })) return;
+                    if (wait ? cv_.wait_for(lock, period, [this] { return !running_; }) : !running_) return;
                 }
                 body();
             }
@@ -108,7 +110,7 @@ std::string fmt(double v, const char* f = "%.1f") {
     return buf;
 }
 
-// The Action/Command members neither driver supports, and the unsupported sensors.
+// The Command members the driver does not support.
 #define ALLSKY_NO_COMMANDS                                                                \
     std::string command_blind(std::string_view, bool) override {                          \
         throw AlpacaException("Command not supported", AlpacaError::MethodNotImplemented); \
@@ -123,22 +125,41 @@ std::string fmt(double v, const char* f = "%.1f") {
 // One camera measurement.
 struct CameraReading {
     std::size_t image_hash = 0;  // the frame's bytes: an unchanged frame is not a new reading
+    AllskyValidators validators;  // sent with the next request, so an unchanged frame is not downloaded
     AllskyAnalysis analysis;
     double cloud_cover = 0.0;
-    bool night = false;
     std::chrono::system_clock::time_point at{};
 };
 
-CameraReading measure_camera(const AllskyCameraConfig& cfg, const AllskyFetcher& fetcher, const AllskyClock& clock) {
-    const std::string jpeg = fetcher(cfg.image_url, cfg.timeout);
+// Fetches and measures the latest frame. nullopt: the server says the frame behind @p held is still the
+// latest (304), so there is nothing new to measure.
+std::optional<CameraReading> measure_camera(const AllskyCameraConfig& cfg, const AllskyFetcher& fetcher,
+                                            const AllskyClock& clock, const AllskyValidators& held,
+                                            std::function<bool()> cancelled) {
+    AllskyRequest request;
+    request.url = cfg.image_url;
+    request.timeout = cfg.timeout;
+    request.held = held;
+    request.cancelled = std::move(cancelled);
+    AllskyImage image = fetcher(request);
+    if (image.not_modified) {
+        if (held.empty()) {
+            throw AlpacaException("Allsky image request answered 304 to an unconditional request",
+                                  AlpacaError::DriverException);
+        }
+        ALPACA_LOG_DEBUG(kTag, "Image unchanged (304): nothing downloaded");
+        return std::nullopt;
+    }
+    const std::string& jpeg = image.body;
     CameraReading r;
+    r.validators = std::move(image.validators);
     r.image_hash = std::hash<std::string>{}(jpeg);
     r.analysis = analyse_allsky_image(decode_allsky_jpeg(jpeg), cfg.roi);
     r.cloud_cover = allsky_cloud_cover(r.analysis.stars, cfg.clear_sky_stars);
     r.at = clock();
-    r.night = sun_altitude_deg(r.at, cfg.latitude, cfg.longitude) < kAllskyNightSunAltitude;
+    const bool night = sun_altitude_deg(r.at, cfg.latitude, cfg.longitude) < kAllskyNightSunAltitude;
     ALPACA_LOG_DEBUG(kTag, "Image: " + std::to_string(r.analysis.stars) + " stars, cloud " + fmt(r.cloud_cover, "%.0f") +
-                               " %, sky median " + fmt(r.analysis.sky_median) + (r.night ? ", night" : ", day"));
+                               " %, sky median " + fmt(r.analysis.sky_median) + (night ? ", night" : ", day"));
     return r;
 }
 
@@ -164,6 +185,7 @@ public:
           clock_(clock ? std::move(clock) : AllskyClock(system_now)) {}
 
     ~AllskyObservingConditionsDriver() override {
+        stop_fetch_.store(true);  // a download in flight ends now instead of at its timeout
         shutdown_connection();
         poller_.stop();
     }
@@ -178,9 +200,7 @@ public:
     int get_interface_version() const override { return 2; }
 
     bool get_connected() const override { return connected_.load(); }
-    void connect() override { start_connection_task(true); }
-    void disconnect() override { start_connection_task(false); }
-    bool get_connecting() const override { return connection_task_active(); }
+    ALPACA_ASYNC_CONNECT_FORWARDERS()
 
     void set_connected(bool connected) override {
         std::lock_guard<std::mutex> transition(transition_mutex_);
@@ -188,6 +208,7 @@ public:
         if (connected && consume_pending_disconnect(connected_.load())) return;
         if (connected == connected_.load()) return;
         if (!connected) {
+            stop_fetch_.store(true);  // the poll's download in flight ends now: stop() joins it
             poller_.stop();
             connected_.store(false);
             std::lock_guard<std::mutex> lock(mutex_);
@@ -197,15 +218,26 @@ public:
         if (config_.image_url.empty()) {
             throw AlpacaException("Allsky: set imageUrl to the camera's latest image", AlpacaError::NotConnected);
         }
-        store(measure_camera(config_, fetcher_, clock_));  // an unreachable or broken image fails the connect
+        stop_fetch_.store(false);
+        // An unreachable image or a wrong URL fails the connect. Only the headers are fetched: a whole frame
+        // takes minutes over a slow link, which no client waits for. The first frame follows right away.
+        AllskyRequest probe;
+        probe.url = config_.image_url;
+        probe.timeout = config_.timeout;
+        probe.probe = true;
+        probe.cancelled = [this] { return stop_fetch_.load(); };
+        (void)fetcher_(probe);
         connected_.store(true);
-        poller_.start(config_.poll_interval, [this] {
-            try {
-                store(measure_camera(config_, fetcher_, clock_));
-            } catch (const std::exception& e) {
-                ALPACA_LOG_WARN(kTag, std::string("Image poll failed: ") + e.what());
-            }
-        });
+        poller_.start(
+            config_.poll_interval,
+            [this] {
+                try {
+                    poll_once();
+                } catch (const std::exception& e) {
+                    if (!stop_fetch_.load()) ALPACA_LOG_WARN(kTag, std::string("Image poll failed: ") + e.what());
+                }
+            },
+            /*run_now=*/true);
     }
 
     std::vector<std::string> get_supported_actions() const override { return {}; }
@@ -230,7 +262,8 @@ public:
         require_connected();
         std::lock_guard<std::mutex> lock(mutex_);
         if (!reading_) throw AlpacaException("No allsky image measured yet", AlpacaError::ValueNotSet);
-        if (!reading_->night) {
+        // Night is decided now, not when the frame came: a 304 keeps the frame, and with it the time it was taken.
+        if (sun_altitude_deg(clock_(), config_.latitude, config_.longitude) >= kAllskyNightSunAltitude) {
             throw AlpacaException("Cloud cover is only measured at night (sun below -6 degrees)",
                                   AlpacaError::ValueNotSet);
         }
@@ -274,7 +307,7 @@ public:
 
     void refresh() override {
         require_connected();
-        store(measure_camera(config_, fetcher_, clock_));
+        poll_once();
     }
 
 private:
@@ -286,9 +319,20 @@ private:
         throw AlpacaException(std::string(name) + " not implemented: the allsky camera measures cloud cover only",
                               AlpacaError::PropertyNotImplemented);
     }
-    void store(const CameraReading& r) {
+    // One request for the latest frame, sent with the held frame's validators; throws when it fails.
+    void poll_once() {
+        AllskyValidators held;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (reading_) held = reading_->validators;
+        }
+        auto r = measure_camera(config_, fetcher_, clock_, held, [this] { return stop_fetch_.load(); });
+        if (r) store(std::move(*r));
+    }
+    void store(CameraReading r) {
         std::lock_guard<std::mutex> lock(mutex_);
-        merge_camera_reading(reading_, r);
+        if (!connected_.load()) return;  // a frame that lands after a disconnect is not kept
+        merge_camera_reading(reading_, std::move(r));
     }
 
     int device_number_;
@@ -296,225 +340,10 @@ private:
     AllskyFetcher fetcher_;
     AllskyClock clock_;
     std::atomic<bool> connected_{false};
+    std::atomic<bool> stop_fetch_{false};  // set on disconnect: ends a download in flight
     std::mutex transition_mutex_;
     mutable std::mutex mutex_;  // leaf: the reading only
     std::optional<CameraReading> reading_;
-    Poller poller_;  // last: joins before the members its body touches go
-};
-
-// ---------------------------------------------------------------- SafetyMonitor
-
-class WeatherSafetyMonitorDriver final : public SafetyMonitorDriver, protected alpacacore::AsyncConnectable {
-public:
-    ALPACA_EXPOSE_CONNECT_ERROR()
-
-    WeatherSafetyMonitorDriver(int device_number, WeatherSafetyConfig config,
-                               WeatherFetcher weather_fetcher, AllskyFetcher camera_fetcher,
-                               AllskyClock clock)
-        : AsyncConnectable("WeatherSafety"),
-          device_number_(device_number),
-          config_(std::move(config)),
-          weather_fetcher_(weather_fetcher ? std::move(weather_fetcher)
-                                           : WeatherFetcher(weather_http_get)),
-          camera_fetcher_(camera_fetcher ? std::move(camera_fetcher) : AllskyFetcher(allsky_http_get)),
-          clock_(clock ? std::move(clock) : AllskyClock(system_now)) {
-        // The camera shares the site with the weather.
-        config_.camera.latitude = config_.weather.latitude;
-        config_.camera.longitude = config_.weather.longitude;
-    }
-
-    ~WeatherSafetyMonitorDriver() override {
-        shutdown_connection();
-        poller_.stop();
-    }
-
-    int get_device_number() const override { return device_number_; }
-    std::string get_name() const override { return "Weather Safety Monitor"; }
-    DeviceType get_device_type() const override { return DeviceType::SafetyMonitor; }
-    std::string fallback_unique_id() const override { return "WEATHER_SAFETY_" + std::to_string(device_number_); }
-    std::string get_description() const override {
-        return config_.camera.image_url.empty() ? "Safety from OpenWeather (rain, wind, humidity, clouds)"
-                                                : "Safety from OpenWeather and an allsky camera";
-    }
-    std::string get_driver_info() const override { return "AlpacaCore Weather SafetyMonitor Driver"; }
-    std::string get_driver_version() const override { return alpacacore::kVersion; }
-    int get_interface_version() const override { return 3; }
-
-    bool get_connected() const override { return connected_.load(); }
-    void connect() override { start_connection_task(true); }
-    void disconnect() override { start_connection_task(false); }
-    bool get_connecting() const override { return connection_task_active(); }
-
-    void set_connected(bool connected) override {
-        std::lock_guard<std::mutex> transition(transition_mutex_);
-        if (!connected && record_disconnect_if_connect_in_flight(connected_.load())) return;
-        if (connected && consume_pending_disconnect(connected_.load())) return;
-        if (connected == connected_.load()) return;
-        if (!connected) {
-            poller_.stop();
-            connected_.store(false);
-            std::lock_guard<std::mutex> lock(mutex_);
-            weather_.reset();
-            camera_.reset();
-            ok_since_.reset();
-            safe_ = false;
-            reasons_ = "not connected";
-            return;
-        }
-        if (config_.weather.api_key.empty()) {
-            throw AlpacaException("Weather safety: set apiKey (a free key from openweathermap.org)",
-                                  AlpacaError::NotConnected);
-        }
-        // Both sources must answer once: a wrong key or image URL is a failed connect, not a silent "unsafe".
-        const auto weather = fetch_weather_current(config_.weather, weather_fetcher_);
-        std::optional<CameraReading> camera;
-        if (!config_.camera.image_url.empty()) camera = measure_camera(config_.camera, camera_fetcher_, clock_);
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            weather_ = weather;
-            weather_at_ = clock_();
-            camera_ = camera;
-            ok_since_.reset();
-            safe_ = false;
-            evaluate_locked();
-        }
-        last_weather_poll_ = std::chrono::steady_clock::now();
-        connected_.store(true);
-        const auto period = config_.camera.image_url.empty() ? config_.weather.poll_interval : config_.camera.poll_interval;
-        poller_.start(period, [this] { poll(); });
-        ALPACA_LOG_INFO("WeatherSafety", "Connected; " + std::string(config_.camera.image_url.empty()
-                                                                         ? "OpenWeather only"
-                                                                         : "OpenWeather and the allsky camera"));
-    }
-
-    // ISafetyMonitor: false, not NotConnected, while disconnected.
-    bool get_is_safe() const override {
-        if (!connected_.load()) {
-            throw AlpacaException("Weather safety monitor is not connected", AlpacaError::NotConnected);
-        }
-        std::lock_guard<std::mutex> lock(mutex_);
-        evaluate_locked();  // ages the readings and the hold-off; no I/O
-        return safe_;
-    }
-
-    // "Status": why IsSafe is what it is, for the operator.
-    std::vector<std::string> get_supported_actions() const override { return {"status"}; }
-    std::string action(std::string_view name, std::string_view) override {
-        if (normalize_property_name(name) != "status") {
-            throw AlpacaException("Action not supported: " + std::string(name), AlpacaError::ActionNotImplemented);
-        }
-        if (!connected_.load()) throw AlpacaException("Weather safety not connected", AlpacaError::NotConnected);
-        std::lock_guard<std::mutex> lock(mutex_);
-        evaluate_locked();
-        return std::string(safe_ ? "safe" : "unsafe") + ": " + reasons_;
-    }
-    bool can_action(std::string_view name) const override { return normalize_property_name(name) == "status"; }
-    ALLSKY_NO_COMMANDS
-
-private:
-    void poll() {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - last_weather_poll_ >= config_.weather.poll_interval) {
-            last_weather_poll_ = now;
-            try {
-                const auto w = fetch_weather_current(config_.weather, weather_fetcher_);
-                std::lock_guard<std::mutex> lock(mutex_);
-                weather_ = w;
-                weather_at_ = clock_();
-            } catch (const std::exception& e) {
-                ALPACA_LOG_WARN("WeatherSafety", std::string("OpenWeather poll failed: ") + e.what());
-            }
-        }
-        if (!config_.camera.image_url.empty()) {
-            try {
-                const auto c = measure_camera(config_.camera, camera_fetcher_, clock_);
-                std::lock_guard<std::mutex> lock(mutex_);
-                merge_camera_reading(camera_, c);
-            } catch (const std::exception& e) {
-                ALPACA_LOG_WARN("WeatherSafety", std::string("Allsky poll failed: ") + e.what());
-            }
-        }
-        std::lock_guard<std::mutex> lock(mutex_);
-        evaluate_locked();
-    }
-
-    // Caller holds mutex_. Applies the rules to the held readings and moves the hold-off.
-    void evaluate_locked() const {
-        const auto now = clock_();
-        std::vector<std::string> unsafe;
-        if (!weather_ || now - weather_at_ > config_.max_weather_age) {
-            unsafe.emplace_back("no recent OpenWeather reading");
-        } else {
-            const auto& w = *weather_;
-            if (w.rain_rate_mmh > 0.0) unsafe.push_back("rain " + fmt(w.rain_rate_mmh, "%.2f") + " mm/h");
-            if (std::isfinite(w.wind_speed_ms) && w.wind_speed_ms > config_.max_wind_speed) {
-                unsafe.push_back("wind " + fmt(w.wind_speed_ms) + " m/s");
-            }
-            if (std::isfinite(w.wind_gust_ms) && w.wind_gust_ms > config_.max_wind_gust) {
-                unsafe.push_back("gusts " + fmt(w.wind_gust_ms) + " m/s");
-            }
-            if (std::isfinite(w.humidity) && w.humidity > config_.max_humidity) {
-                unsafe.push_back("humidity " + fmt(w.humidity, "%.0f") + " %");
-            }
-        }
-        const bool night = sun_altitude_deg(now, config_.weather.latitude, config_.weather.longitude) <
-                           kAllskyNightSunAltitude;
-        std::string clouds;
-        if (!config_.camera.image_url.empty() && night) {
-            if (!camera_ || now - camera_->at > config_.max_camera_age) {
-                unsafe.emplace_back("no recent allsky image");
-            } else if (camera_->cloud_cover > config_.max_cloud_cover) {
-                unsafe.push_back("allsky clouds " + fmt(camera_->cloud_cover, "%.0f") + " % (" +
-                                 std::to_string(camera_->analysis.stars) + " stars)");
-            } else {
-                clouds = "allsky clouds " + fmt(camera_->cloud_cover, "%.0f") + " %";
-            }
-        } else if (weather_ && std::isfinite(weather_->cloud_cover_pct)) {
-            if (weather_->cloud_cover_pct > config_.max_cloud_cover) {
-                unsafe.push_back("OpenWeather clouds " + fmt(weather_->cloud_cover_pct, "%.0f") + " %");
-            } else {
-                clouds = "OpenWeather clouds " + fmt(weather_->cloud_cover_pct, "%.0f") + " %";
-            }
-        }
-
-        const bool was_safe = safe_;
-        if (!unsafe.empty()) {
-            ok_since_.reset();
-            safe_ = false;
-            reasons_.clear();
-            for (const auto& u : unsafe) reasons_ += (reasons_.empty() ? "" : ", ") + u;
-        } else {
-            if (!ok_since_) ok_since_ = now;
-            const auto held = now - *ok_since_;
-            safe_ = held >= config_.hold_off;
-            reasons_ = (clouds.empty() ? std::string("conditions fine") : clouds) +
-                       (safe_ ? std::string()
-                              : ", hold-off " +
-                                    std::to_string(std::chrono::duration_cast<std::chrono::seconds>(config_.hold_off - held)
-                                                       .count()) +
-                                    " s left");
-        }
-        if (was_safe != safe_) {
-            ALPACA_LOG_INFO("WeatherSafety", std::string(safe_ ? "Safe: " : "Unsafe: ") + reasons_);
-        }
-    }
-
-    int device_number_;
-    WeatherSafetyConfig config_;
-    WeatherFetcher weather_fetcher_;
-    AllskyFetcher camera_fetcher_;
-    AllskyClock clock_;
-    std::atomic<bool> connected_{false};
-    std::mutex transition_mutex_;
-    std::chrono::steady_clock::time_point last_weather_poll_{};  // the poll thread's own
-
-    mutable std::mutex mutex_;  // leaf: readings and verdict; never held across a fetch
-    std::optional<openweather::OpenWeatherCurrentValues> weather_;
-    std::chrono::system_clock::time_point weather_at_{};
-    std::optional<CameraReading> camera_;
-    mutable std::optional<std::chrono::system_clock::time_point> ok_since_;
-    mutable bool safe_ = false;
-    mutable std::string reasons_ = "not connected";
     Poller poller_;  // last: joins before the members its body touches go
 };
 
@@ -522,63 +351,92 @@ private:
 
 namespace {
 
-// One GET with libcurl; `what` names the request in errors, which never carry the URL (the OpenWeather one holds
-// the key). A reply larger than `max_bytes` fails.
-std::string http_get(const std::string& url, std::chrono::milliseconds timeout, const char* what,
-                     curl_off_t max_bytes) {
+// A header value from the server, safe to send back in a request header: no CR, LF or other control bytes.
+std::string header_value(std::string_view v) {
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+    std::string out;
+    for (char ch : v) {
+        if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7F) out.push_back(ch);
+    }
+    return out.size() <= 256 ? out : std::string();  // an absurd validator is not sent back
+}
+
+size_t curl_header(char* ptr, size_t size, size_t nitems, void* userdata) {
+    auto* v = static_cast<AllskyValidators*>(userdata);
+    const std::string_view line(ptr, size * nitems);
+    if (line.substr(0, 5) == "HTTP/") {
+        *v = AllskyValidators{};  // a redirect's headers are not the image's
+        return size * nitems;
+    }
+    const auto colon = line.find(':');
+    if (colon == std::string_view::npos) return size * nitems;
+    const std::string name = normalize_property_name(line.substr(0, colon));
+    if (name == "etag") v->etag = header_value(line.substr(colon + 1));
+    if (name == "lastmodified") v->last_modified = header_value(line.substr(colon + 1));
+    return size * nitems;
+}
+
+int curl_progress(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    const auto* cancelled = static_cast<const std::function<bool()>*>(userdata);
+    return (*cancelled && (*cancelled)()) ? 1 : 0;  // nonzero aborts the transfer
+}
+
+}  // namespace
+
+AllskyImage allsky_http_get(const AllskyRequest& request) {
     static std::once_flag init_flag;
     std::call_once(init_flag, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     CURL* curl = curl_easy_init();
     if (curl == nullptr) throw AlpacaException("Unable to initialize HTTP client", AlpacaError::DriverException);
-    std::string body;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    AllskyImage image;
+    curl_slist* headers = nullptr;
+    if (!request.probe) {
+        if (!request.held.etag.empty()) {
+            headers = curl_slist_append(headers, ("If-None-Match: " + request.held.etag).c_str());
+        }
+        if (!request.held.last_modified.empty()) {
+            headers = curl_slist_append(headers, ("If-Modified-Since: " + request.held.last_modified).c_str());
+        }
+    }
+    curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeout.count()));
-    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, max_bytes);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(request.timeout.count()));
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(kMaxImageBytes));
+    curl_easy_setopt(curl, CURLOPT_NOBODY, request.probe ? 1L : 0L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &image.body);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &image.validators);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &request.cancelled);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "AlpacaBridge-Allsky/1.0");
     const CURLcode result = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    // Errors never carry the URL.
+    if (result == CURLE_ABORTED_BY_CALLBACK) {
+        throw AlpacaException("Allsky image request stopped: disconnecting", AlpacaError::NotConnected);
+    }
     if (result != CURLE_OK) {
-        throw AlpacaException(std::string(what) + " request failed: " + curl_easy_strerror(result),
+        throw AlpacaException(std::string("Allsky image request failed: ") + curl_easy_strerror(result),
                               AlpacaError::DriverException);
     }
-    if (status == 401) {
-        throw AlpacaException(std::string(what) + " refused the API key (HTTP 401); a new key can take up to two "
-                              "hours to work", AlpacaError::DriverException);
-    }
+    // A server that does not answer HEAD still serves the image: the probe only asks that it is reachable.
+    if (request.probe && (status == 405 || status == 501)) return image;
     if (status >= 400) {
-        throw AlpacaException(std::string(what) + " request answered HTTP " + std::to_string(status),
+        throw AlpacaException("Allsky image request answered HTTP " + std::to_string(status),
                               AlpacaError::DriverException);
     }
-    return body;
-}
-
-}  // namespace
-
-std::string allsky_http_get(const std::string& url, std::chrono::milliseconds timeout) {
-    return http_get(url, timeout, "Allsky image", static_cast<curl_off_t>(kMaxImageBytes));
-}
-
-std::string weather_http_get(const std::string& url, std::chrono::milliseconds timeout) {
-    return http_get(url, timeout, "OpenWeather", static_cast<curl_off_t>(1024 * 1024));
-}
-
-openweather::OpenWeatherCurrentValues fetch_weather_current(const openweather::OpenWeatherConfig& config,
-                                                            const WeatherFetcher& fetcher) {
-    const std::string body =
-        (fetcher ? fetcher : WeatherFetcher(weather_http_get))(openweather::openweather_request_url(config),
-                                                               config.timeout);
-    const auto parsed = openweather::parse_openweather_current(body);
-    if (!parsed) {
-        throw AlpacaException("OpenWeather sent a reply that is not current weather", AlpacaError::DriverException);
-    }
-    return *parsed;
+    image.not_modified = (status == 304);
+    if (image.not_modified) image.body.clear();
+    return image;
 }
 
 std::unique_ptr<ObservingConditionsDriver> create_allsky_observingconditions(int device_number,
@@ -586,13 +444,6 @@ std::unique_ptr<ObservingConditionsDriver> create_allsky_observingconditions(int
                                                                              AllskyFetcher fetcher, AllskyClock clock) {
     return std::make_unique<AllskyObservingConditionsDriver>(device_number, config, std::move(fetcher),
                                                              std::move(clock));
-}
-
-std::unique_ptr<SafetyMonitorDriver> create_weather_safetymonitor(int device_number, const WeatherSafetyConfig& config,
-                                                                  WeatherFetcher weather_fetcher,
-                                                                  AllskyFetcher camera_fetcher, AllskyClock clock) {
-    return std::make_unique<WeatherSafetyMonitorDriver>(device_number, config, std::move(weather_fetcher),
-                                                        std::move(camera_fetcher), std::move(clock));
 }
 
 }  // namespace alpacacore::vendor::allsky
