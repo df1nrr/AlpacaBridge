@@ -57,10 +57,10 @@ option(ALPACACORE_ENABLE_DEEPSKYDAD "Enable Deep Sky Dad flat panel (CoverCalibr
 option(ALPACACORE_ENABLE_SIMULATOR "Enable simulated devices (Dome simulator)" OFF)
 option(ALPACACORE_ENABLE_SCOPEDOME "Enable ScopeDome USB Card 2.1 dome support" OFF)
 option(ALPACACORE_ENABLE_ALLSKY "Enable allsky camera cloud cover" OFF)
-option(ALPACACORE_ENABLE_CONDITIONS "Enable the conditions safety monitor (rules over ObservingConditions devices)" OFF)
 option(ALPACACORE_ENABLE_PRIMALUCELAB "Enable PrimaLuceLab ESATTO / SESTO SENSO 3 focuser and ARCO rotator support" OFF)
 option(ALPACACORE_ENABLE_GPHOTO "Enable libgphoto2 DSLR/mirrorless camera vendor support" OFF)
 option(ALPACACORE_ENABLE_JACKERY "Jackery Explorer power stations over Bluetooth LE (links libsystemd)" OFF)
+option(ALPACACORE_ENABLE_CONDITIONS "Enable the conditions safety monitor (rules over ObservingConditions devices)" OFF)
 # The gphoto driver links the bundled libgphoto2 built by
 # scripts/build_bundled_gphoto.sh from AlpacaCore/external/libgphoto2/. PREFIX is
 # where the library lives (and is loaded from) at run time; STAGE is a DESTDIR
@@ -96,10 +96,10 @@ if(ALPACACORE_ENABLE_ALL_VENDORS)
     set(ALPACACORE_ENABLE_SIMULATOR ON)
     set(ALPACACORE_ENABLE_SCOPEDOME ON)
     set(ALPACACORE_ENABLE_ALLSKY ON)
-    set(ALPACACORE_ENABLE_CONDITIONS ON)
     set(ALPACACORE_ENABLE_PRIMALUCELAB ON)
     set(ALPACACORE_ENABLE_GPHOTO ON)
     set(ALPACACORE_ENABLE_JACKERY ON)
+    set(ALPACACORE_ENABLE_CONDITIONS ON)
 endif()
 
 # Compiler warnings (Linux)
@@ -173,7 +173,6 @@ add_library(alpacacore_builtins STATIC
     src/vendors/simulator/simulator_schema.cpp
     src/vendors/scopedome/scopedome_schema.cpp
     src/vendors/allsky/allsky_schema.cpp
-    src/vendors/conditions/conditions_schema.cpp
     src/vendors/primalucelab/primalucelab_schema.cpp
     src/vendors/skywatcher/skywatcher_schema.cpp
     src/vendors/weewx/weewx_schema.cpp
@@ -193,6 +192,7 @@ add_library(alpacacore_builtins STATIC
     src/vendors/zwo/zwo_schema.cpp
     src/vendors/ioptron/ioptron_schema.cpp
     src/vendors/jackery/jackery_schema.cpp
+    src/vendors/conditions/conditions_schema.cpp
 )
 target_link_libraries(alpacacore_builtins PUBLIC alpacacore)
 add_library(AlpacaCore::alpacacore_builtins ALIAS alpacacore_builtins)
@@ -304,6 +304,16 @@ if(ALPACACORE_ENABLE_JACKERY)
         target_link_libraries(alpacacore_builtins PRIVATE alpacacore_jackery)
         # register_builtin_factories() guards its Jackery factory behind this macro.
         target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_JACKERY)
+    endif()
+endif()
+
+# The conditions safety monitor: rules over this bridge's own ObservingConditions devices (issue #3631).
+if(ALPACACORE_ENABLE_CONDITIONS)
+    add_subdirectory(src/vendors/conditions)
+    if(TARGET alpacacore_conditions)
+        target_link_libraries(alpacacore_builtins PRIVATE alpacacore_conditions)
+        # register_builtin_factories() guards its conditions factory behind this macro.
+        target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_CONDITIONS)
     endif()
 endif()
 
@@ -444,15 +454,6 @@ if(ALPACACORE_ENABLE_ALLSKY)
         target_link_libraries(alpacacore_builtins PRIVATE alpacacore_allsky)
         # register_builtin_factories() guards its allsky factory behind this macro.
         target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_ALLSKY)
-    endif()
-endif()
-
-if(ALPACACORE_ENABLE_CONDITIONS)
-    add_subdirectory(src/vendors/conditions)
-    if(TARGET alpacacore_conditions)
-        target_link_libraries(alpacacore_builtins PRIVATE alpacacore_conditions)
-        # register_builtin_factories() guards its conditions factory behind this macro.
-        target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_CONDITIONS)
     endif()
 endif()
 
@@ -609,6 +610,14 @@ if(ALPACACORE_ENABLE_JACKERY AND TARGET alpacacore_jackery)
         RUNTIME DESTINATION bin
     )
 endif()
+if(ALPACACORE_ENABLE_CONDITIONS AND TARGET alpacacore_conditions)
+    install(TARGETS alpacacore_conditions
+        EXPORT AlpacaCoreTargets
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib
+        RUNTIME DESTINATION bin
+    )
+endif()
 
 if(ALPACACORE_ENABLE_WANDERERASTRO AND TARGET alpacacore_wandererastro)
     install(TARGETS alpacacore_wandererastro
@@ -664,14 +673,6 @@ if(ALPACACORE_ENABLE_SCOPEDOME AND TARGET alpacacore_scopedome)
 endif()
 if(ALPACACORE_ENABLE_ALLSKY AND TARGET alpacacore_allsky)
     install(TARGETS alpacacore_allsky
-        EXPORT AlpacaCoreTargets
-        LIBRARY DESTINATION lib
-        ARCHIVE DESTINATION lib
-        RUNTIME DESTINATION bin
-    )
-endif()
-if(ALPACACORE_ENABLE_CONDITIONS AND TARGET alpacacore_conditions)
-    install(TARGETS alpacacore_conditions
         EXPORT AlpacaCoreTargets
         LIBRARY DESTINATION lib
         ARCHIVE DESTINATION lib

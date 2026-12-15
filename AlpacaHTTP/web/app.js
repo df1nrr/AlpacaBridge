@@ -3390,8 +3390,6 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('scopedome-config').style.display = 'block';
     } else if (vendor === 'allsky') {
         document.getElementById('allsky-config').style.display = 'block';
-    } else if (vendor === 'conditions') {
-        document.getElementById('conditions-config').style.display = 'block';
     } else if (vendor === 'ioptron') {
         document.getElementById('ioptron-config').style.display = 'block';
         updateIoptronConfigFields();
@@ -3438,6 +3436,8 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('weewx-config').style.display = 'block';
     } else if (vendor === 'openweather') {
         document.getElementById('openweather-config').style.display = 'block';
+    } else if (vendor === 'conditions') {
+        document.getElementById('conditions-config').style.display = 'block';
     } else if (vendor === 'remotealpaca') {
         document.getElementById('remotealpaca-config').style.display = 'block';
         updateRemoteAlpacaConfigFields();
@@ -5143,21 +5143,6 @@ document.getElementById('device-form').addEventListener('submit', async function
         deviceData.roiRadius = asNumber('allskyOcRoiRadius', 0.36);
         deviceData.pollIntervalSeconds = asNumber('allskyOcPollInterval', 60);
         deviceData.timeoutSeconds = asNumber('allskyOcTimeout', 60);
-    } else if (deviceData.vendor === 'conditions') {
-        const cNumber = (name, fallback) => {
-            const value = readOptionalNumber(formData, name);
-            return value !== null ? value : fallback;
-        };
-        deviceData.weatherDevice = cNumber('conditionsWeatherDevice', 0);
-        deviceData.cloudDevice = cNumber('conditionsCloudDevice', -1);
-        deviceData.maxCloudCover = cNumber('conditionsMaxCloud', 50);
-        deviceData.maxWindSpeed = cNumber('conditionsMaxWind', 10);
-        deviceData.maxWindGust = cNumber('conditionsMaxGust', 15);
-        deviceData.maxHumidity = cNumber('conditionsMaxHumidity', 95);
-        deviceData.holdOffMinutes = cNumber('conditionsHoldOff', 15);
-        deviceData.maxWeatherAgeMinutes = cNumber('conditionsWeatherAge', 30);
-        deviceData.maxCloudAgeMinutes = cNumber('conditionsCloudAge', 15);
-        deviceData.pollIntervalSeconds = cNumber('conditionsPollInterval', 30);
     } else if (deviceData.vendor === 'astroasis') {
         if (!deviceData.hidPath) {
             const astroasisFocuserIndex = readOptionalNumber(formData, 'astroasisFocuserIndex');

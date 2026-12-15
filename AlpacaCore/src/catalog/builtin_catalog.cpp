@@ -23,7 +23,6 @@ void register_builtin_schemas(DeviceCatalog& catalog) {
     register_simulator_schema(catalog);
     register_scopedome_schema(catalog);
     register_allsky_schema(catalog);
-    register_conditions_schema(catalog);
     register_primalucelab_schema(catalog);
     register_skywatcher_schema(catalog);
     register_weewx_schema(catalog);
@@ -43,6 +42,7 @@ void register_builtin_schemas(DeviceCatalog& catalog) {
     register_zwo_schema(catalog);
     register_ioptron_schema(catalog);
     register_jackery_schema(catalog);
+    register_conditions_schema(catalog);
 }
 
 void register_builtin_factories([[maybe_unused]] DeviceCatalog& catalog) {
@@ -63,9 +63,6 @@ void register_builtin_factories([[maybe_unused]] DeviceCatalog& catalog) {
 #endif
 #ifdef ALPACACORE_ENABLE_ALLSKY
     register_allsky_factory(catalog);
-#endif
-#ifdef ALPACACORE_ENABLE_CONDITIONS
-    register_conditions_factory(catalog);
 #endif
 #ifdef ALPACACORE_ENABLE_PRIMALUCELAB
     register_primalucelab_factory(catalog);
@@ -127,6 +124,9 @@ void register_builtin_factories([[maybe_unused]] DeviceCatalog& catalog) {
 #endif
 #ifdef ALPACACORE_ENABLE_JACKERY
     register_jackery_factory(catalog);
+#endif
+#ifdef ALPACACORE_ENABLE_CONDITIONS
+    register_conditions_factory(catalog);
 #endif
 #ifdef ALPACACORE_ENABLE_ZWO
     register_zwo_thermal_camera_lister(catalog);

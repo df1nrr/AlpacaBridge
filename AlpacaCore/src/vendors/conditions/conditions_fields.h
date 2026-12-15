@@ -35,8 +35,7 @@ inline const Field<double> kConditionsMaxCloudCover{
     .key = "maxCloudCover", .default_value = 50.0, .min = 0.0, .max = 100.0};
 inline const Field<double> kConditionsMaxWindSpeed{
     .key = "maxWindSpeed", .default_value = 10.0, .min = 0.0, .max = 60.0};
-inline const Field<double> kConditionsMaxWindGust{
-    .key = "maxWindGust", .default_value = 15.0, .min = 0.0, .max = 80.0};
+inline const Field<double> kConditionsMaxWindGust{.key = "maxWindGust", .default_value = 15.0, .min = 0.0, .max = 80.0};
 inline const Field<double> kConditionsMaxHumidity{
     .key = "maxHumidity", .default_value = 95.0, .min = 0.0, .max = 100.0};
 inline const Field<std::int64_t> kConditionsHoldOffMinutes{
@@ -50,10 +49,10 @@ inline const Field<std::int64_t> kConditionsPollIntervalSeconds{
 
 inline const std::vector<FieldRef>& conditions_safetymonitor_fields() {
     static const std::vector<FieldRef> fields{
-        kConditionsWeatherDevice.ref(),        kConditionsCloudDevice.ref(),       kConditionsMaxCloudCover.ref(),
-        kConditionsMaxWindSpeed.ref(),         kConditionsMaxWindGust.ref(),       kConditionsMaxHumidity.ref(),
-        kConditionsHoldOffMinutes.ref(),       kConditionsMaxWeatherAgeMinutes.ref(),
-        kConditionsMaxCloudAgeMinutes.ref(),   kConditionsPollIntervalSeconds.ref()};
+        kConditionsWeatherDevice.ref(),      kConditionsCloudDevice.ref(),          kConditionsMaxCloudCover.ref(),
+        kConditionsMaxWindSpeed.ref(),       kConditionsMaxWindGust.ref(),          kConditionsMaxHumidity.ref(),
+        kConditionsHoldOffMinutes.ref(),     kConditionsMaxWeatherAgeMinutes.ref(), kConditionsMaxCloudAgeMinutes.ref(),
+        kConditionsPollIntervalSeconds.ref()};
     return fields;
 }
 
