@@ -212,9 +212,10 @@ The build and test gates are reported `[SKIP]` in that run, because CI runs them
 
 ### Replay a nightly mount sequence
 
-The nightly `mount-sequences` job runs 128 ZWO AM seeds even on an unchanged commit.
-PR tests keep the three fixed seeds. If a nightly fails, download the `zwo-am-sequence`
-artifact. Check out the revision in `failure.json` and build with ZWO and tests enabled.
+The nightly `mount-sequences` job runs 128 fresh seeds for each mount with a sequence test
+(ZWO AM, OnStep, iOptron, Bisque, SynScan, Celestron NexStar and Sky-Watcher), even on an
+unchanged commit. PR tests keep three fixed seeds per mount. If a nightly fails, download that mount's `<vendor>-mount-sequence` artifact.
+Check out the revision in `failure.json` and build with that vendor and tests enabled.
 Run the following command on arm64 from the repository root.
 
 ```sh
@@ -226,8 +227,17 @@ removes its fault. The runner first removes groups of commands, then single comm
 action and accepts a deletion only if the same check fails with the requested steps.
 This gives a sequence where no single earlier command can be removed. It does not
 search every possible subsequence. A timeout or crash can leave only the seed.
-To run the original sequence, set `ZWO_AM_SEED` to the recorded seed and run
-`alpacacore_tests "[zwo-sequence]"`.
+To run the original sequence, set `MOUNT_SEQUENCE_SEED` to the recorded seed and run
+`alpacacore_tests "[<vendor>-sequence]"`.
+
+To add a mount, describe its fake to `WireSequence` with a `WireMount`
+(`AlpacaCore/tests/mount_sequence.h`), as `test_onstep_mount_sequences.cpp` does, and add a row to
+the nightly job. A fake with its own motion or its own link, such as the Sky-Watcher board over UDP,
+derives from `SteppedSequence` (`test_skywatcher_mount_sequences.cpp`). The test trusts the state the
+fake reports: a fake that keeps any motion outside its `FakeMountMotionModel` must set `WireMount::state`,
+or a moving mount reads as at rest and the checks pass. A known driver defect gets a
+flag in `MountTraits` that names its issue (`WireMount::traits`, or `traits_` in a `SteppedSequence`). Remove the flag
+with the fix.
 
 ### Mutation testing with Mull
 
@@ -287,6 +297,18 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
   timeout (ten times the warm-up run, by the trial's reading). Bisque's protocol wrapper had 13% timeouts, so it
   shares a row only with the small files. Measure a shard's wall time on the first weekly run and move a boundary if
   it nears 360 minutes.
+- Celestron (#3672) uses 20 rows of 16 workers at 768M per test, with libstdc++ assertions.
+  The full arm64 binary took 559 seconds after #3638 and the new tests. Across 4,648 distinct
+  mutation IDs, the measured work would take about 3,300 minutes on 16 workers, which would fill
+  about ten 360-minute rows before allowing for slower runners, so the work is split across twenty. Each row estimates the sum of its
+  worker times divided by 16, adds 34% for runner differences, then allows the longest run
+  to start last. A timeout costs ten clean runs (93 minutes). The largest row needs about
+  300 minutes for mutations. Allow another 19 for warm-up and baseline and 10 for setup and build.
+  Check the first hosted run against the 360-minute limit before changing the split.
+  Keep two entries if the comparison suggests pruning them. The CGX resolver gap depends on
+  address order. When the IPv4 fake answers first, the connection succeeds before the cancellation
+  check. The NexStar socket reset (`celestron_protocol_wrapper.cpp:1114`) survived a separate full
+  replay. Both negative descriptor values mean the socket is closed.
 - OnStep (#3546) uses five rows for the telescope and five for the protocol, accessories and catalog.
   Each uses 16 workers, 768M per test and a 330-minute job limit. The build enables libstdc++ assertions.
   These catch invalid indices in the two axis flags and the status string, where an unchecked read could
@@ -300,9 +322,38 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
   result. The filter leaves named locals and indirect calls alone.
   For example, a tracking update and a switch link check survived in some runs and failed in others.
   Recheck the failing assertion or crash before pruning an entry with conflicting results.
-- Celestron, Sky-Watcher and ZWO still need faster tests or smaller shards before they can run weekly
-  (#3166, #3255, #3274). The original Celestron and Sky-Watcher trials took 935 and 1205 seconds per
-  test binary. A job that reaches the hosted time limit writes no report.
+- Sky-Watcher (#3673) uses ten rows with 16 workers each and 768M per test. The clean binary took 9 to 10 minutes
+  on arm64. The build enables libstdc++ assertions to catch a serial scan that reads an empty
+  USB descriptor. A watchdog bounds the silent UDP handshake if a mutation removes the socket timeout.
+  To adjust the ranges, measure the full test binary for each mutant. Divide each row's total by 16,
+  allow for its longest run starting last and include both clean runs. The pulse slot index mutation
+  at line 7565 in `stop_pulse_op` hung during the contract sweep. Count it as ten clean runs
+  (97 minutes) in part 8. With 34% extra time for runner differences, the longest estimate is
+  307 minutes before setup. Check the first weekly run against its 360-minute limit.
+  Replay the cancellation mutation in `hold_for_sky_locked` before pruning its baseline entry.
+  The #3669 replacement case caught it intermittently and the full replay passed.
+- Issue #3274 records the speedups. The original Celestron and Sky-Watcher trials took 935 and
+  1205 seconds per test binary respectively (#3166, #3255). A job that reaches the hosted time limit
+  writes no report.
+- ZWO (#3674) runs the camera, EAF, EFW and CAA SDK wrappers in `alpacacore_zwo_c_api_tests`.
+  Only this binary replaces the SDK entry points with fakes. The main `alpacacore_tests` binary
+  owns every other file, including the shared camera, switch and camera identity sources. To check
+  the split when either suite changes, run both on the shared sources and compare the full mutant
+  IDs. A kill in the other binary disappears if the owning suite does not catch the same edit.
+  Each mutation belongs to one row because the comparison concatenates the reports.
+  The twelve main rows use the measured time per mutant on arm64. Each estimate adds a third
+  to the total worker time divided by 16, then adds the longest single run. A row with a timeout
+  allows 79 minutes for that last run (ten times the slowest clean run of 475 seconds).
+  In [run 49619729990](https://github.com/open-astro/AlpacaBridge/actions/runs/49619729990)
+  the longest main row (mount-2) took 183 minutes of its 360-minute limit. The separate SDK row
+  took under three minutes of its 90-minute limit.
+- GPhoto and Player One (#3577) are split the same way. `alpacacore_gphoto_c_api_tests` owns the libgphoto2
+  wrapper, and `alpacacore_playerone_c_api_tests` owns the two Player One SDK wrappers and the camera listing,
+  which reaches the SDK through them. Every other file of the two drivers stays with `alpacacore_tests`. Both
+  suites ran on the moved files: the main suite killed 1 of the 197 GPhoto edits and 3 of the 191 Player One
+  edits, and the C API suites kill the same four. The hosted runs then confirmed the kills, and the `misreport`
+  entries that blamed the missing binary were pruned. Wall times on the arm64 runner: `gphoto` `main` 65 minutes and
+  `sdk` 2, `playerone` `main` 287 minutes and `sdk` 1.
 - A manual run takes a `vendors` input (space-separated vendor names, empty for every row). A row of another
   vendor finishes at once, doing nothing. `compare` only visits drivers that have a file in
   `scripts/mutation_baselines/`.
@@ -429,8 +480,9 @@ python3 scripts/mutation_survivors.py --report AlpacaCore/build-mull/tests/mull-
 - SVBONY's SDK is an arm64 static library. On x86_64 the trial linked a stub archive with one empty
   function per `SVB*` name in `SVBCameraSDK.h` and turned the architecture check in its
   `CMakeLists.txt` into a message; the tests use the fake SDK, so the stub is never called. Keep both
-  out of the tree. As with gphoto, the wrapper's own cases are in a second binary,
-  `alpacacore_svbony_c_api_tests`, and the baseline lists the wrapper mutants they kill as `misreport`.
+  out of the tree. The wrapper's own cases are in a second binary,
+  `alpacacore_svbony_c_api_tests`, which the weekly job does not run, so the baseline lists the wrapper mutants
+  they kill as `misreport`.
 - Altair also enables ToupTek because it uses the ToupTek camera driver. The weekly row instruments
   only `AlpacaCore/src/vendors/altair/`. The catalog test checks factory availability without
   constructing or connecting a camera.
@@ -447,8 +499,8 @@ python3 scripts/mutation_survivors.py --report AlpacaCore/build-mull/tests/mull-
   filter wheel SDKs are arm64 shared libraries, so on x86_64 the trial linked a stub `.so` for each and
   turned the architecture check in its `CMakeLists.txt` into a message; the tests use the fake SDKs.
   Keep both out of the tree. Its two wrappers' cases are in a second binary,
-  `alpacacore_playerone_c_api_tests`, that the weekly job does not run. The baseline lists every
-  wrapper mutant that binary kills (170) as `misreport`, 46 of them by the cases of the Player One triage. The catalog's thermal lister registration is `skipped-gap`.
+  `alpacacore_playerone_c_api_tests`, which the weekly job's `playerone` `sdk` row runs on both wrappers and
+  the camera listing (see the GPhoto and Player One bullet above, #3577).
 - RemoteAlpaca has 2626 mutants and its binary runs about 103 s, so the trial used `--timeout 308400`
   (308.4 s, 3 times the 102.8 s warm-up) and ran the binary with `"~[contract-sweep-guard]"`.
   The run took 791 minutes on 6 shared x86_64 workers, which is above the 360 minutes a hosted job may
@@ -494,9 +546,9 @@ python3 scripts/mutation_survivors.py --report AlpacaCore/build-mull/tests/mull-
   ```
 - gphoto links the bundled libgphoto2: build it with `scripts/build_bundled_gphoto.sh --destdir <dir>`, pass
   `-DALPACACORE_GPHOTO_STAGE=<dir>` to cmake and put `<dir>/usr/lib/alpacabridge/libgphoto2/lib` on
-  `LD_LIBRARY_PATH` (the weekly job installs it into the real prefix instead). Its SDK wrapper's own cases are
-  in a second binary, `alpacacore_gphoto_c_api_tests`, which the Mull run of `alpacacore_tests` does not
-  run: the wrapper mutants those cases kill survive in that run, and the baseline lists them as `misreport`.
+  `LD_LIBRARY_PATH` (the weekly job installs it into the real prefix instead). Its SDK shard runs
+  `alpacacore_gphoto_c_api_tests` on `gphoto_sdk_wrapper.cpp`; the other gphoto shard runs `alpacacore_tests`
+  (see the GPhoto and Player One bullet above, #3577).
 - QHY's SDK shard runs `alpacacore_qhy_c_api_tests`. The camera and serial driver shards run
   `alpacacore_tests`. Use the compiler settings for your shard from the
   [weekly matrix](../.github/workflows/mutation-weekly.yml). The matrix enables

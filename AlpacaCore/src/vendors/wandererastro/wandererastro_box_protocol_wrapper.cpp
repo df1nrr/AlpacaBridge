@@ -125,7 +125,8 @@ std::optional<BoxState> parse_frame_fields(const std::vector<std::string>& f) {
 }
 
 // Any Pro version whose frame parses (#2204); a Plus or other Box product has another frame layout.
-bool is_box_model_token(const std::string& token) { return token.rfind("ZXWBPro", 0) == 0; }
+constexpr char kBoxModelPrefix[] = "ZXWBPro";
+bool is_box_model_token(const std::string& token) { return token.rfind(kBoxModelPrefix, 0) == 0; }
 
 // Listen on an already-configured fd for one complete status frame: wait for
 // the identity token, then collect the following 22 fields. The controller
@@ -193,6 +194,7 @@ bool probe_box_port(const std::string& port_path, BoxPortInfo& info) {
 
     // 3.5 s covers one full frame period plus a mid-frame join.
     auto state = await_frame(probe.fd(), 3500);
+    const auto read_at = std::chrono::steady_clock::now();
 
     // Put back the HUPCL-clear settings if anything changed them, so DTR stays
     // asserted across the close below.
@@ -202,6 +204,8 @@ bool probe_box_port(const std::string& port_path, BoxPortInfo& info) {
     if (state.has_value()) {
         info.model = state->model;
         info.firmware_version = state->firmware_version;
+        info.scan_frame = std::move(state);
+        info.scan_frame_at = read_at;
         return true;
     }
     return false;
@@ -230,9 +234,11 @@ public:
                                   AlpacaError::InvalidValue);
         }
         // The controller streams unprompted; wait up to the configured timeout
-        // plus one frame period for the first complete frame.
-        const auto result = session_.handshake(config.serial_port, config.serial_timeout_s * 1000 + 3500,
-                                               frame_parser(), [] { return true; });
+        // plus one frame period for the first complete frame, unless the
+        // auto-detect scan's frame from this port is fresh enough to stand for it.
+        const auto result = session_.handshake(
+            config.serial_port, config.serial_timeout_s * 1000 + 3500, frame_parser(), [] { return true; },
+            detail::scan_seed(config.scan_frame, config.scan_frame_at, pending_));
         if (result != detail::StreamSession::Handshake::Ready) {
             throw AlpacaException(
                 "No WandererBox Pro V3 detected on " + config.serial_port + " (no status frame received)",
@@ -327,6 +333,7 @@ private:
             .unit = "box",
             .fault_note = " and reads will fail",
             .serial_owner = kSerialOwner,
+            .model_prefix = kBoxModelPrefix,
             .terminator = '\n',
             .land =
                 [this] {

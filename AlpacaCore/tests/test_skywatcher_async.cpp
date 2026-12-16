@@ -39,6 +39,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -286,19 +287,24 @@ void elapse(FakeTaskClock& clock, std::chrono::milliseconds total, std::chrono::
 // thread until the clock moves.
 bool call_on_clock(FakeTaskClock& clock, const std::function<void()>& call, std::chrono::milliseconds budget) {
     std::atomic<bool> finished{false};
+    std::exception_ptr error;
     std::thread worker([&] {
-        call();
+        try {
+            call();
+        } catch (...) {
+            error = std::current_exception();
+        }
         finished = true;
     });
-    bool ok = true;
     for (std::chrono::milliseconds done{0}; !finished.load() && done < budget; done += kClockStep) {
         if (clock.wait_for_waiters(kPollerWaiter + 1, std::chrono::milliseconds(20))) {
             clock.advance(kClockStep);
             clock.wait_for_woken_settled(kRendezvous);  // the call reacts before the next step
         }
     }
-    ok = wait_until([&] { return finished.load(); }, 2s);
-    worker.join();
+    const bool ok = wait_until([&] { return finished.load(); }, 2s);
+    alpacacore::test::join_or_abort(worker, [&] { return finished.load(); }, clock, kClockStep);
+    if (error) std::rethrow_exception(error);
     return ok;
 }
 
@@ -2643,9 +2649,14 @@ bool slewing_after_replaced_body_finishes(int settle_s, int offset_ms) {
     }
     REQUIRE(stopped);
     if (settle_s > 0) {
-        // Slewing stays true to the end of the body, so the settle sleep is
-        // reached by time: the landing waits take well under 700 ms.
-        offset_ms = 700;
+        // The settle sleep follows the tracking restart and its rate check,
+        // which takes under a second.
+        const auto tracks = [&] { return mount.axis_running(1) && !mount.axis_in_goto(1) && !mount.axis_in_goto(2); };
+        for (int i = 0; i < 4000 && !tracks(); ++i) {
+            REQUIRE(step_clock(clock, std::chrono::milliseconds(10)));
+        }
+        REQUIRE(tracks());
+        offset_ms = 1000;
     }
     if (offset_ms > 0) {
         REQUIRE(advance_through(clock, std::chrono::milliseconds(offset_ms), std::chrono::milliseconds(10)));
@@ -2720,9 +2731,9 @@ TEST_CASE("SkyWatcher slot - a slew started in the landing polls of another keep
 
 TEST_CASE("SkyWatcher slot - a slew started in the settle sleep of another keeps Slewing true",
           "[skywatcher][async][slot]") {
-    // With a slew settle time the old body sleeps after its landing writes,
-    // then runs refine_goto_landing's tail. Replaced during that sleep, the
-    // tail must not write slewing_cached_ = false over the new slew's window.
+    // With a slew settle time the old body sleeps after its tracking restart.
+    // Replaced during that sleep, its tail must write no slew state over the
+    // new slew's window (#3669 moved the sleep there from each goto leg).
     CHECK(slewing_after_replaced_body_finishes(2, 0));
 }
 
@@ -6073,6 +6084,20 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("Sky-Watcher telescope - a client UTCDate offset survives the discipline re-sample of an undisciplined host",
+          "[skywatcher][telescope][mutation]") {
+    const ProbeGuard probe([] { return false; }, 1ms);
+    FakeSkyWatcherMount mount;
+    REQUIRE(mount.ok());
+    auto driver = connected_driver(mount);
+    const auto ahead = std::chrono::system_clock::now() + std::chrono::hours(24);
+    driver->set_utc_date(ahead);
+    std::this_thread::sleep_for(5ms);   // The host discipline probe reads the real steady clock.
+    (void)driver->get_sidereal_time();  // the time path re-samples the discipline
+    CHECK(std::chrono::abs(driver->get_utc_date() - ahead) < std::chrono::minutes(1));
+    driver->set_connected(false);
+}
+
 // #2889: a zero resample interval turns the #405 re-sample off: a host that becomes disciplined after the write
 // leaves the client's offset in force, with no probe call.
 TEST_CASE("SkyWatcher async - a zero discipline resample interval keeps the client's offset (#405)",
@@ -6304,7 +6329,7 @@ TEST_CASE("SkyWatcher async - the rate check reports a restart that did not take
 
     // Both attempts ran, and the second one said so. Without the re-seed the
     // loop exits after attempt 0 and gave_up can never become true.
-    CHECK(condemned.load() >= 2);
+    CHECK(condemned.load() == 2);
     CHECK(gave_up.load());
 
     driver->set_tracking(false);
@@ -6847,6 +6872,7 @@ TEST_CASE("SkyWatcher async - a refusal in the post-slew restore or rate check i
     PostSlewRig rig;
     SlewLog log;
     std::string expected;
+    bool restart_refused = false;
     SECTION("the restore's start is refused") {
         log.on_line = [&](std::string_view message) {
             if (message.rfind("MC :I1", 0) == 0) rig.mount.reject_start_motion(1, 1);
@@ -6871,6 +6897,7 @@ TEST_CASE("SkyWatcher async - a refusal in the post-slew restore or rate check i
             "completed a measurement: ";
     }
     SECTION("the restart is refused") {
+        restart_refused = true;
         rig.mount.restart_tracking_at_wrong_rate(1, 1);
         log.on_line = [&](std::string_view message) {
             if (message.rfind("Post-slew tracking restart", 0) == 0) rig.mount.reject_start_motion(1, 1);
@@ -6889,6 +6916,7 @@ TEST_CASE("SkyWatcher async - a refusal in the post-slew restore or rate check i
     INFO(log.dump());
     REQUIRE(seen);
     REQUIRE(run_clock_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, std::chrono::milliseconds(5000)));
+    if (restart_refused) CHECK_FALSE(rig.driver->get_tracking());
 }
 
 // #2889: the check's own restart is a motion command: an AbortSlew during its stop-wait, or Tracking off while the
@@ -7327,6 +7355,186 @@ TEST_CASE("SkyWatcher async - a Park or FindHome superseded during its slew sett
     CHECK(std::abs(driver->get_declination() - 40.0) < 0.1);  // the newer slew landed
     CHECK(driver->get_tracking());
     driver->set_connected(false);
+}
+
+namespace {
+// A driver whose sky follows the fake clock: pointing time is host time (decision 0001), so each step of virtual time
+// writes UTCDate to match it. A settle time then costs the landing as much sky as it does on a real mount, whatever
+// the speed of the machine that runs the case.
+struct SettleRig {
+    ProbeGuard undisciplined{false};  // a disciplined host refuses the UTCDate write
+    FakeTaskClock clock;
+    FakeSkyWatcherMount mount{FakeMountProfile::eqm35_pro(), clock};
+    std::unique_ptr<alpacacore::TelescopeDriver> driver;
+    std::chrono::system_clock::time_point utc = std::chrono::system_clock::now();
+
+    explicit SettleRig(int settle_seconds, alpacacore::util::MotionLimits limits = {}) {
+        REQUIRE(mount.ok());
+        driver = sw::create_skywatcher_telescope(0, endpoint(mount), 51.477833, -0.0015, 42.0, {}, limits, clock);
+        driver->set_connected(true);
+        driver->set_utc_date(utc);
+        driver->set_slew_settle_time(settle_seconds);
+        driver->set_tracking(true);
+    }
+    ~SettleRig() { driver->set_connected(false); }
+
+    double ra_at_hour_angle(double hours) const { return std::fmod(driver->get_sidereal_time() - hours + 24.0, 24.0); }
+    bool run_until(const std::function<bool()>& pred, std::chrono::milliseconds budget) {
+        for (std::chrono::milliseconds done{0}; done < budget; done += kClockStep) {
+            const auto give_up = std::chrono::steady_clock::now() + kRendezvous;
+            while (!clock.wait_for_waiters(kPollerWaiter + 1, std::chrono::milliseconds(20))) {
+                if (pred()) return true;
+                if (std::chrono::steady_clock::now() >= give_up) return pred();
+            }
+            if (pred()) return true;
+            if (!step_clock(clock, kClockStep)) return pred();
+            utc += kClockStep;
+            driver->set_utc_date(utc);
+        }
+        return pred();
+    }
+    // The goto has landed and tracking runs again.
+    bool run_until_tracking_restarts() {
+        return run_until([&] { return mount.axis_in_goto(1); }, 5s) &&
+               run_until([&] { return mount.axis_running(1) && !mount.axis_in_goto(1) && !mount.axis_in_goto(2); },
+                         120s);
+    }
+};
+}  // namespace
+
+// #3669: the settle time used to run after every goto leg, with tracking still off, before the landing was checked.
+// The sky moved on meanwhile, so each check read the mount behind and sent another goto, with its own settle.
+TEST_CASE("SkyWatcher async - the slew settle time runs once, after tracking has restarted (#3669)",
+          "[skywatcher][async][settle]") {
+    const bool sync = GENERATE(true, false);
+    INFO((sync ? "SlewToCoordinates" : "SlewToCoordinatesAsync"));
+    SettleRig rig(20);
+    const double ra = rig.ra_at_hour_angle(1.0);
+    const int targets = rig.mount.frames_seen('S');
+    std::atomic<int> code{-1};
+    std::optional<JoinOnExit> slewer;
+    if (sync) {
+        slewer.emplace(
+            [&] { code = alpacacore::test::error_code_of([&] { rig.driver->slew_to_coordinates(ra, 40.0); }); },
+            [&] {
+                rig.driver->abort_slew();
+                for (int i = 0; i < 40; ++i) rig.clock.advance(std::chrono::seconds(1));
+            });
+    } else {
+        rig.driver->slew_to_coordinates_async(ra, 40.0);
+    }
+    REQUIRE(rig.run_until_tracking_restarts());
+    const auto restarted = rig.clock.now();
+    CHECK(rig.mount.frames_seen('S') == targets + 2);  // one goto: an RA and a Dec target
+    REQUIRE(rig.run_until([&] { return sync ? code.load() != -1 : !rig.driver->get_slewing(); }, 60s));
+    const auto settled = rig.clock.now() - restarted;
+    CHECK(settled >= 20s);
+    CHECK(settled < 22s);  // the rate check, then one settle
+    CHECK(rig.driver->get_tracking());
+    CHECK_FALSE(rig.driver->get_slewing());
+    if (sync) CHECK(code.load() == 0);
+    const double ra_error_arcsec =
+        (std::fmod(rig.driver->get_right_ascension() - ra + 36.0, 24.0) - 12.0) * 15.0 * 3600.0;
+    INFO("RA error " << ra_error_arcsec << " arcsec");
+    CHECK(std::abs(ra_error_arcsec) < 20.0);
+}
+
+// #3669: the mount tracks through the settle time, so the limit guard has to watch it there: a crossing it misses is
+// never stopped afterwards (it stops only an inside-to-outside crossing).
+TEST_CASE("SkyWatcher async - a meridian limit crossed in the slew settle time stops tracking (#3669)",
+          "[skywatcher][async][settle][limits]") {
+    alpacacore::util::MotionLimits limits;
+    limits.meridian_limit_minutes = 0.0;
+    SettleRig rig(60, limits);
+    // The goto takes about 30 s, so it lands about 30 s before the meridian.
+    rig.driver->slew_to_coordinates_async(rig.ra_at_hour_angle(-60.0 / 3600.0), 40.0);
+    REQUIRE(rig.run_until_tracking_restarts());
+    REQUIRE(rig.driver->get_tracking());
+    REQUIRE(rig.run_until([&] { return !rig.driver->get_slewing(); }, 90s));
+    CHECK_FALSE(rig.driver->get_tracking());
+    CHECK_FALSE(rig.mount.axis_running(1));
+}
+
+// #3669: a command in the settle time takes the mount at once and is not undone when the settle time ends.
+TEST_CASE("SkyWatcher async - AbortSlew and MoveAxis in the slew settle time take the mount (#3669)",
+          "[skywatcher][async][settle]") {
+    SettleRig rig(20);
+    rig.driver->slew_to_coordinates_async(rig.ra_at_hour_angle(1.0), 40.0);
+    REQUIRE(rig.run_until_tracking_restarts());
+    const auto settle_from = rig.clock.now() + 2s;  // past the rate check
+    REQUIRE(rig.run_until([&] { return rig.clock.now() >= settle_from; }, 5s));
+    REQUIRE(rig.driver->get_slewing());
+    SECTION("AbortSlew ends the slew and leaves tracking off") {
+        rig.driver->abort_slew();
+        CHECK_FALSE(rig.driver->get_slewing());
+        CHECK_FALSE(rig.driver->get_tracking());
+        CHECK_FALSE(rig.mount.axis_running(1));
+    }
+    SECTION("a Dec jog leaves RA tracking, and Slewing ends with the jog") {
+        rig.driver->move_axis(1, 0.5);
+        REQUIRE(rig.mount.axis_running(2));
+        REQUIRE(rig.run_until([&] { return rig.clock.now() >= settle_from + 1s; }, 5s));
+        rig.driver->move_axis(1, 0.0);
+        REQUIRE(rig.run_until([&] { return !rig.driver->get_slewing(); }, 5s));
+        CHECK(rig.driver->get_tracking());
+        CHECK(rig.mount.axis_running(1));
+        CHECK_FALSE(rig.mount.axis_running(2));
+    }
+}
+
+// #3669: with the settle time after the tracking restart, a newer slew that replaces an async slew in its landing hold
+// meets the body past its last wait: the hold wakes, and the replaced body leaves Slewing, tracking and the axes to the
+// slew that replaced it.
+TEST_CASE("SkyWatcher async - a slew that replaces another in its landing hold keeps the axes (#3669)",
+          "[skywatcher][async][slot]") {
+    PostSlewRig rig;
+    const double ra = rig.driver->get_right_ascension();
+    const double dec = rig.driver->get_declination();
+    rig.driver->slew_to_coordinates_async(ra, dec - 1.0);
+    REQUIRE(run_clock_until(rig.clock, [&] { return rig.mount.axis_in_goto(2); }, std::chrono::milliseconds(5000)));
+    REQUIRE(run_clock_until(
+        rig.clock, [&] { return !rig.mount.axis_in_goto(1) && !rig.mount.axis_in_goto(2); },
+        std::chrono::milliseconds(20000)));
+    const int ra_starts = rig.mount.start_count(1);
+    REQUIRE(advance_through(rig.clock, std::chrono::milliseconds(500), std::chrono::milliseconds(10)));
+    REQUIRE(rig.mount.start_count(1) == ra_starts);  // in the hold: tracking not restarted yet
+    const int targets = rig.mount.frames_seen('S');
+    rig.driver->slew_to_coordinates_async(ra, dec - 2.0);
+    CHECK(rig.driver->get_slewing());
+    REQUIRE(run_clock_until(
+        rig.clock, [&] { return rig.mount.frames_seen('S') > targets; }, std::chrono::milliseconds(5000)));
+    REQUIRE(run_clock_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, std::chrono::milliseconds(60000)));
+    CHECK(rig.mount.frames_seen('S') == targets + 2);  // the new slew's one goto; the replaced body sends nothing
+    CHECK(rig.driver->get_tracking());
+    CHECK(std::abs(rig.driver->get_declination() - (dec - 2.0)) < 0.01);
+}
+
+// #3669: AbortSlew in the settle time of a synchronous slew takes the mount; when the settle ends the call reports the
+// slew superseded rather than done, and tracking stays off.
+TEST_CASE("SkyWatcher async - AbortSlew in the settle time of a synchronous slew fails the call (#3669)",
+          "[skywatcher][async][settle]") {
+    SettleRig rig(20);
+    std::atomic<int> code{-1};
+    std::optional<JoinOnExit> slewer;
+    slewer.emplace(
+        [&] {
+            code = alpacacore::test::error_code_of(
+                [&] { rig.driver->slew_to_coordinates(rig.ra_at_hour_angle(1.0), 40.0); });
+        },
+        [&] {
+            rig.driver->abort_slew();
+            for (int i = 0; i < 40; ++i) rig.clock.advance(std::chrono::seconds(1));
+        });
+    REQUIRE(rig.run_until_tracking_restarts());
+    const auto settle_from = rig.clock.now() + 2s;  // past the rate check
+    REQUIRE(rig.run_until([&] { return rig.clock.now() >= settle_from; }, 5s));
+    REQUIRE(code.load() == -1);  // still settling
+    rig.driver->abort_slew();
+    REQUIRE(rig.run_until([&] { return code.load() != -1; }, 30s));
+    CHECK(code.load() == static_cast<int>(alpacacore::AlpacaError::InvalidOperation));
+    CHECK_FALSE(rig.driver->get_tracking());
+    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK_FALSE(rig.mount.axis_running(1));
 }
 
 // #2889: a Park or FindHome failure a disconnect cancels while its stop is on the wire, and a Park deadline a
@@ -10109,6 +10317,7 @@ TEST_CASE("SkyWatcher slot - a Park body cancelled before it starts sends no got
     CHECK(returned);
     CHECK_FALSE(driver->get_at_home());
     CHECK_FALSE(driver->get_at_park());
+    CHECK_FALSE(driver->get_slewing());  // The cancelled worker must leave both in-progress flags clear.
     driver->set_connected(false);
 }
 

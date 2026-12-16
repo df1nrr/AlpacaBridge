@@ -107,6 +107,10 @@ if(TARGET alpacacore_zwo)
     list(APPEND TEST_SOURCES test_zwo_rotator_reverse_stall.cpp)
     list(APPEND TEST_SOURCES test_zwo_efw_caa_link.cpp)
     list(APPEND TEST_SOURCES test_zwo_switch.cpp)
+    list(APPEND TEST_SOURCES test_zwo_mutation_zd.cpp)
+    list(APPEND TEST_SOURCES test_zwo_mutation_zd_devices.cpp)
+    list(APPEND TEST_SOURCES test_zwo_mutation_zd_switch.cpp)
+    list(APPEND TEST_SOURCES test_zwo_mutation_zd_camera.cpp)
     list(APPEND TEST_SOURCES test_zwo_asiair_switch.cpp)
     list(APPEND TEST_SOURCES test_zwo_asiair_plus_switch.cpp)
     # The libgpiod and ioctl() stubs both ASIAIR test files use; they define C symbols, so one TU only (#1862).
@@ -127,6 +131,9 @@ if(TARGET alpacacore_zwo)
     list(APPEND TEST_SOURCES test_zwo_mount_identity.cpp)
     list(APPEND TEST_SOURCES test_zwo_mount_identity_claim.cpp)
     list(APPEND TEST_SOURCES test_zwo_mount_clock_trust.cpp)
+    # Mull survivors of the AM telescope driver and mount wrapper (#3274).
+    list(APPEND TEST_SOURCES test_zwo_mutation_zt_wrapper.cpp)
+    list(APPEND TEST_SOURCES test_zwo_mutation_zt.cpp)
 endif()
 
 if(TARGET alpacacore_qhy)
@@ -162,6 +169,7 @@ if(TARGET alpacacore_synscan)
     # destruction; run under the sanitizers-tsan CI job (issue #101).
     list(APPEND TEST_SOURCES test_synscan_concurrency_stress.cpp)
     list(APPEND TEST_SOURCES test_synscan_async_park.cpp)
+    list(APPEND TEST_SOURCES test_synscan_mount_sequences.cpp)
     # Async slew failure surfaces through Slewing (issue #575).
     list(APPEND TEST_SOURCES test_synscan_async_slew_failure.cpp)
     # Refused operation-slot starts leave the mount stopped and the state consistent.
@@ -188,6 +196,7 @@ if(TARGET alpacacore_skywatcher)
     # Altitude floor / meridian limit: goto target check over the fake mount
     # (open-astro#436).
     list(APPEND TEST_SOURCES test_skywatcher_motion_limits.cpp)
+    list(APPEND TEST_SOURCES test_skywatcher_mount_sequences.cpp)
     # Goto backlash compensation over the fake mount (open-astro#437).
     list(APPEND TEST_SOURCES test_skywatcher_backlash.cpp)
     # Telescope [stress] coverage over the loopback UDP fake (issue #271).
@@ -200,6 +209,9 @@ if(TARGET alpacacore_skywatcher)
     # Auto-detect resolves at connect time (issue #659).
     list(APPEND TEST_SOURCES test_skywatcher_telescope_deferred_connect.cpp)
     list(APPEND TEST_SOURCES test_skywatcher_motion_owner.cpp)
+    # Mull survivors in the Sky-Watcher telescope (sa, sb), wrapper and catalog (sc) (#3673).
+    list(APPEND TEST_SOURCES test_skywatcher_mutation_sa.cpp test_skywatcher_mutation_sb.cpp
+        test_skywatcher_mutation_sc.cpp)
 endif()
 if(TARGET alpacacore_ioptron)
     list(APPEND TEST_SOURCES test_ioptron_telescope.cpp test_ioptron_ieaf_focuser.cpp
@@ -215,6 +227,7 @@ if(TARGET alpacacore_ioptron)
     list(APPEND TEST_SOURCES test_ioptron_site_writes.cpp)
     # The fake mount's ConformU mode answers from the shared motion model (#2614).
     list(APPEND TEST_SOURCES test_ioptron_fake_motion_mode.cpp)
+    list(APPEND TEST_SOURCES test_ioptron_mount_sequences.cpp)
     # Clock-sync body runs on an operation slot (issue #1368).
     list(APPEND TEST_SOURCES test_ioptron_clock_sync_slot.cpp)
     # Connected takes no lock the connect holds (issue #910).
@@ -261,6 +274,7 @@ if(TARGET alpacacore_onstep)
     # The OnStep TCP read slice of the whole binary (#3274): onstep_read_slice.h.
     list(APPEND TEST_SOURCES onstep_read_slice.cpp)
     list(APPEND TEST_SOURCES test_onstep_fake_motion_mode.cpp)
+    list(APPEND TEST_SOURCES test_onstep_mount_sequences.cpp)
     list(APPEND TEST_SOURCES test_onstep_clock_trust.cpp)
     # Same telescope [stress] coverage as SynScan/iOptron (audit 3.0.1 follow-up).
     list(APPEND TEST_SOURCES test_onstep_concurrency_stress.cpp)
@@ -414,6 +428,7 @@ if(TARGET alpacacore_celestron)
     # Same telescope [stress] coverage as SynScan (audit 3.0.1 follow-up).
     list(APPEND TEST_SOURCES test_celestron_concurrency_stress.cpp)
     list(APPEND TEST_SOURCES test_celestron_async_park.cpp)
+    list(APPEND TEST_SOURCES test_celestron_mount_sequences.cpp)
     # Auto-detect resolves at connect time (issue #659).
     list(APPEND TEST_SOURCES test_celestron_telescope_deferred_connect.cpp)
     # Async slew failure surfaces through Slewing (issue #575).
@@ -431,12 +446,20 @@ if(TARGET alpacacore_celestron)
     list(APPEND TEST_SOURCES test_celestron_aux_beacon.cpp)
     list(APPEND TEST_SOURCES test_celestron_nexstar_motion_owner.cpp)
     list(APPEND TEST_SOURCES test_celestron_cgx_motion_owner.cpp)
+    list(APPEND TEST_SOURCES test_celestron_mutation_ca.cpp
+         test_celestron_mutation_cb.cpp
+         test_celestron_mutation_cc_cgx.cpp
+         test_celestron_mutation_cc_nexstar.cpp
+         test_celestron_mutation_cd.cpp
+         test_celestron_mutation_cd_dewheater.cpp
+         test_celestron_mutation_cd_focuser.cpp)
 endif()
 if(TARGET alpacacore_bisque)
     list(APPEND TEST_SOURCES test_bisque_telescope.cpp)
     list(APPEND TEST_SOURCES test_bisque_telescope_snapshot.cpp)
     # FakeBisqueMount's ConformU mode on the shared motion model (#2697).
     list(APPEND TEST_SOURCES test_bisque_fake_motion_mode.cpp)
+    list(APPEND TEST_SOURCES test_bisque_mount_sequences.cpp)
     # Connected takes no lock the connect holds (issue #910).
     list(APPEND TEST_SOURCES test_bisque_getter_locks.cpp)
     # In the [stress] pool for the connect/disconnect lifecycle (PR #115
@@ -669,7 +692,7 @@ if(TARGET alpacacore_primalucelab)
     add_executable(alpacacore_primalucelab_tests
         test_primalucelab_focuser.cpp test_primalucelab_rotator.cpp test_primalucelab_link.cpp
         test_primalucelab_json.cpp test_primalucelab_ecco.cpp test_primalucelab_alto.cpp
-        test_primalucelab_giotto.cpp)
+        test_primalucelab_giotto.cpp test_primalucelab_units.cpp)
     target_link_libraries(alpacacore_primalucelab_tests PRIVATE alpacacore alpacacore_primalucelab
         ${CATCH2_MAIN_TARGET})
     target_compile_definitions(alpacacore_primalucelab_tests PRIVATE ALPACACORE_ENABLE_PRIMALUCELAB)
