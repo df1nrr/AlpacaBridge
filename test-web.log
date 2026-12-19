@@ -1,0 +1,1635 @@
+TAP version 13
+# Subtest: synscan form offers auto, altaz and equatorial
+ok 1 - synscan form offers auto, altaz and equatorial
+  ---
+  duration_ms: 2.885899
+  ...
+# Subtest: synscan alignment mode is loaded on edit and sent on submit
+ok 2 - synscan alignment mode is loaded on edit and sent on submit
+  ---
+  duration_ms: 0.311322
+  ...
+# Subtest: celestron form offers auto, altaz and equatorial
+ok 3 - celestron form offers auto, altaz and equatorial
+  ---
+  duration_ms: 0.314586
+  ...
+# Subtest: celestron alignment mode is loaded on edit and sent on submit
+ok 4 - celestron alignment mode is loaded on edit and sent on submit
+  ---
+  duration_ms: 0.226879
+  ...
+# Subtest: Celestron protocol picker distinguishes the handset and direct CGX USB transports
+ok 5 - Celestron protocol picker distinguishes the handset and direct CGX USB transports
+  ---
+  duration_ms: 0.70743
+  ...
+# Subtest: Celestron direct CGX config persists protocol and its USB or WiFi transport
+ok 6 - Celestron direct CGX config persists protocol and its USB or WiFi transport
+  ---
+  duration_ms: 40.227975
+  ...
+# Subtest: Celestron visibility is recalculated whenever its form section is reselected
+ok 7 - Celestron visibility is recalculated whenever its form section is reselected
+  ---
+  duration_ms: 0.65098
+  ...
+# Subtest: known alignment modes pass through
+ok 8 - known alignment modes pass through
+  ---
+  duration_ms: 0.258864
+  ...
+# Subtest: absent or unknown alignment mode reads as auto
+ok 9 - absent or unknown alignment mode reads as auto
+  ---
+  duration_ms: 0.377324
+  ...
+# Subtest: four distinct GPIO lines pass
+ok 10 - four distinct GPIO lines pass
+  ---
+  duration_ms: 1.627707
+  ...
+# Subtest: one duplicated line is named in the message
+ok 11 - one duplicated line is named in the message
+  ---
+  duration_ms: 0.337579
+  ...
+# Subtest: legacy load: saved [13, 5, ...] leaves row 1 on its default 13
+ok 12 - legacy load: saved [13, 5, ...] leaves row 1 on its default 13
+  ---
+  duration_ms: 0.27496
+  ...
+# Subtest: blank or non-numeric rows are ignored
+ok 13 - blank or non-numeric rows are ignored
+  ---
+  duration_ms: 0.239767
+  ...
+# Subtest: an exact-tag release build hides the badge
+ok 14 - an exact-tag release build hides the badge
+  ---
+  duration_ms: 1.728534
+  ...
+# Subtest: a detached non-release build shows the badge, labelled by commit
+ok 15 - a detached non-release build shows the badge, labelled by commit
+  ---
+  duration_ms: 0.392444
+  ...
+# Subtest: a branch build shows branch@commit and links to the commit
+ok 16 - a branch build shows branch@commit and links to the commit
+  ---
+  duration_ms: 0.246048
+  ...
+# Subtest: a dirty tree gets a trailing asterisk and says so
+ok 17 - a dirty tree gets a trailing asterisk and says so
+  ---
+  duration_ms: 0.231656
+  ...
+# Subtest: a build with no git metadata hides the badge
+ok 18 - a build with no git metadata hides the badge
+  ---
+  duration_ms: 0.223367
+  ...
+# Subtest: no remote or no commit means no link, and no promise of one
+ok 19 - no remote or no commit means no link, and no promise of one
+  ---
+  duration_ms: 0.20927
+  ...
+# Subtest: lowercase key spellings are accepted
+ok 20 - lowercase key spellings are accepted
+  ---
+  duration_ms: 0.438477
+  ...
+# Subtest: a commit with URL-significant characters is escaped into the href
+ok 21 - a commit with URL-significant characters is escaped into the href
+  ---
+  duration_ms: 0.222527
+  ...
+# Subtest: editAssignments fills saved values, leaves absent ones to the markup, and skips record lists, secrets and manual fields
+ok 22 - editAssignments fills saved values, leaves absent ones to the markup, and skips record lists, secrets and manual fields
+  ---
+  duration_ms: 3.537039
+  ...
+# Subtest: ZWO USB Limit edits explicit values and leaves default blank without affecting switches
+ok 23 - ZWO USB Limit edits explicit values and leaves default blank without affecting switches
+  ---
+  duration_ms: 3.516398
+  ...
+# Subtest: ZWO camera controls are disabled when another vendor is selected
+ok 24 - ZWO camera controls are disabled when another vendor is selected
+  ---
+  duration_ms: 0.724279
+  ...
+# Subtest: ZWO USB Limit submit sends the parsed value and omits blank input
+ok 25 - ZWO USB Limit submit sends the parsed value and omits blank input
+  ---
+  duration_ms: 0.712287
+  ...
+# Subtest: an absent or null Discriminator opens on its catalog default
+ok 26 - an absent or null Discriminator opens on its catalog default
+  ---
+  duration_ms: 1.324946
+  ...
+# Subtest: a saved false or 0 is shown as saved, not as the markup default
+ok 27 - a saved false or 0 is shown as saved, not as the markup default
+  ---
+  duration_ms: 0.614643
+  ...
+# Subtest: a device whose vendor and type have no descriptor fills and hides nothing
+ok 28 - a device whose vendor and type have no descriptor fills and hides nothing
+  ---
+  duration_ms: 0.516136
+  ...
+# Subtest: editing a Gemini flat panel v2 on serial loads the v2 block
+ok 29 - editing a Gemini flat panel v2 on serial loads the v2 block
+  ---
+  duration_ms: 0.449502
+  ...
+# Subtest: editing a QHY CFW3 on serial loads the CFW3 block and the filter names
+ok 30 - editing a QHY CFW3 on serial loads the CFW3 block and the filter names
+  ---
+  duration_ms: 0.546562
+  ...
+# Subtest: a QHY focuser with only an index shows the form defaults for the rest
+ok 31 - a QHY focuser with only an index shows the form defaults for the rest
+  ---
+  duration_ms: 1.10241
+  ...
+# Subtest: a Sky-Watcher mount shows its saved site and backlash, and a limit it does not save stays blank
+ok 32 - a Sky-Watcher mount shows its saved site and backlash, and a limit it does not save stays blank
+  ---
+  duration_ms: 0.94639
+  ...
+# Subtest: Bisque and gphoto fall back to the values the form shows for a new device
+ok 33 - Bisque and gphoto fall back to the values the form shows for a new device
+  ---
+  duration_ms: 3.793087
+  ...
+# Subtest: the fill stays inside the vendor and type of the edited device
+ok 34 - the fill stays inside the vendor and type of the edited device
+  ---
+  duration_ms: 1.619875
+  ...
+# Subtest: Discriminators are assigned in descriptor order, so the togglers run outer branch last
+ok 35 - Discriminators are assigned in descriptor order, so the togglers run outer branch last
+  ---
+  duration_ms: 0.635564
+  ...
+# Subtest: appliesWhen hides a field when its nearest discriminator holds another value
+ok 36 - appliesWhen hides a field when its nearest discriminator holds another value
+  ---
+  duration_ms: 0.754464
+  ...
+# Subtest: appliesWhen chains: a field under a hidden discriminator is hidden too
+ok 37 - appliesWhen chains: a field under a hidden discriminator is hidden too
+  ---
+  duration_ms: 0.849571
+  ...
+# Subtest: the fields app.js fills by hand are exactly the ones marked manual
+ok 38 - the fields app.js fills by hand are exactly the ones marked manual
+  ---
+  duration_ms: 0.349923
+  ...
+# Subtest: the drift check reads app.js: startEditDevice fills by hand only the fields marked manual
+ok 39 - the drift check reads app.js: startEditDevice fills by hand only the fields marked manual
+  ---
+  duration_ms: 4.216572
+  ...
+# Subtest: startEditDevice and every discriminator change re-run the appliesWhen hiding
+ok 40 - startEditDevice and every discriminator change re-run the appliesWhen hiding
+  ---
+  duration_ms: 0.778353
+  ...
+# Subtest: every named form field maps to a catalog field, a key the router keeps for every device, or a listed UI-only id
+ok 41 - every named form field maps to a catalog field, a key the router keeps for every device, or a listed UI-only id
+  ---
+  duration_ms: 4.801455
+  ...
+# Subtest: every catalog field has a form field or a listed reason
+ok 42 - every catalog field has a form field or a listed reason
+  ---
+  duration_ms: 2.643819
+  ...
+# Subtest: the vendor select lists exactly the catalog vendors
+ok 43 - the vendor select lists exactly the catalog vendors
+  ---
+  duration_ms: 0.491071
+  ...
+# Subtest: every exemption in catalog_form_drift.json is still needed
+ok 44 - every exemption in catalog_form_drift.json is still needed
+  ---
+  duration_ms: 1.959645
+  ...
+# Subtest: each form field control fits its catalog field type and role
+ok 45 - each form field control fits its catalog field type and role
+  ---
+  duration_ms: 3.04728
+  ...
+# Subtest: every Discriminator catalog default is an option of its select
+ok 46 - every Discriminator catalog default is an option of its select
+  ---
+  duration_ms: 5.860744
+  ...
+# Subtest: save reads the selected Remote Alpaca form and keeps fractional numeric inputs
+ok 47 - save reads the selected Remote Alpaca form and keeps fractional numeric inputs
+  ---
+  duration_ms: 3.133226
+  ...
+# Subtest: mapped submit controls declare how to save blanks or who handles the field
+ok 48 - mapped submit controls declare how to save blanks or who handles the field
+  ---
+  duration_ms: 0.686654
+  ...
+# Subtest: serial and network settings use the submitted discriminator and integer fallback
+ok 49 - serial and network settings use the submitted discriminator and integer fallback
+  ---
+  duration_ms: 7.14604
+  ...
+# Subtest: blank limits clear stored values and unchecked fields keep false
+ok 50 - blank limits clear stored values and unchecked fields keep false
+  ---
+  duration_ms: 0.863123
+  ...
+# Subtest: manual controls, secrets, record lists and read-only fields stay out of the generic payload
+ok 51 - manual controls, secrets, record lists and read-only fields stay out of the generic payload
+  ---
+  duration_ms: 0.513512
+  ...
+# Subtest: the mapped keys written after catalog serialization match the manual save markers
+ok 52 - the mapped keys written after catalog serialization match the manual save markers
+  ---
+  duration_ms: 836.554457
+  ...
+# Subtest: device form preserves the configure payload for every catalog descriptor
+ok 53 - device form preserves the configure payload for every catalog descriptor
+  ---
+  duration_ms: 920.550029
+  ...
+# Subtest: catalog save assignments reproduce the hand-written payload for every generic key
+ok 54 - catalog save assignments reproduce the hand-written payload for every generic key
+  ---
+  duration_ms: 25.6289
+  ...
+# Subtest: the vendor list names each vendor once
+ok 55 - the vendor list names each vendor once
+  ---
+  duration_ms: 2.795592
+  ...
+# Subtest: catalogFromResponse returns the descriptors from the management envelope
+ok 56 - catalogFromResponse returns the descriptors from the management envelope
+  ---
+  duration_ms: 1.101978
+  ...
+# Subtest: catalogFromResponse throws the server message when ErrorNumber is not 0
+ok 57 - catalogFromResponse throws the server message when ErrorNumber is not 0
+  ---
+  duration_ms: 0.546857
+  ...
+# Subtest: catalogFromResponse throws when Value is not a descriptor array
+ok 58 - catalogFromResponse throws when Value is not a descriptor array
+  ---
+  duration_ms: 0.319698
+  ...
+# Subtest: catalogLoader fetches the catalog once and shares it
+ok 59 - catalogLoader fetches the catalog once and shares it
+  ---
+  duration_ms: 0.488719
+  ...
+# Subtest: catalogLoader surfaces a failed load and fetches again on the next call
+ok 60 - catalogLoader surfaces a failed load and fetches again on the next call
+  ---
+  duration_ms: 0.736303
+  ...
+# Subtest: offeredVendors offers each available vendor for the device types it has a descriptor for
+ok 61 - offeredVendors offers each available vendor for the device types it has a descriptor for
+  ---
+  duration_ms: 0.846627
+  ...
+# Subtest: offeredVendors drops a descriptor the build does not include
+ok 62 - offeredVendors drops a descriptor the build does not include
+  ---
+  duration_ms: 0.333843
+  ...
+# Subtest: offeredVendors keeps the vendor of the edited device when the build lacks it
+ok 63 - offeredVendors keeps the vendor of the edited device when the build lacks it
+  ---
+  duration_ms: 0.618204
+  ...
+# Subtest: with no catalog loaded no vendor is offered
+ok 64 - with no catalog loaded no vendor is offered
+  ---
+  duration_ms: 0.428982
+  ...
+# Subtest: vendorSelectState clears a vendor the device type does not offer, and keeps a Gemini switch
+ok 65 - vendorSelectState clears a vendor the device type does not offer, and keeps a Gemini switch
+  ---
+  duration_ms: 1.310537
+  ...
+# Subtest: with no catalog loaded the vendor select is disabled and empty
+ok 66 - with no catalog loaded the vendor select is disabled and empty
+  ---
+  duration_ms: 1.155132
+  ...
+# Subtest: deriveIndexFields takes EnumerationIndex number inputs and pairs the nearest DeviceId, else PortPath, field of the same appliesWhen
+ok 67 - deriveIndexFields takes EnumerationIndex number inputs and pairs the nearest DeviceId, else PortPath, field of the same appliesWhen
+  ---
+  duration_ms: 9.22877
+  ...
+# Subtest: the index fields derived from index.html and the catalog are the ones app.js kept by hand
+ok 68 - the index fields derived from index.html and the catalog are the ones app.js kept by hand
+  ---
+  duration_ms: 14.442165
+  ...
+# Subtest: app.js keeps no hand-kept INDEX_FIELDS table and derives the index fields from the catalog
+ok 69 - app.js keeps no hand-kept INDEX_FIELDS table and derives the index fields from the catalog
+  ---
+  duration_ms: 1.036769
+  ...
+# Subtest: updateVendorOptions takes the offered vendors from the catalog
+ok 70 - updateVendorOptions takes the offered vendors from the catalog
+  ---
+  duration_ms: 1.595962
+  ...
+# Subtest: app.js keeps one catalog loader on GET /management/v1/devicecatalog
+ok 71 - app.js keeps one catalog loader on GET /management/v1/devicecatalog
+  ---
+  duration_ms: 0.499959
+  ...
+# Subtest: the page starts loading the catalog before it loads the devices
+ok 72 - the page starts loading the catalog before it loads the devices
+  ---
+  duration_ms: 0.596739
+  ...
+# Subtest: a failed catalog load is shown as text and opening the Add form retries it
+ok 73 - a failed catalog load is shown as text and opening the Add form retries it
+  ---
+  duration_ms: 0.705271
+  ...
+# Subtest: startEditDevice awaits the catalog before it fills the form, and fills nothing without one
+ok 74 - startEditDevice awaits the catalog before it fills the form, and fills nothing without one
+  ---
+  duration_ms: 0.518344
+  ...
+# Subtest: startEditDevice keeps the edited vendor offered, and resetDeviceForm clears it before the options are rebuilt
+ok 75 - startEditDevice keeps the edited vendor offered, and resetDeviceForm clears it before the options are rebuilt
+  ---
+  duration_ms: 0.450255
+  ...
+# Subtest: the edit click handler awaits startEditDevice
+ok 76 - the edit click handler awaits startEditDevice
+  ---
+  duration_ms: 0.760479
+  ...
+# Subtest: catalog_schema.js writes no markup
+ok 77 - catalog_schema.js writes no markup
+  ---
+  duration_ms: 0.336866
+  ...
+# Subtest: index.html loads catalog_schema.js before app.js
+ok 78 - index.html loads catalog_schema.js before app.js
+  ---
+  duration_ms: 0.272153
+  ...
+# Subtest: startEditDevice opens the Configure tab before it waits for the catalog
+ok 79 - startEditDevice opens the Configure tab before it waits for the catalog
+  ---
+  duration_ms: 0.245576
+  ...
+# Subtest: the delegated input listener marks only index fields as user-modified
+ok 80 - the delegated input listener marks only index fields as user-modified
+  ---
+  duration_ms: 0.227519
+  ...
+# Subtest: editAssignments skips the read-only server-fixed controls, which keep their markup value
+ok 81 - editAssignments skips the read-only server-fixed controls, which keep their markup value
+  ---
+  duration_ms: 6.7365
+  ...
+# Subtest: a checkbox is checked only by a saved true
+ok 82 - a checkbox is checked only by a saved true
+  ---
+  duration_ms: 0.27268
+  ...
+# Subtest: startEditDevice collects the Discriminators, puts the CGX connection type first and dispatches change on each before hiding
+ok 83 - startEditDevice collects the Discriminators, puts the CGX connection type first and dispatches change on each before hiding
+  ---
+  duration_ms: 0.484495
+  ...
+# Subtest: startEditDevice restores the markup default for a null assignment and rebuilds the filter slot lists
+ok 84 - startEditDevice restores the markup default for a null assignment and rebuilds the filter slot lists
+  ---
+  duration_ms: 0.35938
+  ...
+# Subtest: updateFieldApplicability hides a form group shared by several fields only when none of them applies
+ok 85 - updateFieldApplicability hides a form group shared by several fields only when none of them applies
+  ---
+  duration_ms: 0.19027
+  ...
+# Subtest: the disabled cue is scoped to the vendor select
+ok 86 - the disabled cue is scoped to the vendor select
+  ---
+  duration_ms: 0.636836
+  ...
+# Subtest: readFormFields in app.js reports what the formFields helper reports for every mapped control
+ok 87 - readFormFields in app.js reports what the formFields helper reports for every mapped control
+  ---
+  duration_ms: 40.234583
+  ...
+# Subtest: offeredDeviceTypes offers every form type the fixture catalog has an entry for, dome included
+ok 88 - offeredDeviceTypes offers every form type the fixture catalog has an entry for, dome included
+  ---
+  duration_ms: 3.44134
+  ...
+# Subtest: offeredDeviceTypes hides a type the catalog has no entry for, and offers the other 8 types
+ok 89 - offeredDeviceTypes hides a type the catalog has no entry for, and offers the other 8 types
+  ---
+  duration_ms: 0.31053
+  ...
+# Subtest: offeredDeviceTypes hides a type whose only entries are not available, unless it is the edited type
+ok 90 - offeredDeviceTypes hides a type whose only entries are not available, unless it is the edited type
+  ---
+  duration_ms: 0.388476
+  ...
+# Subtest: offeredDeviceTypes keeps a hidden edited type
+ok 91 - offeredDeviceTypes keeps a hidden edited type
+  ---
+  duration_ms: 0.268016
+  ...
+# Subtest: offeredDeviceTypes offers nothing for an empty or failed catalog, even for the edited type
+ok 92 - offeredDeviceTypes offers nothing for an empty or failed catalog, even for the edited type
+  ---
+  duration_ms: 0.441358
+  ...
+# Subtest: app.js applies offeredDeviceTypes where the catalog loads and before an edit selects its type
+ok 93 - app.js applies offeredDeviceTypes where the catalog loads and before an edit selects its type
+  ---
+  duration_ms: 3.905698
+  ...
+# Subtest: secretStates marks each Secret field set or not set from SecretsSet
+ok 94 - secretStates marks each Secret field set or not set from SecretsSet
+  ---
+  duration_ms: 0.456831
+  ...
+# Subtest: editAssignments leaves a Secret field out
+ok 95 - editAssignments leaves a Secret field out
+  ---
+  duration_ms: 2.513215
+  ...
+# Subtest: each driver status string parses to its state
+ok 96 - each driver status string parses to its state
+  ---
+  duration_ms: 1.384499
+  ...
+# Subtest: anything else parses to unknown
+ok 97 - anything else parses to unknown
+  ---
+  duration_ms: 0.207654
+  ...
+# Subtest: Abort is offered only while a run is in progress
+ok 98 - Abort is offered only while a run is in progress
+  ---
+  duration_ms: 0.222694
+  ...
+# Subtest: a status error never offers Abort
+ok 99 - a status error never offers Abort
+  ---
+  duration_ms: 0.34193
+  ...
+# Subtest: isCalibrationRunning and mayStartCalibration
+ok 100 - isCalibrationRunning and mayStartCalibration
+  ---
+  duration_ms: 0.248824
+  ...
+# Subtest: status text and hint per state
+ok 101 - status text and hint per state
+  ---
+  duration_ms: 0.267921
+  ...
+# Subtest: the confirm text warns about end-to-end travel
+ok 102 - the confirm text warns about end-to-end travel
+  ---
+  duration_ms: 0.425518
+  ...
+# Subtest: the confirm text asks for a seated motor, not a clear path
+ok 103 - the confirm text asks for a seated motor, not a clear path
+  ---
+  duration_ms: 0.227335
+  ...
+# Subtest: controls show only on Celestron focuser devices
+ok 104 - controls show only on Celestron focuser devices
+  ---
+  duration_ms: 0.477599
+  ...
+# Subtest: the action body carries the Alpaca form fields
+ok 105 - the action body carries the Alpaca form fields
+  ---
+  duration_ms: 0.988823
+  ...
+# Subtest: app.js uses the generic focuser action route and guards Abort and polling
+ok 106 - app.js uses the generic focuser action route and guards Abort and polling
+  ---
+  duration_ms: 0.346058
+  ...
+# Subtest: collapsing a card hides info, settings, actions and calibration controls
+ok 107 - collapsing a card hides info, settings, actions and calibration controls
+  ---
+  duration_ms: 0.5246
+  ...
+# Subtest: a failed status read keeps polling only during a run
+ok 108 - a failed status read keeps polling only during a run
+  ---
+  duration_ms: 0.427549
+  ...
+# Subtest: Abort is sent only when a fresh status read says Calibrating
+ok 109 - Abort is sent only when a fresh status read says Calibrating
+  ---
+  duration_ms: 0.441006
+  ...
+# Subtest: the Not calibrated status line has a warning tint
+ok 110 - the Not calibrated status line has a warning tint
+  ---
+  duration_ms: 0.325658
+  ...
+# Subtest: a CGX entry is WiFi only when it says network; anything else is its USB port
+ok 111 - a CGX entry is WiFi only when it says network; anything else is its USB port
+  ---
+  duration_ms: 1.672029
+  ...
+# Subtest: the CGX form offers USB and WiFi on the shared connection select, never auto-detect
+ok 112 - the CGX form offers USB and WiFi on the shared connection select, never auto-detect
+  ---
+  duration_ms: 0.645308
+  ...
+# Subtest: CGX WiFi starts at the adapter hotspot address and port 2000
+ok 113 - CGX WiFi starts at the adapter hotspot address and port 2000
+  ---
+  duration_ms: 0.271528
+  ...
+# Subtest: Find adapter calls the networkadapters route and its list never reaches the submitted form
+ok 114 - Find adapter calls the networkadapters route and its list never reaches the submitted form
+  ---
+  duration_ms: 0.57933
+  ...
+# Subtest: one adapter fills the address at once
+ok 115 - one adapter fills the address at once
+  ---
+  duration_ms: 1.170308
+  ...
+# Subtest: two adapters are listed for the operator to pick, and none is chosen for them
+ok 116 - two adapters are listed for the operator to pick, and none is chosen for them
+  ---
+  duration_ms: 0.426349
+  ...
+# Subtest: no adapter and a failed search say what to do and fill nothing
+ok 117 - no adapter and a failed search say what to do and fill nothing
+  ---
+  duration_ms: 0.255488
+  ...
+# Subtest: a station-mode adapter is named as the adapter, not as the network it joined
+ok 118 - a station-mode adapter is named as the adapter, not as the network it joined
+  ---
+  duration_ms: 0.43971
+  ...
+# Subtest: an adapter with only a module is labelled by it
+ok 119 - an adapter with only a module is labelled by it
+  ---
+  duration_ms: 0.375108
+  ...
+# Subtest: Celestron is offered for Switch
+ok 120 - Celestron is offered for Switch
+  ---
+  duration_ms: 3.017606
+  ...
+# Subtest: the dew heater inputs have unique vendor-prefixed names
+ok 121 - the dew heater inputs have unique vendor-prefixed names
+  ---
+  duration_ms: 0.400981
+  ...
+# Subtest: connectionType and portPath round-trip on edit
+ok 122 - connectionType and portPath round-trip on edit
+  ---
+  duration_ms: 12.211479
+  ...
+# Subtest: the dew heater saves its serial connection and port
+ok 123 - the dew heater saves its serial connection and port
+  ---
+  duration_ms: 5.815918
+  ...
+# Subtest: updateCelestronDeviceFields shows the switch section and disables the others
+ok 124 - updateCelestronDeviceFields shows the switch section and disables the others
+  ---
+  duration_ms: 0.814698
+  ...
+# Subtest: Celestron is offered for both Telescope and Focuser
+ok 125 - Celestron is offered for both Telescope and Focuser
+  ---
+  duration_ms: 3.168283
+  ...
+# Subtest: the focus motor port input has a unique vendor-prefixed name
+ok 126 - the focus motor port input has a unique vendor-prefixed name
+  ---
+  duration_ms: 0.409589
+  ...
+# Subtest: the focus motor port is loaded on edit and sent on submit
+ok 127 - the focus motor port is loaded on edit and sent on submit
+  ---
+  duration_ms: 19.08735
+  ...
+# Subtest: the Celestron sub-section follows Device Type
+ok 128 - the Celestron sub-section follows Device Type
+  ---
+  duration_ms: 0.545233
+  ...
+# Subtest: style.css has no colour literal outside its token blocks (\#1764 item 6)
+ok 129 - style.css has no colour literal outside its token blocks (\#1764 item 6)
+  ---
+  duration_ms: 6.015437
+  ...
+# Subtest: index.html sets no inline colour literal (\#1764 item 6)
+ok 130 - index.html sets no inline colour literal (\#1764 item 6)
+  ---
+  duration_ms: 2.66902
+  ...
+# Subtest: the page scripts set no colour literal (\#1764 item 6)
+ok 131 - the page scripts set no colour literal (\#1764 item 6)
+  ---
+  duration_ms: 4.002678
+  ...
+# Subtest: deviceStatus is green only with a client request in the last 60 s (\#1764)
+ok 132 - deviceStatus is green only with a client request in the last 60 s (\#1764)
+  ---
+  duration_ms: 3.125546
+  ...
+# Subtest: deviceStatus is quiet with no client request in the window, and an older server keeps the plain reading (\#1764)
+ok 133 - deviceStatus is quiet with no client request in the window, and an older server keeps the plain reading (\#1764)
+  ---
+  duration_ms: 0.284121
+  ...
+# Subtest: the web UI marks its device requests with the header the router skips (\#1764)
+ok 134 - the web UI marks its device requests with the header the router skips (\#1764)
+  ---
+  duration_ms: 2.13946
+  ...
+# Subtest: no native alert, confirm or prompt is left in the web UI (\#1764)
+ok 135 - no native alert, confirm or prompt is left in the web UI (\#1764)
+  ---
+  duration_ms: 3.598937
+  ...
+# Subtest: the in-page dialog: Enter confirms, Cancel is not a submit button (\#1764)
+ok 136 - the in-page dialog: Enter confirms, Cancel is not a submit button (\#1764)
+  ---
+  duration_ms: 1.102723
+  ...
+# Subtest: nextTabIndex wraps the arrow keys and jumps Home and End (\#1764)
+ok 137 - nextTabIndex wraps the arrow keys and jumps Home and End (\#1764)
+  ---
+  duration_ms: 0.279937
+  ...
+# Subtest: the arrow keys, Home and End open and focus the next tab (\#1764)
+ok 138 - the arrow keys, Home and End open and focus the next tab (\#1764)
+  ---
+  duration_ms: 6.763156
+  ...
+# Subtest: the ASIAIR duplicate GPIO error goes under the port that repeats a line (\#1764)
+ok 139 - the ASIAIR duplicate GPIO error goes under the port that repeats a line (\#1764)
+  ---
+  duration_ms: 1.563985
+  ...
+# Subtest: the tab bar is a tablist whose tabs control their panels (\#1764)
+ok 140 - the tab bar is a tablist whose tabs control their panels (\#1764)
+  ---
+  duration_ms: 2.591962
+  ...
+# Subtest: one focus-visible ring and a reduced-motion block for every transition (\#1764)
+ok 141 - one focus-visible ring and a reduced-motion block for every transition (\#1764)
+  ---
+  duration_ms: 0.748272
+  ...
+# Subtest: headerClockText drops the seconds only on a narrow screen (\#1764)
+ok 142 - headerClockText drops the seconds only on a narrow screen (\#1764)
+  ---
+  duration_ms: 2.429549
+  ...
+# Subtest: headerClockText drops the seconds from real formatServerClock output in every zone tier (\#1764)
+ok 143 - headerClockText drops the seconds from real formatServerClock output in every zone tier (\#1764)
+  ---
+  duration_ms: 16.574712
+  ...
+# Subtest: the empty Devices state is an Add device button that opens Configure (\#1764)
+ok 144 - the empty Devices state is an Add device button that opens Configure (\#1764)
+  ---
+  duration_ms: 1.537416
+  ...
+# Subtest: the Host check toggle warns that other clients using an unlisted name are refused (\#1764)
+ok 145 - the Host check toggle warns that other clients using an unlisted name are refused (\#1764)
+  ---
+  duration_ms: 1.50824
+  ...
+# Subtest: renders the log lines' own YYYY-MM-DD HH:MM:SS shape with a zone label
+ok 146 - renders the log lines' own YYYY-MM-DD HH:MM:SS shape with a zone label
+  ---
+  duration_ms: 18.348383
+  ...
+# Subtest: renders the instant in the viewer's zone, not UTC
+ok 147 - renders the instant in the viewer's zone, not UTC
+  ---
+  duration_ms: 2.369242
+  ...
+# Subtest: renders in the server zone when one is given, whatever the viewer zone
+ok 148 - renders in the server zone when one is given, whatever the viewer zone
+  ---
+  duration_ms: 4.356313
+  ...
+# Subtest: an empty or missing server zone keeps the viewer-zone rendering
+ok 149 - an empty or missing server zone keeps the viewer-zone rendering
+  ---
+  duration_ms: 3.280031
+  ...
+# Subtest: a server zone this Intl does not know falls back to the viewer zone, not UTC
+ok 150 - a server zone this Intl does not know falls back to the viewer zone, not UTC
+  ---
+  duration_ms: 2.549224
+  ...
+# Subtest: the zone label follows the server zone
+ok 151 - the zone label follows the server zone
+  ---
+  duration_ms: 2.733638
+  ...
+# Subtest: local midnight does not roll the date backwards
+ok 152 - local midnight does not roll the date backwards
+  ---
+  duration_ms: 2.993742
+  ...
+# Subtest: single-digit fields are zero padded
+ok 153 - single-digit fields are zero padded
+  ---
+  duration_ms: 1.806857
+  ...
+# Subtest: falls back to a labelled UTC rendering when Intl throws
+ok 154 - falls back to a labelled UTC rendering when Intl throws
+  ---
+  duration_ms: 1.922965
+  ...
+# Subtest: falls back when Intl returns incomplete parts
+ok 155 - falls back when Intl returns incomplete parts
+  ---
+  duration_ms: 2.055648
+  ...
+# Subtest: falls back on an engine that ignores hourCycle and answers in 12-hour form
+ok 156 - falls back on an engine that ignores hourCycle and answers in 12-hour form
+  ---
+  duration_ms: 1.749159
+  ...
+# Subtest: falls back when the engine produces no zone label at all
+ok 157 - falls back when the engine produces no zone label at all
+  ---
+  duration_ms: 1.906068
+  ...
+# Subtest: localZoneLabel returns a label, and an empty string when Intl throws
+ok 158 - localZoneLabel returns a label, and an empty string when Intl throws
+  ---
+  duration_ms: 1.894636
+  ...
+# Subtest: formatServerClock does not throw on an Invalid Date (issue \#511)
+ok 159 - formatServerClock does not throw on an Invalid Date (issue \#511)
+  ---
+  duration_ms: 3.242758
+  ...
+# Subtest: isValidClockSeconds rejects non-finite and out-of-range Values (issue \#511)
+ok 160 - isValidClockSeconds rejects non-finite and out-of-range Values (issue \#511)
+  ---
+  duration_ms: 1.185142
+  ...
+# Subtest: serverClockError surfaces a synctime ErrorMessage and nothing on success (issue \#677)
+ok 161 - serverClockError surfaces a synctime ErrorMessage and nothing on success (issue \#677)
+  ---
+  duration_ms: 1.491039
+  ...
+# Subtest: a failed synctime fetch clears the clock error text and keeps the offset (issue \#2087)
+ok 162 - a failed synctime fetch clears the clock error text and keeps the offset (issue \#2087)
+  ---
+  duration_ms: 2.635723
+  ...
+# Subtest: the header clock takes a failed fetch through serverClockAfterRefresh, from fresh scripts (issue \#2087)
+ok 163 - the header clock takes a failed fetch through serverClockAfterRefresh, from fresh scripts (issue \#2087)
+  ---
+  duration_ms: 2.755095
+  ...
+# Subtest: deviceStatus maps Connected, LoadError, LastConnectError and unknown
+ok 164 - deviceStatus maps Connected, LoadError, LastConnectError and unknown
+  ---
+  duration_ms: 0.851467
+  ...
+# Subtest: formatSiteCoordinate prints finite numbers at 6 decimals and defers other values
+ok 165 - formatSiteCoordinate prints finite numbers at 6 decimals and defers other values
+  ---
+  duration_ms: 0.678813
+  ...
+# Subtest: deviceSettingShown hides the keys the card shows elsewhere
+ok 166 - deviceSettingShown hides the keys the card shows elsewhere
+  ---
+  duration_ms: 1.217094
+  ...
+# Subtest: linkStatus: no failed poll shows no banner and polls every 5 s (\#1764)
+ok 167 - linkStatus: no failed poll shows no banner and polls every 5 s (\#1764)
+  ---
+  duration_ms: 0.358499
+  ...
+# Subtest: linkStatus: backoff is 5, 5, 10 then 15 s, capped at 15 s (\#1764)
+ok 168 - linkStatus: backoff is 5, 5, 10 then 15 s, capped at 15 s (\#1764)
+  ---
+  duration_ms: 0.296497
+  ...
+# Subtest: linkStatus: the first failed poll shows the banner with the age in whole seconds (\#1764)
+ok 169 - linkStatus: the first failed poll shows the banner with the age in whole seconds (\#1764)
+  ---
+  duration_ms: 0.225552
+  ...
+# Subtest: linkStatus: with no good answer yet the banner says so (\#1764)
+ok 170 - linkStatus: with no good answer yet the banner says so (\#1764)
+  ---
+  duration_ms: 0.411885
+  ...
+# Subtest: each input has a unique vendor-prefixed name
+ok 171 - each input has a unique vendor-prefixed name
+  ---
+  duration_ms: 1.665724
+  ...
+# Subtest: the settle input agrees with the catalog range and default
+ok 172 - the settle input agrees with the catalog range and default
+  ---
+  duration_ms: 0.535177
+  ...
+# Subtest: the long-exposure NR select offers the catalog values and defaults to camera
+ok 173 - the long-exposure NR select offers the catalog values and defaults to camera
+  ---
+  duration_ms: 1.469727
+  ...
+# Subtest: the LENR help line names the Canon camera menu
+ok 174 - the LENR help line names the Canon camera menu
+  ---
+  duration_ms: 0.234047
+  ...
+# Subtest: edit loads both fields from the saved config
+ok 175 - edit loads both fields from the saved config
+  ---
+  duration_ms: 16.098849
+  ...
+# Subtest: submit sends both fields under their config keys
+ok 176 - submit sends both fields under their config keys
+  ---
+  duration_ms: 5.562623
+  ...
+# Subtest: a description without the fields renders no Host check rows
+ok 177 - a description without the fields renders no Host check rows
+  ---
+  duration_ms: 1.482423
+  ...
+# Subtest: the rows load the current values
+ok 178 - the rows load the current values
+  ---
+  duration_ms: 1.128908
+  ...
+# Subtest: both rows stay editable even if an older server reports them fixed
+ok 179 - both rows stay editable even if an older server reports them fixed
+  ---
+  duration_ms: 1.879627
+  ...
+# Subtest: a refused save shows the server message, not the status code
+ok 180 - a refused save shows the server message, not the status code
+  ---
+  duration_ms: 0.284321
+  ...
+# Subtest: a saved setting is no error
+ok 181 - a saved setting is no error
+  ---
+  duration_ms: 0.229199
+  ...
+# Subtest: a reply with no usable body still says something
+ok 182 - a reply with no usable body still says something
+  ---
+  duration_ms: 0.209823
+  ...
+# Subtest: the help line lists the names default.yaml says are always allowed
+ok 183 - the help line lists the names default.yaml says are always allowed
+  ---
+  duration_ms: 0.519272
+  ...
+# Subtest: discoveryPortSetting reads the reported port and hides the row otherwise
+ok 184 - discoveryPortSetting reads the reported port and hides the row otherwise
+  ---
+  duration_ms: 0.288713
+  ...
+# Subtest: downloadAllLogs shows the JSON ErrorMessage and saves no file
+ok 185 - downloadAllLogs shows the JSON ErrorMessage and saves no file
+  ---
+  duration_ms: 4.682755
+  ...
+# Subtest: downloadLogFile shows the JSON ErrorMessage and saves no file
+ok 186 - downloadLogFile shows the JSON ErrorMessage and saves no file
+  ---
+  duration_ms: 2.134179
+  ...
+# Subtest: a Bisque mount saves a filled MoveAxis time limit and sync limit
+ok 187 - a Bisque mount saves a filled MoveAxis time limit and sync limit
+  ---
+  duration_ms: 11.918582
+  ...
+# Subtest: a Bisque mount leaves empty motion limit fields out
+ok 188 - a Bisque mount leaves empty motion limit fields out
+  ---
+  duration_ms: 11.497792
+  ...
+# Subtest: a Celestron NexStar mount saves both motion limits
+ok 189 - a Celestron NexStar mount saves both motion limits
+  ---
+  duration_ms: 7.433441
+  ...
+# Subtest: a Celestron CGX mount drops the MoveAxis time limit and saves the sync limit
+ok 190 - a Celestron CGX mount drops the MoveAxis time limit and saves the sync limit
+  ---
+  duration_ms: 5.946362
+  ...
+# Subtest: night text and dim text meet 4.5:1 on every surface (\#1764 item 6)
+ok 191 - night text and dim text meet 4.5:1 on every surface (\#1764 item 6)
+  ---
+  duration_ms: 2.506295
+  ...
+# Subtest: night control borders and the focus ring meet 3:1 on the background and the panels (\#1764 item 6)
+ok 192 - night control borders and the focus ring meet 3:1 on the background and the panels (\#1764 item 6)
+  ---
+  duration_ms: 0.31973
+  ...
+# Subtest: every night colour is a deep red or black, and the night block overrides every colour token (\#1764 item 6)
+ok 193 - every night colour is a deep red or black, and the night block overrides every colour token (\#1764 item 6)
+  ---
+  duration_ms: 1.833833
+  ...
+# Subtest: night status is a shape as well as a colour: solid connected, hollow idle and quiet, square error (\#1764 item 6)
+ok 194 - night status is a shape as well as a colour: solid connected, hollow idle and quiet, square error (\#1764 item 6)
+  ---
+  duration_ms: 1.060161
+  ...
+# Subtest: the logo is a red silhouette in the night theme, and the favicon is unchanged (\#1764 item 6)
+ok 195 - the logo is a red silhouette in the night theme, and the favicon is unchanged (\#1764 item 6)
+  ---
+  duration_ms: 1.219798
+  ...
+# Subtest: the night toggle sets the theme attribute and aria-pressed, and stores the choice (\#1764 item 6)
+ok 196 - the night toggle sets the theme attribute and aria-pressed, and stores the choice (\#1764 item 6)
+  ---
+  duration_ms: 0.353643
+  ...
+# Subtest: the night toggle works when local storage throws or is missing (\#1764 item 6)
+ok 197 - the night toggle works when local storage throws or is missing (\#1764 item 6)
+  ---
+  duration_ms: 0.483952
+  ...
+# Subtest: a stored night theme is applied in <head> before the first paint, and a throwing storage leaves the default (\#1764 item 6)
+ok 198 - a stored night theme is applied in <head> before the first paint, and a throwing storage leaves the default (\#1764 item 6)
+  ---
+  duration_ms: 4.277446
+  ...
+# Subtest: the header has a labelled night toggle button of at least the tap size, wired in app.js (\#1764 item 6)
+ok 199 - the header has a labelled night toggle button of at least the tap size, wired in app.js (\#1764 item 6)
+  ---
+  duration_ms: 2.389891
+  ...
+# Subtest: every Remote Alpaca device-type section is a direct child of \#remotealpaca-config
+ok 200 - every Remote Alpaca device-type section is a direct child of \#remotealpaca-config
+  ---
+  duration_ms: 2.807952
+  ...
+# Subtest: the action bar holds only Refresh (\#1764 item 1)
+ok 201 - the action bar holds only Refresh (\#1764 item 1)
+  ---
+  duration_ms: 3.289992
+  ...
+# Subtest: Sync Time, Restart and Shutdown sit in the Server Actions card on Server Info, Shutdown in its own row (\#1764 item 1)
+ok 202 - Sync Time, Restart and Shutdown sit in the Server Actions card on Server Info, Shutdown in its own row (\#1764 item 1)
+  ---
+  duration_ms: 1.132315
+  ...
+# Subtest: the action bar has the tab content side padding and Shutdown a separated row (\#1764 item 1)
+ok 203 - the action bar has the tab content side padding and Shutdown a separated row (\#1764 item 1)
+  ---
+  duration_ms: 0.534057
+  ...
+# Subtest: the clock error message names the Server Actions card (\#1764 item 1)
+ok 204 - the clock error message names the Server Actions card (\#1764 item 1)
+  ---
+  duration_ms: 1.288513
+  ...
+# Subtest: the catalog labels both Sky-Watcher telescope descriptors "Sky-Watcher"
+ok 205 - the catalog labels both Sky-Watcher telescope descriptors "Sky-Watcher"
+  ---
+  duration_ms: 2.400251
+  ...
+# Subtest: the vendor select shows both Sky-Watcher keys as one "Sky-Watcher" name
+ok 206 - the vendor select shows both Sky-Watcher keys as one "Sky-Watcher" name
+  ---
+  duration_ms: 1.622987
+  ...
+# Subtest: the Sky-Watcher connection choice maps one option to each driver key
+ok 207 - the Sky-Watcher connection choice maps one option to each driver key
+  ---
+  duration_ms: 0.505783
+  ...
+# Subtest: vendorSelectState shows one Sky-Watcher option: the selected driver, else the first listed
+ok 208 - vendorSelectState shows one Sky-Watcher option: the selected driver, else the first listed
+  ---
+  duration_ms: 4.290399
+  ...
+# Subtest: vendorSelectState keeps a one-member group when only one Sky-Watcher driver is offered
+ok 209 - vendorSelectState keeps a one-member group when only one Sky-Watcher driver is offered
+  ---
+  duration_ms: 1.509631
+  ...
+# Subtest: vendorSelectState does not group the Sky-Watcher drivers once the catalog drops their label
+ok 210 - vendorSelectState does not group the Sky-Watcher drivers once the catalog drops their label
+  ---
+  duration_ms: 0.51264
+  ...
+# Subtest: vendorSelectState groups any two vendors of one device type that share a vendorLabel
+ok 211 - vendorSelectState groups any two vendors of one device type that share a vendorLabel
+  ---
+  duration_ms: 1.468422
+  ...
+# Subtest: only the shown Sky-Watcher option is enabled, and the connection choice swaps the two
+ok 212 - only the shown Sky-Watcher option is enabled, and the connection choice swaps the two
+  ---
+  duration_ms: 3.43022
+  ...
+# Subtest: the connection choice stays hidden when only one Sky-Watcher driver is offered and none is edited
+ok 213 - the connection choice stays hidden when only one Sky-Watcher driver is offered and none is edited
+  ---
+  duration_ms: 3.81264
+  ...
+# Subtest: the \#vendor change handler starts with updateVendorConnection, and the connection select runs selectVendorConnection
+ok 214 - the \#vendor change handler starts with updateVendorConnection, and the connection select runs selectVendorConnection
+  ---
+  duration_ms: 0.681501
+  ...
+# Subtest: the grouping and connection code names no vendor key
+ok 215 - the grouping and connection code names no vendor key
+  ---
+  duration_ms: 2.423484
+  ...
+# Subtest: an edit that switches the Sky-Watcher connection submits the new key with the original uniqueId
+ok 216 - an edit that switches the Sky-Watcher connection submits the new key with the original uniqueId
+  ---
+  duration_ms: 13.427333
+  ...
+# Subtest: an edit with a missing catalog descriptor reports the error before removing the saved device
+ok 217 - an edit with a missing catalog descriptor reports the error before removing the saved device
+  ---
+  duration_ms: 2.074897
+  ...
+# Subtest: a stopped server shows the banner within 10 s, with the age of the last data (\#1764)
+ok 218 - a stopped server shows the banner within 10 s, with the age of the last data (\#1764)
+  ---
+  duration_ms: 24.232465
+  ...
+# Subtest: a hung poll is aborted after 4 s and still shows the banner within 10 s (\#1764)
+ok 219 - a hung poll is aborted after 4 s and still shows the banner within 10 s (\#1764)
+  ---
+  duration_ms: 22.408712
+  ...
+# Subtest: a hung failed-devices listing is aborted and the poll goes on (\#1764)
+ok 220 - a hung failed-devices listing is aborted and the poll goes on (\#1764)
+  ---
+  duration_ms: 17.714699
+  ...
+# Subtest: a 500 answer counts as a failed poll (\#1764)
+ok 221 - a 500 answer counts as a failed poll (\#1764)
+  ---
+  duration_ms: 5.808942
+  ...
+# Subtest: a bad answer counts as a failed poll (\#1764)
+ok 222 - a bad answer counts as a failed poll (\#1764)
+  ---
+  duration_ms: 3.383363
+  ...
+# Subtest: a alpaca-error answer counts as a failed poll (\#1764)
+ok 223 - a alpaca-error answer counts as a failed poll (\#1764)
+  ---
+  duration_ms: 3.928843
+  ...
+# Subtest: a failed poll keeps the dot and marks it stale; recovery clears the marker and the banner (\#1764)
+ok 224 - a failed poll keeps the dot and marks it stale; recovery clears the marker and the banner (\#1764)
+  ---
+  duration_ms: 5.619032
+  ...
+# Subtest: failed polls back off 5, 5, 10 and 15 s, and a good one resets to 5 s (\#1764)
+ok 225 - failed polls back off 5, 5, 10 and 15 s, and a good one resets to 5 s (\#1764)
+  ---
+  duration_ms: 10.476104
+  ...
+# Subtest: the poll and the banner run on every tab while the page is visible (\#1764)
+ok 226 - the poll and the banner run on every tab while the page is visible (\#1764)
+  ---
+  duration_ms: 3.360633
+  ...
+# Subtest: a hidden page does not poll (\#1764)
+ok 227 - a hidden page does not poll (\#1764)
+  ---
+  duration_ms: 3.751294
+  ...
+# Subtest: index.html invalidates the cached scripts and stylesheet the banner needs (\#1764)
+ok 228 - index.html invalidates the cached scripts and stylesheet the banner needs (\#1764)
+  ---
+  duration_ms: 1.450621
+  ...
+# Subtest: the banner age counts up between backed-off polls (\#1764)
+ok 229 - the banner age counts up between backed-off polls (\#1764)
+  ---
+  duration_ms: 4.34256
+  ...
+# Subtest: a good device listing counts as a bridge answer for the banner (\#1764)
+ok 230 - a good device listing counts as a bridge answer for the banner (\#1764)
+  ---
+  duration_ms: 1.438501
+  ...
+# Subtest: a new switch preselects nothing, even with one heater camera
+ok 231 - a new switch preselects nothing, even with one heater camera
+  ---
+  duration_ms: 2.72475
+  ...
+# Subtest: heater cameras come first and the others cannot be picked
+ok 232 - heater cameras come first and the others cannot be picked
+  ---
+  duration_ms: 0.324794
+  ...
+# Subtest: a camera another switch uses is labelled
+ok 233 - a camera another switch uses is labelled
+  ---
+  duration_ms: 0.534729
+  ...
+# Subtest: picking a camera sends its index and serial
+ok 234 - picking a camera sends its index and serial
+  ---
+  duration_ms: 0.277665
+  ...
+# Subtest: editing selects the saved heater camera by serial even after it moved index
+ok 235 - editing selects the saved heater camera by serial even after it moved index
+  ---
+  duration_ms: 0.314386
+  ...
+# Subtest: editing a switch saved as Auto or on a camera without the heater asks again
+ok 236 - editing a switch saved as Auto or on a camera without the heater asks again
+  ---
+  duration_ms: 0.283865
+  ...
+# Subtest: a saved camera that is not attached is kept as it was
+ok 237 - a saved camera that is not attached is kept as it was
+  ---
+  duration_ms: 0.410645
+  ...
+# Subtest: the user choice survives a refresh unless that camera is gone
+ok 238 - the user choice survives a refresh unless that camera is gone
+  ---
+  duration_ms: 0.239247
+  ...
+# Subtest: no heater camera attached says so
+ok 239 - no heater camera attached says so
+  ---
+  duration_ms: 0.486983
+  ...
+# Subtest: a failed listing still asks, offering the first indexes
+ok 240 - a failed listing still asks, offering the first indexes
+  ---
+  duration_ms: 0.667309
+  ...
+# Subtest: the --tap token is 44 px and sizes tabs, buttons, info buttons and toggles (\#1764 item 3)
+ok 241 - the --tap token is 44 px and sizes tabs, buttons, info buttons and toggles (\#1764 item 3)
+  ---
+  duration_ms: 7.818894
+  ...
+# Subtest: no body or hint text is under 13 px outside the monospace badge allow-list (\#1764 item 3)
+ok 242 - no body or hint text is under 13 px outside the monospace badge allow-list (\#1764 item 3)
+  ---
+  duration_ms: 2.042096
+  ...
+# Subtest: the type scale is 13, 14 and 17 px and the body text uses it (\#1764 item 3)
+ok 243 - the type scale is 13, 14 and 17 px and the body text uses it (\#1764 item 3)
+  ---
+  duration_ms: 0.585578
+  ...
+# Subtest: confirmDialog: Cancel resolves false and returns focus to the trigger (\#1764)
+ok 244 - confirmDialog: Cancel resolves false and returns focus to the trigger (\#1764)
+  ---
+  duration_ms: 11.173927
+  ...
+# Subtest: confirmDialog: Esc (a close with no value) resolves false (\#1764)
+ok 245 - confirmDialog: Esc (a close with no value) resolves false (\#1764)
+  ---
+  duration_ms: 2.998902
+  ...
+# Subtest: confirmDialog: the confirm button resolves true (\#1764)
+ok 246 - confirmDialog: the confirm button resolves true (\#1764)
+  ---
+  duration_ms: 4.676131
+  ...
+# Subtest: a danger dialog opens on Cancel, a plain one on its confirm button (\#1764)
+ok 247 - a danger dialog opens on Cancel, a plain one on its confirm button (\#1764)
+  ---
+  duration_ms: 2.736726
+  ...
+# Subtest: promptDialog returns the typed text, or null on Cancel or Esc (\#1764)
+ok 248 - promptDialog returns the typed text, or null on Cancel or Esc (\#1764)
+  ---
+  duration_ms: 2.792023
+  ...
+# Subtest: noticeDialog has no Cancel, and a page without showModal never confirms (\#1764)
+ok 249 - noticeDialog has no Cancel, and a page without showModal never confirms (\#1764)
+  ---
+  duration_ms: 2.684116
+  ...
+# Subtest: a second dialog waits for the first to close (\#1764)
+ok 250 - a second dialog waits for the first to close (\#1764)
+  ---
+  duration_ms: 2.806384
+  ...
+# Subtest: a success toast closes after TOAST_MS, an error toast stays until dismissed (\#1764)
+ok 251 - a success toast closes after TOAST_MS, an error toast stays until dismissed (\#1764)
+  ---
+  duration_ms: 3.905651
+  ...
+# Subtest: showFieldError marks the field and clearFieldError restores its aria-describedby (\#1764)
+ok 252 - showFieldError marks the field and clearFieldError restores its aria-describedby (\#1764)
+  ---
+  duration_ms: 2.580945
+  ...
+# Subtest: clearFieldErrors clears every field, and a field without one falls back to the form message (\#1764)
+ok 253 - clearFieldErrors clears every field, and a field without one falls back to the form message (\#1764)
+  ---
+  duration_ms: 2.48163
+  ...
+# Subtest: nothing checked yet
+ok 254 - nothing checked yet
+  ---
+  duration_ms: 1.525351
+  ...
+# Subtest: a newer release is offered by number
+ok 255 - a newer release is offered by number
+  ---
+  duration_ms: 0.245024
+  ...
+# Subtest: the same release is up to date
+ok 256 - the same release is up to date
+  ---
+  duration_ms: 0.17703
+  ...
+# Subtest: a dev build newer than the repository is up to date and says so
+ok 257 - a dev build newer than the repository is up to date and says so
+  ---
+  duration_ms: 0.36586
+  ...
+# Subtest: a failed check wins over a stale result
+ok 258 - a failed check wins over a stale result
+  ---
+  duration_ms: 0.281513
+  ...
+# Subtest: a check in progress says so, over a stale result or error
+ok 259 - a check in progress says so, over a stale result or error
+  ---
+  duration_ms: 0.208278
+  ...
+# Subtest: installer states
+ok 260 - installer states
+  ---
+  duration_ms: 0.350819
+  ...
+# Subtest: renders the release-notes subset and drops the title line
+ok 261 - renders the release-notes subset and drops the title line
+  ---
+  duration_ms: 1.192158
+  ...
+# Subtest: a second top-level heading is rendered, only the first is the title
+ok 262 - a second top-level heading is rendered, only the first is the title
+  ---
+  duration_ms: 0.599107
+  ...
+# Subtest: markup in the notes is text, never tags
+ok 263 - markup in the notes is text, never tags
+  ---
+  duration_ms: 0.483831
+  ...
+# Subtest: only http(s) links become anchors
+ok 264 - only http(s) links become anchors
+  ---
+  duration_ms: 0.533529
+  ...
+# Subtest: empty or missing notes render nothing
+ok 265 - empty or missing notes render nothing
+  ---
+  duration_ms: 0.25456
+  ...
+# Subtest: an unterminated fence still renders as code
+ok 266 - an unterminated fence still renders as code
+  ---
+  duration_ms: 0.229775
+  ...
+# Subtest: markdown inside a code span stays literal
+ok 267 - markdown inside a code span stays literal
+  ---
+  duration_ms: 0.565186
+  ...
+# Subtest: a NUL byte in the notes cannot reach the code-span placeholders
+ok 268 - a NUL byte in the notes cannot reach the code-span placeholders
+  ---
+  duration_ms: 0.539961
+  ...
+# Subtest: a disabled check is worded as such, before any stale result
+ok 269 - a disabled check is worded as such, before any stale result
+  ---
+  duration_ms: 0.435606
+  ...
+# Subtest: selector shows the host channel and is enabled when idle
+ok 270 - selector shows the host channel and is enabled when idle
+  ---
+  duration_ms: 1.7762
+  ...
+# Subtest: the selector note on Stable names the beta build that stays installed
+ok 271 - the selector note on Stable names the beta build that stays installed
+  ---
+  duration_ms: 0.612099
+  ...
+# Subtest: selector is disabled and says why when update_packages_url overrides the channel
+ok 272 - selector is disabled and says why when update_packages_url overrides the channel
+  ---
+  duration_ms: 0.282785
+  ...
+# Subtest: selector is disabled while a switch or an install runs, or the helper is missing
+ok 273 - selector is disabled while a switch or an install runs, or the helper is missing
+  ---
+  duration_ms: 0.439174
+  ...
+# Subtest: choosing stable on a beta build says the build stays until stable overtakes it
+ok 274 - choosing stable on a beta build says the build stays until stable overtakes it
+  ---
+  duration_ms: 0.318802
+  ...
+# Subtest: channel switch progress and result text
+ok 275 - channel switch progress and result text
+  ---
+  duration_ms: 0.324402
+  ...
+# Subtest: the update card loads its status when the page opens
+ok 276 - the update card loads its status when the page opens
+  ---
+  duration_ms: 2.924716
+  ...
+# Subtest: add-device option reads "DSLR / Mirrorless" and keeps the gphoto key
+ok 277 - add-device option reads "DSLR / Mirrorless" and keeps the gphoto key
+  ---
+  duration_ms: 1.76232
+  ...
+# Subtest: the gphoto configuration heading uses the same name
+ok 278 - the gphoto configuration heading uses the same name
+  ---
+  duration_ms: 0.230351
+  ...
+# Subtest: no visible option, heading, label or help text names gphoto2 or libgphoto2
+ok 279 - no visible option, heading, label or help text names gphoto2 or libgphoto2
+  ---
+  duration_ms: 2.287864
+  ...
+# Subtest: wifiAdapterOptions lists each adapter by MAC, marks the hotspot and the one in use, and offers Automatic (\#856)
+ok 280 - wifiAdapterOptions lists each adapter by MAC, marks the hotspot and the one in use, and offers Automatic (\#856)
+  ---
+  duration_ms: 3.010839
+  ...
+# Subtest: changing the client adapter asks first and sends PUT /adapter with the MAC (\#856)
+ok 281 - changing the client adapter asks first and sends PUT /adapter with the MAC (\#856)
+  ---
+  duration_ms: 12.178326
+  ...
+# Subtest: Cancel sends nothing and puts the previous client adapter back (\#856)
+ok 282 - Cancel sends nothing and puts the previous client adapter back (\#856)
+  ---
+  duration_ms: 4.978892
+  ...
+# Subtest: hotspot off, Cancel: no request, toggle stays on
+ok 283 - hotspot off, Cancel: no request, toggle stays on
+  ---
+  duration_ms: 15.538752
+  ...
+# Subtest: hotspot off, OK: sends PUT /ap with Enabled false
+ok 284 - hotspot off, OK: sends PUT /ap with Enabled false
+  ---
+  duration_ms: 3.458644
+  ...
+# Subtest: hotspot on confirms exactly once
+ok 285 - hotspot on confirms exactly once
+  ---
+  duration_ms: 3.574392
+  ...
+# Subtest: hotspot on, Cancel: no request, toggle back off
+ok 286 - hotspot on, Cancel: no request, toggle back off
+  ---
+  duration_ms: 3.764254
+  ...
+# Subtest: hotspot name change, Cancel: no request, previous name restored
+ok 287 - hotspot name change, Cancel: no request, previous name restored
+  ---
+  duration_ms: 3.864033
+  ...
+# Subtest: hotspot password change, Cancel: no request, field cleared
+ok 288 - hotspot password change, Cancel: no request, field cleared
+  ---
+  duration_ms: 4.155434
+  ...
+# Subtest: hotspot name change, OK: sends PUT /ap with the new name
+ok 289 - hotspot name change, OK: sends PUT /ap with the new name
+  ---
+  duration_ms: 2.74535
+  ...
+# Subtest: band click, Cancel: no request, previous band stays selected
+ok 290 - band click, Cancel: no request, previous band stays selected
+  ---
+  duration_ms: 5.305742
+  ...
+# Subtest: band click, OK: sends PUT /ap with the new band
+ok 291 - band click, OK: sends PUT /ap with the new band
+  ---
+  duration_ms: 4.21874
+  ...
+# Subtest: hotspot edits while the hotspot is off save without a prompt
+ok 292 - hotspot edits while the hotspot is off save without a prompt
+  ---
+  duration_ms: 4.013454
+  ...
+# Subtest: hotspot name edit while busy: no request, previous name restored
+ok 293 - hotspot name edit while busy: no request, previous name restored
+  ---
+  duration_ms: 2.502791
+  ...
+# Subtest: hotspot toggle while busy: no request, toggle put back
+ok 294 - hotspot toggle while busy: no request, toggle put back
+  ---
+  duration_ms: 2.397931
+  ...
+# Subtest: hotspot name emptied: no request, previous name restored
+ok 295 - hotspot name emptied: no request, previous name restored
+  ---
+  duration_ms: 2.464853
+  ...
+# Subtest: hotspot edit on 5 GHz with no country: no request, previous name restored
+ok 296 - hotspot edit on 5 GHz with no country: no request, previous name restored
+  ---
+  duration_ms: 2.666836
+  ...
+# Subtest: hotspot toggled off on 5 GHz with no country: toggle put back on
+ok 297 - hotspot toggled off on 5 GHz with no country: toggle put back on
+  ---
+  duration_ms: 2.605258
+  ...
+# Subtest: hotspot not configured, no password: no request, typed name kept
+ok 298 - hotspot not configured, no password: no request, typed name kept
+  ---
+  duration_ms: 2.664163
+  ...
+# Subtest: hotspot not configured, name emptied by password first: typed password kept
+ok 299 - hotspot not configured, name emptied by password first: typed password kept
+  ---
+  duration_ms: 2.607394
+  ...
+# Subtest: hotspot not configured, toggled on with no password: no request, toggle put back off
+ok 300 - hotspot not configured, toggled on with no password: no request, toggle put back off
+  ---
+  duration_ms: 4.100704
+  ...
+# Subtest: hotspot not configured, 5 GHz with no country: no request, typed name kept
+ok 301 - hotspot not configured, 5 GHz with no country: no request, typed name kept
+  ---
+  duration_ms: 3.842873
+  ...
+# Subtest: hotspot not configured: name then password sends one PUT with both
+ok 302 - hotspot not configured: name then password sends one PUT with both
+  ---
+  duration_ms: 2.338713
+  ...
+# Subtest: WiFi radio off, Cancel: no request, toggle stays on
+ok 303 - WiFi radio off, Cancel: no request, toggle stays on
+  ---
+  duration_ms: 2.540392
+  ...
+# Subtest: WiFi radio off, OK: sends PUT /radio with Enabled false
+ok 304 - WiFi radio off, OK: sends PUT /radio with Enabled false
+  ---
+  duration_ms: 2.462317
+  ...
+# Subtest: WiFi radio on saves without a prompt
+ok 305 - WiFi radio on saves without a prompt
+  ---
+  duration_ms: 2.212061
+  ...
+# Subtest: on the hotspot address: hotspot off prompts once, Cancel sends nothing
+ok 306 - on the hotspot address: hotspot off prompts once, Cancel sends nothing
+  ---
+  duration_ms: 2.29868
+  ...
+# Subtest: on the hotspot address: hotspot name edit prompts once, Cancel sends nothing
+ok 307 - on the hotspot address: hotspot name edit prompts once, Cancel sends nothing
+  ---
+  duration_ms: 2.173917
+  ...
+# Subtest: on the hotspot address: radio off prompts once, Cancel sends nothing
+ok 308 - on the hotspot address: radio off prompts once, Cancel sends nothing
+  ---
+  duration_ms: 2.226318
+  ...
+# Subtest: hotspot-only board (ApActive, no Ssid) on a LAN host: hotspot off prompts
+ok 309 - hotspot-only board (ApActive, no Ssid) on a LAN host: hotspot off prompts
+  ---
+  duration_ms: 2.120243
+  ...
+# Subtest: SSID identity uses exact bytes while duplicate display labels show the encoding
+ok 310 - SSID identity uses exact bytes while duplicate display labels show the encoding
+  ---
+  duration_ms: 1.608002
+  ...
+# Subtest: one attached camera beside two configured entries is offered at its own index
+ok 311 - one attached camera beside two configured entries is offered at its own index
+  ---
+  duration_ms: 3.023031
+  ...
+# Subtest: a camera another entry holds by serial is shown but cannot be picked
+ok 312 - a camera another entry holds by serial is shown but cannot be picked
+  ---
+  duration_ms: 0.254336
+  ...
+# Subtest: a camera with no serial is saved by index and model name
+ok 313 - a camera with no serial is saved by index and model name
+  ---
+  duration_ms: 0.243975
+  ...
+# Subtest: editing selects the saved camera by serial even after it moved index
+ok 314 - editing selects the saved camera by serial even after it moved index
+  ---
+  duration_ms: 0.296169
+  ...
+# Subtest: a Refresh that moves the picked camera to another slot keeps that camera picked
+ok 315 - a Refresh that moves the picked camera to another slot keeps that camera picked
+  ---
+  duration_ms: 0.273736
+  ...
+# Subtest: an edited entry whose camera is not attached keeps its saved binding
+ok 316 - an edited entry whose camera is not attached keeps its saved binding
+  ---
+  duration_ms: 0.58477
+  ...
+# Subtest: an entry that never learned a serial says so and can be rebound by picking
+ok 317 - an entry that never learned a serial says so and can be rebound by picking
+  ---
+  duration_ms: 0.382396
+  ...
+# Subtest: an edited entry saved by model name selects its attached camera, and says it binds by name
+ok 318 - an edited entry saved by model name selects its attached camera, and says it binds by name
+  ---
+  duration_ms: 0.584194
+  ...
+# Subtest: the by-hand fallback is always offered, and reads the index boxes
+ok 319 - the by-hand fallback is always offered, and reads the index boxes
+  ---
+  duration_ms: 0.601163
+  ...
+# Subtest: the hint explains an empty or failed listing
+ok 320 - the hint explains an empty or failed listing
+  ---
+  duration_ms: 0.514192
+  ...
+# Subtest: configureWarning reads the warning out of a configuredevice reply
+ok 321 - configureWarning reads the warning out of a configuredevice reply
+  ---
+  duration_ms: 0.34193
+  ...
+# Subtest: the by-hand ZWO camera index is not auto-numbered from the saved cameras
+ok 322 - the by-hand ZWO camera index is not auto-numbered from the saved cameras
+  ---
+  duration_ms: 1.506999
+  ...
+# Subtest: a picked ZWO camera replaces the index and ID boxes in the saved entry
+ok 323 - a picked ZWO camera replaces the index and ID boxes in the saved entry
+  ---
+  duration_ms: 13.596514
+  ...
+# Subtest: the by-hand ZWO camera choice sends the index and ID boxes, and no pick refuses the save
+ok 324 - the by-hand ZWO camera choice sends the index and ID boxes, and no pick refuses the save
+  ---
+  duration_ms: 13.442181
+  ...
+# Subtest: the ZWO camera picker says it is listing until the listing lands, and an edit keeps its own camera
+ok 325 - the ZWO camera picker says it is listing until the listing lands, and an edit keeps its own camera
+  ---
+  duration_ms: 18.30523
+  ...
+1..325
+# tests 325
+# suites 0
+# pass 325
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2643.191528
