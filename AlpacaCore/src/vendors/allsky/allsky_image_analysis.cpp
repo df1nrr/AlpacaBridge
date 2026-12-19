@@ -17,12 +17,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <memory>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
-// stb_image, compiled into this file only and with every symbol static: no decoder symbol is
-// exported, so no libjpeg build already in the process (gphoto, a camera SDK) can collide with it.
+// stb_image (AlpacaCore/external/stb, pinned and checked in its CMakeLists), compiled into this file only, JPEG only,
+// and with every symbol static: no decoder symbol is exported, so no libjpeg build already in the process (gphoto, a
+// camera SDK) can collide with it.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
@@ -83,7 +86,8 @@ void line_min(const std::vector<float>& in, std::vector<float>& out, int r) {
     const int n = static_cast<int>(in.size());
     for (int i = 0; i < n; ++i) {
         float m = in[static_cast<std::size_t>(i)];
-        for (int k = std::max(0, i - r); k <= std::min(n - 1, i + r); ++k) m = std::min(m, in[static_cast<std::size_t>(k)]);
+        for (int k = std::max(0, i - r); k <= std::min(n - 1, i + r); ++k)
+            m = std::min(m, in[static_cast<std::size_t>(k)]);
         out[static_cast<std::size_t>(i)] = m;
     }
 }
@@ -91,7 +95,8 @@ void line_max(const std::vector<float>& in, std::vector<float>& out, int r) {
     const int n = static_cast<int>(in.size());
     for (int i = 0; i < n; ++i) {
         float m = in[static_cast<std::size_t>(i)];
-        for (int k = std::max(0, i - r); k <= std::min(n - 1, i + r); ++k) m = std::max(m, in[static_cast<std::size_t>(k)]);
+        for (int k = std::max(0, i - r); k <= std::min(n - 1, i + r); ++k)
+            m = std::max(m, in[static_cast<std::size_t>(k)]);
         out[static_cast<std::size_t>(i)] = m;
     }
 }
@@ -137,14 +142,29 @@ GrayImage decode_allsky_jpeg(const std::string& jpeg_bytes) {
     // A frame fetched while the camera is still writing it ends before its EOI marker. A decoder may
     // fill the rest grey, which would read as a starless (cloudy) sky: refuse it instead.
     std::size_t end = jpeg_bytes.size();
-    while (end > 0 && (jpeg_bytes[end - 1] == '\0' || jpeg_bytes[end - 1] == '\n' || jpeg_bytes[end - 1] == '\r')) --end;
-    if (end < 4 || static_cast<unsigned char>(jpeg_bytes[0]) != 0xFF || static_cast<unsigned char>(jpeg_bytes[1]) != 0xD8 ||
-        static_cast<unsigned char>(jpeg_bytes[end - 2]) != 0xFF || static_cast<unsigned char>(jpeg_bytes[end - 1]) != 0xD9) {
-        throw AlpacaException("Allsky image is incomplete or not a JPEG (caught mid-write?)", AlpacaError::DriverException);
+    while (end > 0 && (jpeg_bytes[end - 1] == '\0' || jpeg_bytes[end - 1] == '\n' || jpeg_bytes[end - 1] == '\r'))
+        --end;
+    if (end < 4 || end > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        static_cast<unsigned char>(jpeg_bytes[0]) != 0xFF || static_cast<unsigned char>(jpeg_bytes[1]) != 0xD8 ||
+        static_cast<unsigned char>(jpeg_bytes[end - 2]) != 0xFF ||
+        static_cast<unsigned char>(jpeg_bytes[end - 1]) != 0xD9) {
+        throw AlpacaException("Allsky image is incomplete or not a JPEG (caught mid-write?)",
+                              AlpacaError::DriverException);
     }
     int w = 0;
     int h = 0;
     int components = 0;
+    // The size from the header, before anything is decoded: a frame over the cap is refused, whatever it holds.
+    if (stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(jpeg_bytes.data()), static_cast<int>(end), &w, &h,
+                              &components) == 0) {
+        throw AlpacaException(std::string("Allsky image is not a readable JPEG: ") + stbi_failure_reason(),
+                              AlpacaError::DriverException);
+    }
+    if (static_cast<long long>(w) * h > kAllskyMaxPixels) {
+        throw AlpacaException("Allsky image is " + std::to_string(w) + "x" + std::to_string(h) + ", over the " +
+                                  std::to_string(kAllskyMaxPixels / 1'000'000) + " MP the driver decodes",
+                              AlpacaError::DriverException);
+    }
     std::unique_ptr<stbi_uc, void (*)(void*)> full(
         stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(jpeg_bytes.data()), static_cast<int>(end), &w, &h,
                               &components, 1),
@@ -160,11 +180,12 @@ GrayImage decode_allsky_jpeg(const std::string& jpeg_bytes) {
     image.pixels.resize(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height));
     const stbi_uc* src = full.get();
     for (int y = 0; y < image.height; ++y) {
-        const stbi_uc* r0 = src + static_cast<std::size_t>(2 * y) * w;
+        const stbi_uc* r0 = src + static_cast<std::size_t>(y) * 2 * static_cast<std::size_t>(w);
         const stbi_uc* r1 = r0 + w;
         std::uint8_t* out = image.pixels.data() + static_cast<std::size_t>(y) * image.width;
         for (int x = 0; x < image.width; ++x) {
-            out[x] = static_cast<std::uint8_t>((r0[2 * x] + r0[2 * x + 1] + r1[2 * x] + r1[2 * x + 1] + 2) / 4);
+            const std::size_t c = static_cast<std::size_t>(x) * 2;
+            out[x] = static_cast<std::uint8_t>((r0[c] + r0[c + 1] + r1[c] + r1[c + 1] + 2) / 4);
         }
     }
     return image;

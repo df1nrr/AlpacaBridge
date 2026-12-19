@@ -10,85 +10,81 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// Connect/disconnect/operate concurrency stress for the allsky camera (issue #101). The image
-// is injected, so connects succeed and the poll thread (one round a second here) runs through
-// the storm.
+// Connect/disconnect/operate concurrency stress for the allsky camera (issue #3761), as for WeeWX: the image is
+// FakeHttpClient behind LockedHttpClient (decision 0015 rule 2), so connects succeed and the poll (a frame at once,
+// then one round a second on the real clock, mostly 304s) runs through the storm.
 
-#include <alpacacore/vendor/allsky/allsky_drivers.h>
+#include <alpacacore/observingconditions_driver.h>
+#include <alpacacore/util/http_client.h>
+#include <alpacacore/util/task_clock.h>
+#include <alpacacore/vendor/allsky/allsky_observingconditions_driver.h>
 
 #include <chrono>
 #include <memory>
 #include <string>
 
+#include "allsky_tiny_jpeg.h"
 #include "catch2_compat.h"
 #include "concurrency_stress.h"
+#include "fake_http_client.h"
+#include "locked_http_client.h"
 
 using alpacacore::AlpacaDriver;
 namespace as = alpacacore::vendor::allsky;
 
 namespace {
 
-// A 64x64 grey JPEG (generated with Pillow) is enough: the storm exercises the lifecycle, not the analysis.
-std::string tiny_jpeg() {
-    static const unsigned char k[] = {
-        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
-        0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x10, 0x0B, 0x0C, 0x0E, 0x0C, 0x0A, 0x10, 0x0E, 0x0D, 0x0E, 0x12,
-        0x11, 0x10, 0x13, 0x18, 0x28, 0x1A, 0x18, 0x16, 0x16, 0x18, 0x31, 0x23, 0x25, 0x1D, 0x28, 0x3A, 0x33, 0x3D,
-        0x3C, 0x39, 0x33, 0x38, 0x37, 0x40, 0x48, 0x5C, 0x4E, 0x40, 0x44, 0x57, 0x45, 0x37, 0x38, 0x50, 0x6D, 0x51,
-        0x57, 0x5F, 0x62, 0x67, 0x68, 0x67, 0x3E, 0x4D, 0x71, 0x79, 0x70, 0x64, 0x78, 0x5C, 0x65, 0x67, 0x63, 0xFF,
-        0xC0, 0x00, 0x0B, 0x08, 0x00, 0x40, 0x00, 0x40, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xC4, 0x00, 0x1F, 0x00, 0x00,
-        0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
-        0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0xFF, 0xC4, 0x00, 0xB5, 0x10, 0x00, 0x02, 0x01, 0x03,
-        0x03, 0x02, 0x04, 0x03, 0x05, 0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7D, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11,
-        0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08,
-        0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17, 0x18,
-        0x19, 0x1A, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45,
-        0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67,
-        0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
-        0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9,
-        0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9,
-        0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8,
-        0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01,
-        0x00, 0x00, 0x3F, 0x00, 0xA3, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45,
-        0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45,
-        0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x51, 0x45, 0x14, 0x57, 0xFF,
-        0xD9,
-    };
-    return std::string(reinterpret_cast<const char*>(k), sizeof(k));
-}
-
-as::AllskyFetcher camera() {
-    return [](const as::AllskyRequest& r) {
-        as::AllskyImage image;
-        image.validators.etag = "\"tiny\"";
-        if (r.probe) return image;
-        if (r.held.etag == image.validators.etag) {
-            image.not_modified = true;  // the steady state: polls that download nothing
-            return image;
+// The camera's server: HEAD answers, a GET holding the frame's ETag is answered 304 (the steady state: polls that
+// download nothing), any other GET downloads the frame.
+alpacacore::test::FakeHttpClient::Responder camera() {
+    return [](const alpacacore::test::FakeHttpClient::Request& r) {
+        alpacacore::util::HttpResponse reply{200, {}, {}};
+        reply.etag = "\"tiny\"";
+        if (r.method == "GET") {
+            if (r.if_none_match == reply.etag) {
+                reply.status = 304;
+            } else {
+                reply.body = alpacacore::test::allsky_tiny_jpeg();
+            }
         }
-        image.body = tiny_jpeg();
-        return image;
+        return reply;
     };
 }
 
+std::shared_ptr<alpacacore::util::HttpClient> locked(alpacacore::test::FakeHttpClient& fake) {
+    fake.set_responder(camera());
+    return std::make_shared<alpacacore::test::LockedHttpClient>(fake.client());
+}
+
+// The 1 s poll is the shortest the type allows; the schema's 30 s floor is the catalog's, not the driver's.
 as::AllskyCameraConfig fast_camera() {
     as::AllskyCameraConfig c;
     c.image_url = "http://allsky.invalid/image.jpg";
     c.poll_interval = std::chrono::seconds(1);
+    c.timeout = std::chrono::milliseconds(100);
     return c;
+}
+
+std::unique_ptr<alpacacore::ObservingConditionsDriver> make(alpacacore::test::FakeHttpClient& fake) {
+    return as::create_allsky_observingconditions(0, fast_camera(), locked(fake),
+                                                 alpacacore::util::default_task_clock());
 }
 
 }  // namespace
 
 TEST_CASE("Allsky camera - concurrent connect/disconnect/operate stress", "[allsky][observingconditions][stress]") {
-    auto driver = as::create_allsky_observingconditions(0, fast_camera(), camera());
+    alpacacore::test::FakeHttpClient fake;
+    auto driver = make(fake);
     alpacacore::test::StressCallGuard guard({alpacacore::AlpacaError::NotConnected,
                                              alpacacore::AlpacaError::ValueNotSet,
                                              alpacacore::AlpacaError::PropertyNotImplemented});
     alpacacore::test::run_lifecycle_stress(*driver, [&guard](AlpacaDriver& d) {
         auto& oc = static_cast<alpacacore::ObservingConditionsDriver&>(d);
         guard([&] { static_cast<void>(oc.get_cloud_cover()); });
+        guard([&] { static_cast<void>(oc.get_temperature()); });
+        guard([&] { static_cast<void>(oc.get_average_period()); });
         guard([&] { static_cast<void>(oc.get_time_since_last_update("")); });
+        guard([&] { static_cast<void>(oc.get_sensor_description("CloudCover")); });
         guard([&] { static_cast<void>(oc.get_device_state()); });
         guard([&] { oc.refresh(); });
     });
@@ -99,11 +95,16 @@ TEST_CASE("Allsky camera - concurrent connect/disconnect/operate stress", "[alls
 }
 
 TEST_CASE("Allsky camera - destruction races an in-flight connect", "[allsky][observingconditions][stress]") {
-    alpacacore::test::run_destruction_during_connect_stress(
-        []() { return as::create_allsky_observingconditions(0, fast_camera(), camera()); });
+    alpacacore::test::FakeHttpClient fake;
+    fake.set_delay(std::chrono::milliseconds(2));
+    alpacacore::test::run_destruction_during_connect_stress([&fake]() { return make(fake); });
 }
 
 TEST_CASE("Allsky camera - racing disconnect is never dropped", "[allsky][observingconditions][stress]") {
-    auto driver = as::create_allsky_observingconditions(0, fast_camera(), camera());
+    alpacacore::test::FakeHttpClient fake;
+    fake.set_delay(std::chrono::milliseconds(50));  // the Disconnect lands while the Connect's HEAD is in flight
+    auto driver = make(fake);
     CHECK(alpacacore::test::connect_then_disconnect_settles_disconnected(*driver) == false);
+    CHECK(alpacacore::test::connected_then_connect_disconnect_settles_disconnected(*driver, false) == false);
+    CHECK(alpacacore::test::connected_then_connect_disconnect_settles_disconnected(*driver, true) == false);
 }

@@ -25,6 +25,7 @@
 
 #include "catch2_compat.h"
 #include "fake_skywatcher_mount.h"
+#include "mount_scenarios.h"
 #include "mount_sequence.h"
 
 namespace {
@@ -102,11 +103,11 @@ protected:
     // up on its stop.
     bool checks_stop(const State& s) const override { return !s.slewing && SteppedSequence::checks_stop(s); }
 
-    void abort(bool ignored) override {
-        SteppedSequence::abort(ignored);
-        // An aborted GOTO leaves Tracking off on this driver, and the next one
-        // needs it on.
-        if (!ignored && !driver_->get_tracking()) call([this] { driver_->set_tracking(true); });
+    // This driver refuses a GOTO with Tracking off (#1274). Every path that leaves it off (a stop that failed, #3749)
+    // is turned on here on purpose: the sequence checks motion, and test_skywatcher_async.cpp checks the Tracking rule.
+    void go_to(const State& before) override {
+        if (!driver_->get_tracking()) call([this] { driver_->set_tracking(true); });
+        SteppedSequence::go_to(before);
     }
 
     // UDP has no connection to drop: the board falls silent until the driver
@@ -143,5 +144,10 @@ TEST_CASE(
     "Sky-Watcher - seeded commands keep the reported motion consistent "
     "with the mount",
     "[skywatcher][telescope][unit][skywatcher-sequence]") {
-    alpacacore::test::run_mount_sequences({121u, 2097u, 2459u}, [] { return std::make_unique<SkyWatcherSequence>(); });
+    alpacacore::test::run_mount_sequences({121u, 2097u, 2459u, 68065950u},
+                                          [] { return std::make_unique<SkyWatcherSequence>(); });
+}
+
+TEST_CASE("Sky-Watcher - shared motion scenarios", "[skywatcher][telescope][unit][mount-scenarios]") {
+    alpacacore::test::MountScenarios::run([] { return std::make_unique<SkyWatcherSequence>(); }, {});
 }

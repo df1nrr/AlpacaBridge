@@ -17,6 +17,7 @@
 
 #include "catch2_compat.h"
 #include "fake_celestron_handset.h"
+#include "mount_scenarios.h"
 #include "mount_sequence.h"
 
 namespace {
@@ -55,7 +56,7 @@ WireMount make_mount(FakeTaskClock& clock) {
             .stops = {"M", {"P\x02\x10", 3}, {"P\x02\x11", 3}, {"P\x03\x10", 3}, {"P\x03\x11", 3}},
             .stop_reply = "#",
             .reply_timeout = 800ms,
-            .traits = {.connect_unparks = true, .keeps_stale_reply = true},
+            .traits = {.connect_unparks = true},
             .state = [fake] { return alpacacore::test::state_parked_at_pole(*fake->motion()); }};
 }
 
@@ -67,4 +68,8 @@ TEST_CASE(
     "[celestron][telescope][unit][celestron-sequence]") {
     alpacacore::test::run_mount_sequences({10u, 2097u, 2459u},
                                           [] { return std::make_unique<WireSequence>(make_mount); });
+}
+
+TEST_CASE("Celestron NexStar - shared motion scenarios", "[celestron][telescope][unit][mount-scenarios]") {
+    alpacacore::test::MountScenarios::run([] { return std::make_unique<WireSequence>(make_mount); }, {});
 }

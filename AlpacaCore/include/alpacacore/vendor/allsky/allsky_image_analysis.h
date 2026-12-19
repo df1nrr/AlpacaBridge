@@ -43,17 +43,22 @@ struct AllskyPoint {
 };
 
 struct AllskyAnalysis {
-    int stars = 0;              ///< point sources found in the circle
+    int stars = 0;                       ///< point sources found in the circle
     std::vector<AllskyPoint> positions;  ///< where they are (stars of them)
-    int width = 0;              ///< the analysed image's size, which the positions belong to
+    int width = 0;                       ///< the analysed image's size, which the positions belong to
     int height = 0;
-    double sky_median = 0.0;    ///< median sky level in the circle, 0..255 (after the 2x reduction)
-    double noise = 0.0;         ///< robust noise of the background-subtracted circle
-    double saturated = 0.0;     ///< fraction of the circle that is saturated (moon glare, daylight)
+    double sky_median = 0.0;  ///< median sky level in the circle, 0..255 (after the 2x reduction)
+    double noise = 0.0;       ///< robust noise of the background-subtracted circle
+    double saturated = 0.0;   ///< fraction of the circle that is saturated (moon glare, daylight)
 };
 
-/// Decode a JPEG to grayscale, reduced 2x by the decoder (a 2028x1520 frame becomes
-/// 1014x760). Throws AlpacaException (DriverException) for data that is not a JPEG.
+/// The largest frame decoded, in pixels (width x height), checked from the JPEG header before decoding: the analysis
+/// holds about ten bytes a pixel, so a 25 MP frame needs some 250 MB. Allsky cameras give 2 to 12 MP.
+inline constexpr long long kAllskyMaxPixels = 25'000'000;
+
+/// Decode a JPEG to grayscale and halve it (each pixel the mean of a 2x2 block: a 2028x1520 frame becomes
+/// 1014x760). Throws AlpacaException (DriverException) for data that is not a whole JPEG (no end marker: caught
+/// mid-write) and for a frame over kAllskyMaxPixels, which is refused before it is decoded.
 GrayImage decode_allsky_jpeg(const std::string& jpeg_bytes);
 
 /// Count stars: smooth (Gaussian, sigma 1 px) to drop single-pixel noise and hot pixels,
@@ -65,7 +70,8 @@ AllskyAnalysis analyse_allsky_image(const GrayImage& image, const AllskyRoi& roi
 /// The stars of @p now that are not within @p tolerance px (each axis) of a star of @p earlier: the ones that moved
 /// with the sky. A point that stays put between frames minutes apart is no star but overlay text, a logo, a frame
 /// edge or a hot pixel; a star drifts with the sky's rotation (15 degrees an hour), except close to the pole.
-int allsky_moving_stars(const std::vector<AllskyPoint>& now, const std::vector<AllskyPoint>& earlier, int tolerance = 1);
+int allsky_moving_stars(const std::vector<AllskyPoint>& now, const std::vector<AllskyPoint>& earlier,
+                        int tolerance = 1);
 
 /// How much older the frame a new one is compared with must be. Five minutes move a star 1.25 degrees at the
 /// celestial equator: several pixels on any allsky frame, so only what stands still stays on the same pixel.

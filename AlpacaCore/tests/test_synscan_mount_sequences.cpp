@@ -18,6 +18,7 @@
 
 #include "catch2_compat.h"
 #include "fake_synscan_handset.h"
+#include "mount_scenarios.h"
 #include "mount_sequence.h"
 
 namespace {
@@ -66,7 +67,7 @@ WireMount make_mount(FakeTaskClock& clock) {
             .stops = {"M", "T", {"P\x02\x10", 3}, {"P\x02\x11", 3}, {"P\x03\x10", 3}, {"P\x03\x11", 3}},
             .stop_reply = "#",
             .reply_timeout = 800ms,
-            .traits = {.connect_unparks = true, .relink_forgets_goto = true, .keeps_stale_reply = true},
+            .traits = {.connect_unparks = true},
             .state = [fake] { return mount_state(*fake->motion()); }};
 }
 
@@ -78,4 +79,9 @@ TEST_CASE(
     "[synscan][telescope][unit][synscan-sequence]") {
     alpacacore::test::run_mount_sequences({104u, 2097u, 2459u},
                                           [] { return std::make_unique<WireSequence>(make_mount); });
+}
+
+TEST_CASE("SynScan - shared motion scenarios", "[synscan][telescope][unit][mount-scenarios]") {
+    alpacacore::test::MountScenarios::run([] { return std::make_unique<WireSequence>(make_mount); },
+                                          {.skips = {}, .relink_stop_fails_connect = true});
 }

@@ -12,9 +12,9 @@
 
 // The Jackery Explorer power gauges as a read-only Switch (decision 0028) over FakeJackeryUnit / FakeJackeryBle, with
 // the poll on the fake task clock (decision 0005). Fake evidence only: no bus, no radio. Cases 3 and 4 (and part of
-// 6) of the required set come from the driver's contract_sweep.h entry; case 9 is in AlpacaHTTP/tests/test_routing.cpp.
-// The cases the Switch shares with the SafetyMonitor on one unit (one session, one query per period, one loss for
-// both) are here too.
+// 6) of the required set come from the driver's contract_sweep.h entry; case 9 is in
+// AlpacaHTTP/tests/test_routing_vendor_config_round_trips.cpp. The cases the Switch shares with the SafetyMonitor on
+// one unit (one session, one query per period, one loss for both) are here too.
 //
 // Every Rig checks at its end that the unit saw no write other than the status query and no second session (decision
 // 0028 rule 7), that every bus it opened was closed, and that no seam call is still running.
@@ -484,7 +484,7 @@ TEST_CASE("Jackery Switch Driver - a silent unit faults the readings while the m
         rig.poll();
         CHECK_FALSE(sw.get_connected());
         CHECK(alpaca_error_message([&] { (void)sw.get_switch_value(0); }, AlpacaError::NotConnected) ==
-              "Jackery link lost; set Connected false then true to reconnect");
+              "Jackery link lost; Connect again once the power station is back");
         require_alpaca_error([&] { (void)sw.get_switch_name(0); }, AlpacaError::NotConnected);
         require_alpaca_error([&] { sw.set_switch(0, true); }, AlpacaError::NotConnected);
         CHECK(sw.get_max_switch() == 6);

@@ -56,7 +56,9 @@ set(TEST_SOURCES
     test_zwo_shared_open_table.cpp
     test_state_snapshot.cpp
     test_task_clock.cpp
+    test_clock_stepper.cpp
     test_ttl_status_cache.cpp
+    test_stale_fault_loss.cpp
     test_filterwheel_slots.cpp
     test_utc_offset.cpp
     test_hold_window.cpp
@@ -362,9 +364,6 @@ endif()
 if(TARGET alpacacore_scopedome)
     list(APPEND TEST_SOURCES test_scopedome_dome.cpp test_scopedome_concurrency_stress.cpp)
 endif()
-if(TARGET alpacacore_allsky)
-    list(APPEND TEST_SOURCES test_allsky.cpp test_allsky_concurrency_stress.cpp)
-endif()
 if(TARGET alpacacore_deepskydad)
     list(APPEND TEST_SOURCES test_deepskydad_covercalibrator.cpp test_deepskydad_concurrency_stress.cpp)
 endif()
@@ -392,6 +391,9 @@ if(TARGET alpacacore_jackery)
 endif()
 if(TARGET alpacacore_conditions)
     list(APPEND TEST_SOURCES test_conditions_safetymonitor.cpp test_conditions_concurrency_stress.cpp)
+endif()
+if(TARGET alpacacore_allsky)
+    list(APPEND TEST_SOURCES test_allsky_observingconditions.cpp test_allsky_concurrency_stress.cpp)
 endif()
 if(TARGET alpacacore_svbony)
     list(APPEND TEST_SOURCES test_svbony_camera.cpp test_svbony_fake_sdk.cpp)
@@ -619,12 +621,6 @@ if(TARGET alpacacore_scopedome)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_scopedome)
     target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_SCOPEDOME)
 endif()
-if(TARGET alpacacore_allsky)
-    # test_allsky.cpp encodes its synthetic star fields with the vendored stb_image_write.h.
-    target_include_directories(alpacacore_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../external/stb)
-    target_link_libraries(alpacacore_tests PRIVATE alpacacore_allsky)
-    target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_ALLSKY)
-endif()
 if(TARGET alpacacore_openweather)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_openweather)
     target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_OPENWEATHER)
@@ -648,6 +644,13 @@ endif()
 if(TARGET alpacacore_conditions)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_conditions)
     target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_CONDITIONS)
+endif()
+if(TARGET alpacacore_allsky)
+    target_link_libraries(alpacacore_tests PRIVATE alpacacore_allsky)
+    target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_ALLSKY)
+    # The allsky cases encode their synthetic star fields with the vendored stb_image_write (test only).
+    set_source_files_properties(test_allsky_observingconditions.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../external/stb")
 endif()
 
 # Driver-level build flags the registry also keys on (same names the router

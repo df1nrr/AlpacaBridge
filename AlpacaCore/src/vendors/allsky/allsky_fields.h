@@ -27,7 +27,8 @@
 
 namespace alpacacore::catalog {
 
-inline const Field<std::string> kAllskyImageUrl{.key = "imageUrl", .default_value = ""};
+// The latest frame the camera publishes (http or https), e.g. https://example.org/allsky/image.jpg.
+inline const Field<std::string> kAllskyImageUrl{.key = "imageUrl", .default_value = "", .required = true};
 inline const Field<double> kAllskyLatitude{.key = "latitude", .default_value = 0.0, .min = -90.0, .max = 90.0};
 inline const Field<double> kAllskyLongitude{.key = "longitude", .default_value = 0.0, .min = -180.0, .max = 180.0};
 inline const Field<std::int64_t> kAllskyClearSkyStars{
@@ -42,10 +43,10 @@ inline const Field<std::int64_t> kAllskyTimeoutSeconds{
     .key = "timeoutSeconds", .default_value = 60, .min = 5, .max = 600};
 
 inline const std::vector<FieldRef>& allsky_observingconditions_fields() {
-    static const std::vector<FieldRef> fields{kAllskyImageUrl.ref(),    kAllskyLatitude.ref(),   kAllskyLongitude.ref(),
-                                              kAllskyClearSkyStars.ref(), kAllskyRoiCenterX.ref(), kAllskyRoiCenterY.ref(),
-                                              kAllskyRoiRadius.ref(),   kAllskyPollIntervalSeconds.ref(),
-                                              kAllskyTimeoutSeconds.ref()};
+    static const std::vector<FieldRef> fields{
+        kAllskyImageUrl.ref(),      kAllskyLatitude.ref(),   kAllskyLongitude.ref(), kAllskyClearSkyStars.ref(),
+        kAllskyRoiCenterX.ref(),    kAllskyRoiCenterY.ref(), kAllskyRoiRadius.ref(), kAllskyPollIntervalSeconds.ref(),
+        kAllskyTimeoutSeconds.ref()};
     return fields;
 }
 

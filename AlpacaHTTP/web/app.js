@@ -3388,8 +3388,6 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('simulator-config').style.display = 'block';
     } else if (vendor === 'scopedome') {
         document.getElementById('scopedome-config').style.display = 'block';
-    } else if (vendor === 'allsky') {
-        document.getElementById('allsky-config').style.display = 'block';
     } else if (vendor === 'ioptron') {
         document.getElementById('ioptron-config').style.display = 'block';
         updateIoptronConfigFields();
@@ -3438,6 +3436,8 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('openweather-config').style.display = 'block';
     } else if (vendor === 'conditions') {
         document.getElementById('conditions-config').style.display = 'block';
+    } else if (vendor === 'allsky') {
+        document.getElementById('allsky-config').style.display = 'block';
     } else if (vendor === 'remotealpaca') {
         document.getElementById('remotealpaca-config').style.display = 'block';
         updateRemoteAlpacaConfigFields();
@@ -5129,20 +5129,6 @@ document.getElementById('device-form').addEventListener('submit', async function
         deviceData.parkAzimuth = sdNumber('scopedomeParkAzimuth', 0);
         deviceData.azimuthTolerance = sdNumber('scopedomeAzimuthTolerance', 1);
         deviceData.shutterTimeoutSec = sdNumber('scopedomeShutterTimeout', 180);
-    } else if (deviceData.vendor === 'allsky') {
-        const asNumber = (name, fallback) => {
-            const value = readOptionalNumber(formData, name);
-            return value !== null ? value : fallback;
-        };
-        deviceData.imageUrl = (formData.get('allskyOcImageUrl') || '').trim();
-        deviceData.latitude = asNumber('allskyOcLatitude', 0);
-        deviceData.longitude = asNumber('allskyOcLongitude', 0);
-        deviceData.clearSkyStars = asNumber('allskyOcClearSkyStars', 200);
-        deviceData.roiCenterX = asNumber('allskyOcRoiCenterX', 0.47);
-        deviceData.roiCenterY = asNumber('allskyOcRoiCenterY', 0.5);
-        deviceData.roiRadius = asNumber('allskyOcRoiRadius', 0.36);
-        deviceData.pollIntervalSeconds = asNumber('allskyOcPollInterval', 60);
-        deviceData.timeoutSeconds = asNumber('allskyOcTimeout', 60);
     } else if (deviceData.vendor === 'astroasis') {
         if (!deviceData.hidPath) {
             const astroasisFocuserIndex = readOptionalNumber(formData, 'astroasisFocuserIndex');

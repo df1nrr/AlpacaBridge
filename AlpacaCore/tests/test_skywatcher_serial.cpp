@@ -1282,6 +1282,51 @@ TEST_CASE("SkyWatcher serial - an operation that hits a dead link fails NotConne
     proto.disconnect();
 }
 
+// #3673: a loss latched while an exchange holds the link leaves its close pending (see "closed by the next caller"
+// above). With no client exchange to come, the driver's status poll finishes it on its exit. The poll is paused before
+// the Connect that starts it, so no cycle that passed the pause check can latch the loss or close the link early
+// (#3768).
+TEST_CASE("SkyWatcher serial - a loss seen while an exchange holds the link is closed by the status poll",
+          "[skywatcher][serial][linkhealth]") {
+    FakeSkyWatcherSerialBoard board;
+    alpacacore::test::FakeTaskClock clock;
+    alpacacore::test::Latch held;
+    std::atomic<bool> hold_next_write{false};
+    auto write = [&](int fd, const char* buf, std::size_t n) -> std::ptrdiff_t {
+        if (hold_next_write.exchange(false)) held.block();
+        return ::write(fd, buf, n);
+    };
+    auto owned = std::make_unique<sw::SkyWatcherProtocolWrapper>(sw::SkyWatcherProtocolWrapper::SerialRead{}, write);
+    auto* proto = owned.get();
+    auto info = serial_info(board.slave_path());
+    info.response_timeout_ms = 100;
+    auto driver = sw::create_skywatcher_telescope(0, info, -37.0, 175.0, 50.0, std::move(owned), {}, clock);
+    sw::set_status_poll_paused_for_testing(*driver, true);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    board.set_muted(true);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(alpacacore::test::error_code_of([&] { (void)proto->inquire_position(1); }) != 0);
+    }
+    clock.advance(alpacacore::util::kLinkStalenessBound + 1s);
+    board.set_muted(false);
+    hold_next_write = true;
+    // jthread: a failed REQUIRE below joins it (the latch is bounded) instead of terminating the binary.
+    std::jthread in_flight([&] { (void)alpacacore::test::worker_code_of([&] { (void)proto->inquire_position(1); }); });
+    REQUIRE(held.wait_entered());
+    CHECK_FALSE(proto->link_alive());  // lost; the close waits for the exchange that holds the link
+    held.release();
+    in_flight.join();
+    REQUIRE(proto->is_connected());  // still pending: only the poll is left to finish it
+    sw::set_status_poll_paused_for_testing(*driver, false);
+    for (int i = 0; i < 300 && proto->is_connected(); ++i) {
+        clock.advance(100ms);
+        static_cast<void>(clock.wait_for_woken_settled(2s));
+    }
+    CHECK_FALSE(proto->is_connected());
+    driver->set_connected(false);
+}
+
 TEST_CASE("SkyWatcher serial - Connected=true on a stale link reconnects instead of short-circuiting",
           "[skywatcher][serial][connected]") {
     // The #445 recovery path: the adapter comes back (here under the same
@@ -1809,22 +1854,15 @@ struct DutyRig {
     DutyRig(const DutyRig&) = delete;
     DutyRig& operator=(const DutyRig&) = delete;
 
-    // One status-poll period of virtual time, then what it woke parks again.
-    void tick() {
-        clock.advance(std::chrono::milliseconds(100));
-        static_cast<void>(clock.wait_for_woken_settled(std::chrono::milliseconds(2000)));
-    }
-    // Ticks until pred() holds; false once `budget` of virtual time has passed.
+    // step_until() in status-poll periods; false once `budget` of virtual time has passed.
     bool tick_until(const std::function<bool()>& pred, std::chrono::milliseconds budget) {
-        for (auto spent = std::chrono::milliseconds(0); spent < budget; spent += std::chrono::milliseconds(100)) {
-            if (pred()) return true;
-            tick();
-        }
-        return pred();
+        return alpacacore::test::step_until(clock, pred, {.step = std::chrono::milliseconds(100), .limit = budget});
     }
     // `d` of virtual time, the stretch the case asserts the driver sent nothing in.
     void tick_for(std::chrono::milliseconds d) {
+        const auto start = clock.now();
         static_cast<void>(tick_until([] { return false; }, d));
+        REQUIRE(clock.now() - start >= d);  // step_until() gives up early when the clock does not go quiet
     }
     void mute(bool on) {
         // Quiet only while nothing can answer: on after the mute, off before the board answers again.

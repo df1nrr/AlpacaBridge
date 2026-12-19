@@ -434,6 +434,34 @@ TEST_CASE("Sky-Watcher telescope - a Park that takes the axes from a jog ends th
     rig.driver->abort_slew();
 }
 
+// A jog supersedes the MoveAxis stop body still polling its axis. Not superseded, the body polls the jogging axis to
+// its 5 s deadline and its tail then clears the jog's Slewing, which turns the next MoveAxis(axis, 0) into the at-rest
+// no-op and leaves the axis running.
+TEST_CASE("Sky-Watcher telescope - a jog ends the MoveAxis stop body still polling its axis",
+          "[skywatcher][mutation]") {
+    Rig rig;
+    WatchedBody stop;
+    sw::set_move_axis_stop_spawn_for_testing(*rig.driver, stop.spawn());
+    call_stepping(rig.clock, [&] { rig.driver->move_axis(1, 1.0); });
+    rig.mount.hold_running(2, true);  // the stop body keeps polling an axis that reads running
+    call_stepping(rig.clock, [&] { rig.driver->move_axis(1, 0.0); });
+    REQUIRE(stop.started->load() == 1);
+    REQUIRE_FALSE(stop.returned->load());
+    rig.mount.hold_running(2, false);  // from here the axis reads running only while the jog below drives it
+    call_stepping(rig.clock, [&] { rig.driver->move_axis(1, 1.0); });
+    // Past the stop body's deadline, a step at a time so each of its polls runs.
+    for (int i = 0; i < 120; ++i) {
+        rig.clock.advance(50ms);
+        static_cast<void>(rig.clock.wait_for_woken_settled(100ms));
+    }
+    CHECK(wait_until([&] { return stop.returned->load(); }, 2s));
+    CHECK(rig.mount.axis_running(2));
+    CHECK(rig.driver->get_slewing());
+    const int stops = rig.mount.frames_seen('K') + rig.mount.frames_seen('L');
+    call_stepping(rig.clock, [&] { rig.driver->move_axis(1, 0.0); });
+    CHECK(rig.mount.frames_seen('K') + rig.mount.frames_seen('L') > stops);  // a stop, not the at-rest no-op
+}
+
 TEST_CASE("Sky-Watcher telescope - a Park that supersedes a pulse clears the pulse's hold window",
           "[skywatcher][mutation]") {
     Rig rig;
@@ -511,9 +539,9 @@ TEST_CASE("Sky-Watcher telescope - a failed FindHome whose stops both fail names
     rig.mount.reject_instant_stop(2, 1);
     REQUIRE_NOTHROW(rig.driver->find_home());
     std::string message;
-    REQUIRE(alpacacore::test::skywatcher_clock::step_until(
+    REQUIRE(alpacacore::test::step_until(
         rig.clock, [&] { return alpacacore::test::error_code_of([&] { rig.driver->get_slewing(); }, &message) != 0; },
-        std::chrono::seconds(10)));
+        {.limit = std::chrono::seconds(10)}));
     INFO(message);
     CHECK(message.find("stopping after failure failed: axis 1: ") != std::string::npos);
     CHECK(message.find("; axis 2: ") != std::string::npos);
@@ -592,8 +620,8 @@ TEST_CASE("Sky-Watcher telescope - a synchronous goto from home leaves AtHome fa
     rig.mount.set_home_index_degrees(1, 2.0);
     rig.mount.set_home_index_degrees(2, 2.0);
     rig.driver->find_home();
-    REQUIRE(alpacacore::test::skywatcher_clock::step_until(
-        rig.clock, [&] { return rig.driver->get_at_home(); }, std::chrono::seconds(400)));
+    REQUIRE(alpacacore::test::step_until(rig.clock, [&] { return rig.driver->get_at_home(); },
+                                         {.limit = std::chrono::seconds(400)}));
     call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
     const double ra = std::fmod(rig.driver->get_sidereal_time() - 1.0 + 24.0, 24.0);
     std::atomic<bool> landed{false};
@@ -602,8 +630,9 @@ TEST_CASE("Sky-Watcher telescope - a synchronous goto from home leaves AtHome fa
         code = alpacacore::test::worker_code_of([&] { rig.driver->slew_to_coordinates(ra, 35.0); });
         landed = true;
     });
-    const bool done = alpacacore::test::skywatcher_clock::step_until(
-        rig.clock, [&] { return landed.load(); }, std::chrono::seconds(120));
+    CHECK(alpacacore::test::wait_for_caller(rig.clock, slewing.get_id(), [&] { return landed.load(); }));
+    const bool done =
+        alpacacore::test::step_until(rig.clock, [&] { return landed.load(); }, {.limit = std::chrono::seconds(120)});
     alpacacore::test::join_or_abort(slewing, [&] { return landed.load(); }, rig.clock, 250ms);
     REQUIRE(done);
     REQUIRE(code == 0);
@@ -663,7 +692,9 @@ AutoHomeRun run_autohome(double ra_deg, double dec_deg, int below_reads, int ski
     AutoHomeRun run;
     std::mutex m;
     Rig rig;
-    call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
+    // Called directly: from rest Tracking=true never waits on the clock, and a stepping call could step it once
+    // after RA starts, so every RA goto target lands two counts high (#3741). The clock stands still until FindHome.
+    rig.driver->set_tracking(true);
     rig.mount.set_home_index_degrees(1, ra_deg);
     rig.mount.set_home_index_degrees(2, dec_deg);
     if (start_ra != 0.0 || start_dec != 0.0) {
@@ -687,8 +718,8 @@ AutoHomeRun run_autohome(double ra_deg, double dec_deg, int below_reads, int ski
         rig.mount.answer_next('q', "=000000", below_reads, skip);
     }
     rig.driver->find_home();
-    REQUIRE(alpacacore::test::skywatcher_clock::step_until(
-        rig.clock, [&] { return rig.driver->get_at_home(); }, std::chrono::seconds(400)));
+    REQUIRE(alpacacore::test::step_until(rig.clock, [&] { return rig.driver->get_at_home(); },
+                                         {.limit = std::chrono::seconds(400)}));
     run.stream = rig.mount.motion_log();
     run.indexer_resets = rig.mount.frames_seen('W') - resets;
     run.tracking = rig.driver->get_tracking();

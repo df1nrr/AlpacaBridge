@@ -95,18 +95,10 @@ void check_six_hour_park_goto(const std::string& cmd) {
     CHECK(past_six <= resolution_hours);
 }
 
-// Steps the fake clock one `step` at a time, once the driver's task is parked
-// on it, until `pred` holds or `max_steps` steps pass. Each step waits for the
-// woken task to settle, so no step lands between two of its waits.
+// step_until() with the limit as a step count.
 bool advance_until(alpacacore::test::FakeTaskClock& clock, const std::function<bool()>& pred,
                    std::chrono::milliseconds step = std::chrono::milliseconds(250), int max_steps = 200) {
-    for (int i = 0; i < max_steps; ++i) {
-        if (pred()) return true;
-        clock.wait_for_waiters(1, std::chrono::milliseconds(100));
-        clock.advance(step);
-        clock.wait_for_woken_settled(std::chrono::seconds(2));
-    }
-    return pred();
+    return alpacacore::test::step_until(clock, pred, {.step = step, .limit = step * max_steps});
 }
 
 // Names the Park body's thread through the slew spawn seam, so a stepping loop waits for the body's own wait on the
@@ -247,8 +239,8 @@ TEST_CASE("SynScan - a garbled echo reply recovers on retry", "[synscan][telesco
         if (chunk.empty()) return "0#";
         switch (chunk[0]) {
             case 'K': {
-                const int attempt = echo_attempts->fetch_add(1);
-                if (attempt == 0) {
+                // Only the connect's own echo ('B'): a later query this fake answers too short sends another (#3710).
+                if (chunk == "KB" && echo_attempts->fetch_add(1) == 0) {
                     return "X#";  // wrong byte, first attempt only
                 }
                 return std::string(1, chunk.size() > 1 ? chunk[1] : 'K') + "#";
@@ -287,7 +279,7 @@ TEST_CASE("SynScan - a stale reply queued ahead of the echo does not fail the co
         if (chunk.empty()) return "0#";
         switch (chunk[0]) {
             case 'K':
-                echo_attempts->fetch_add(1);
+                if (chunk == "KB") echo_attempts->fetch_add(1);  // the connect's own echo, as above
                 return std::string("12AB0500,20000500#") + std::string(1, chunk.size() > 1 ? chunk[1] : 'K') + "#";
             case 'V':
                 return "042A00#";

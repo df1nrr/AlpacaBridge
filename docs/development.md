@@ -141,7 +141,7 @@ cmake --build AlpacaHTTP/build --parallel
 | `ALPACACORE_ENABLE_GEMINI` | `OFF` | Losmandy Gemini focusers |
 | `ALPACACORE_ENABLE_WEEWX` | `OFF` | WeeWX observing conditions |
 | `ALPACACORE_ENABLE_OPENWEATHER` | `OFF` | OpenWeather observing conditions (the Current Weather API) |
-| `ALPACACORE_ENABLE_ALLSKY` | `OFF` | Allsky camera cloud cover (fork add-on) |
+| `ALPACACORE_ENABLE_ALLSKY` | `OFF` | Allsky camera cloud cover: counts the stars in the image an allsky camera publishes (vendored stb_image decodes the JPEG) |
 | `ALPACACORE_ENABLE_CONDITIONS` | `OFF` | Conditions safety monitor: safety rules over the bridge's own ObservingConditions devices |
 | `ALPACACORE_ENABLE_REMOTEALPACA` | `OFF` | The `remotealpaca` proxied devices over the upstream Alpaca client (decision 0023; needs libcurl): ObservingConditions, SafetyMonitor, Rotator, FilterWheel, Switch, Telescope, Focuser, CoverCalibrator, Dome, Camera |
 | `ALPACACORE_ENABLE_ONSTEP` | `OFF` | OnStep mounts |
@@ -214,7 +214,7 @@ The build and test gates are reported `[SKIP]` in that run, because CI runs them
 
 The nightly `mount-sequences` job runs 128 fresh seeds for each mount with a sequence test
 (ZWO AM, OnStep, iOptron, Bisque, SynScan, Celestron NexStar and Sky-Watcher), even on an
-unchanged commit. PR tests keep three fixed seeds per mount. If a nightly fails, download that mount's `<vendor>-mount-sequence` artifact.
+unchanged commit. PR tests keep three or four fixed seeds per mount. If a nightly fails, download that mount's `<vendor>-mount-sequence` artifact.
 Check out the revision in `failure.json` and build with that vendor and tests enabled.
 Run the following command on arm64 from the repository root.
 
@@ -250,7 +250,8 @@ Several drivers run in shards because one job cannot hold them (#3166, #3259, #3
 #### The weekly job
 
 `.github/workflows/mutation-weekly.yml` ("Mutation testing (weekly)") runs every Saturday at 03:17 UTC,
-and on demand from the Actions tab (`workflow_dispatch`). It has one or more matrix rows per driver on an arm64 runner. Each row installs clang 18 and
+and on demand from the Actions tab (`workflow_dispatch`). At most 20 rows run at once (`max-parallel`), which leaves
+arm64 runners for pull requests and the merge queue (#3716), so a full run takes about a day. It has one or more matrix rows per driver on an arm64 runner. Each row installs clang 18 and
 Mull 0.39.1 (`mull-18`) from the Mull project's Cloudsmith
 repository, builds the row's test executable with only that driver enabled and the Mull plugin in the
 compiler, runs `mull-runner-18` over the whole binary and uploads the report as the `mull-report-<vendor>` artifact (kept
@@ -294,13 +295,18 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
   The job now fails in seconds, right after checkout and before the build, when a row's workers times `memory_max` is over the runner's
   memory less a margin set in the script, naming the row and both values (`.github/scripts/mull-memory-check.sh`, #3516).
 - Split by where the slow mutants are, not by mutant count: a mutant that hangs holds a worker for Mull's
-  timeout (ten times the warm-up run, by the trial's reading). Bisque's protocol wrapper had 13% timeouts, so it
-  shares a row only with the small files. Measure a shard's wall time on the first weekly run and move a boundary if
+  timeout (ten times the warm-up run, by the trial's reading). Bisque's protocol wrapper had 13% timeouts, so two
+  rows share it, with only the small files next to it. Measure a shard's wall time on the first weekly run and move a boundary if
   it nears 360 minutes.
-- Celestron (#3672) uses 20 rows of 16 workers at 768M per test, with libstdc++ assertions.
+- The weekly job passes `--no-mutant-output`. Mull otherwise keeps the output of each mutant in its own memory, outside
+  the cap. With `--attempt` in place of `++attempt` in the CGX driver's `stop_axes_checked()`, the tests log over 1 GB
+  in two minutes (#3716). Run a survivor by hand to read its output.
+- Celestron (#3672) uses 17 rows of 16 workers and six of 8 workers, at 768M per test, with libstdc++ assertions.
+  The six were three rows of 16 workers that lost their runner in run 49766611875, after 121 to 264 minutes. One of
+  them lost it again with 8 workers (run 49915493015), so the worker count was not the cause.
   The full arm64 binary took 559 seconds after #3638 and the new tests. Across 4,648 distinct
   mutation IDs, the measured work would take about 3,300 minutes on 16 workers, which would fill
-  about ten 360-minute rows before allowing for slower runners, so the work is split across twenty. Each row estimates the sum of its
+  about ten 360-minute rows before allowing for slower runners, so the work was split across twenty. Each of those twenty estimates the sum of its
   worker times divided by 16, adds 34% for runner differences, then allows the longest run
   to start last. A timeout costs ten clean runs (93 minutes). The largest row needs about
   300 minutes for mutations. Allow another 19 for warm-up and baseline and 10 for setup and build.
@@ -359,8 +365,10 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
   `scripts/mutation_baselines/`.
 - The Gemini power hub protocol and flat panel driver shards enable libstdc++ assertions to detect
   invalid array indices and reads of empty optionals.
-- Bisque has four rows and RemoteAlpaca six: the 2-shard trial (issue #3166) measured 598 and 1020 minutes
+- Bisque has six rows and RemoteAlpaca six: the 2-shard trial (issue #3166) measured 598 and 1020 minutes
   on a loaded x86_64 host, which divide by four and five to fit even at 1.5 times slower on the arm64 runner.
+  Bisque's rows 1 and 3 were then split into 1a, 1b, 3a and 3b: in run 49766611875 row 1 took 335 of its
+  360 minutes and row 3 was cancelled at the limit (#3716).
   RemoteAlpaca's shard 3 was then split into 3a and 3b, and ten Gemini, QHY, WandererAstro, ToupTek and
   RemoteAlpaca rows into 23, after run 47633472569 stopped them at 360 minutes (#3259). Those cuts are by mutant
   count from the 12-01 full reports; re-measure them on the next weekly run.
@@ -782,6 +790,20 @@ The Debian package is built from the `debian/` directory. It installs:
 - Configuration under `/etc/alpacabridge`
 - Systemd unit `alpacabridge.service` running as the `alpacabridge` system user
 - The software-update helper: root-owned oneshot unit `alpacabridge-update.service`, its script `/usr/libexec/alpacabridge/software-update`, and the polkit rule `/usr/share/polkit-1/rules.d/50-alpacabridge-update.rules` that lets the service user start that one unit and the two `alpacabridge-channel@stable`/`@beta` update-channel units (helper `/usr/libexec/alpacabridge/set-update-channel`; see [software-update.md](software-update.md)). `debian/rules` passes only `alpacabridge.service` to `dh_installsystemd` so the helper never gets enable/start/restart snippets.
+
+### Sanitized build for a rig session
+
+`scripts/build_deb.sh --sanitize` builds an ASan+UBSan package for a hardware session (issue #3430): version `X.Y.Z+asan`, our own code at `-O1 -g` with `-fsanitize=address,undefined` and `-fsanitize-recover=address` (without it an ASan finding ends the process whatever `halt_on_error` says), the binary unstripped and no dbgsym package. The vendor SDKs and the bundled libgphoto2 are not instrumented. The package also installs the drop-in `/usr/lib/systemd/system/alpacabridge.service.d/asan.conf` (`debian/alpacabridge-asan.conf`), which writes the reports to `/var/log/alpacabridge/asan.<pid>` and `ubsan.<pid>` and keeps the server running after a finding. The normal package does not have this file. The script refuses `--sanitize` under GitHub Actions, so a sanitized `.deb` is never published; `scripts/test_build_deb.sh` (a `static-checks` step) checks that refusal.
+
+1. Build on an arm64 Debian 13 host: `scripts/build_deb.sh --sanitize`. Record the commit SHA and the md5 of the binary: `dpkg-deb --fsys-tarfile ../alpacabridge_<VERSION>+asan_arm64.deb | tar -xO ./usr/bin/alpacabridge | md5sum`.
+2. Check that the rig kernel can host ASan, a 48-bit address space, not 39-bit ([failure 0010](failures/0010-rpi4-asan-39-bit-va.md)): `alpacabridge --version` must print the version, not `AddressSanitizer: CHECK failed`.
+3. Install it: `sudo apt install ./alpacabridge_<VERSION>+asan_arm64.deb`, then `systemctl cat alpacabridge` lists `asan.conf` and `systemctl show alpacabridge -p Environment` shows both options.
+4. Run the session:
+   - ConformU on each attached camera, focuser and mount (ASI120, ASI533, EAFN, EQMOD, gphoto). Use a bare mount for the telescope run, as AGENTS.md requires.
+   - Unplug a camera's USB during an exposure, then plug it back in.
+   - Disconnect the mount during a slew. Stop the service during an exposure: `sudo systemctl stop alpacabridge`. A stop that ends `main` normally is also when LeakSanitizer reports.
+5. Collect the logs: `sudo tar czf asan-session.tgz /var/log/alpacabridge /var/log/AlpacaBridge` and `journalctl -u alpacabridge --since <session start> > journal.txt`. An empty `/var/log/alpacabridge` means no finding. Each distinct finding becomes its own `bug` issue with the stack trace. A leak reported only inside a closed SDK library gets a `leak:` line in `scripts/lsan_suppressions.txt`, and on the rig you add `LSAN_OPTIONS=suppressions=<path on the rig>` to the drop-in yourself (the shipped drop-in sets no `LSAN_OPTIONS`); a leak through our own code is fixed, never suppressed.
+6. Go back to the normal package: `sudo apt install --allow-downgrades ./alpacabridge_<VERSION>_arm64.deb`, or the apt release. `X.Y.Z+asan` sorts above `X.Y.Z`, so apt does not replace it by itself until a newer version is released.
 
 ## Scheduled run failures
 

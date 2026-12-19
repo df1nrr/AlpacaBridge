@@ -99,7 +99,7 @@
 #include <alpacacore/vendor/scopedome/scopedome_dome_driver.h>
 #endif
 #ifdef ALPACACORE_ENABLE_ALLSKY
-#include <alpacacore/vendor/allsky/allsky_drivers.h>
+#include <alpacacore/vendor/allsky/allsky_observingconditions_driver.h>
 #endif
 #ifdef ALPACACORE_ENABLE_JACKERY
 #include <alpacacore/vendor/jackery/jackery_config.h>
@@ -810,6 +810,20 @@ inline ContractEntry contract_entry_openweather_observingconditions() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_ALLSKY
+// No tier-1 probe reaches the camera: the placeholder URL is never requested.
+inline ContractEntry contract_entry_allsky_observingconditions() {
+    return make_entry(
+        "allsky_observingconditions", "allsky", "observingconditions", DeviceType::ObservingConditions,
+        [](int n) -> std::unique_ptr<AlpacaDriver> {
+            vendor::allsky::AllskyCameraConfig config;
+            config.image_url = "http://allsky.invalid/image.jpg";
+            return vendor::allsky::create_allsky_observingconditions(n, config);
+        },
+        kSrcAgents);
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_REMOTEALPACA
 // A proxied device (decision 0023): no tier-1 probe reaches the upstream, so the placeholder upstream is never called.
 inline ContractEntry contract_entry_remotealpaca_observingconditions() {
@@ -1213,19 +1227,6 @@ inline ContractEntry contract_entry_simulator_dome() {
 }
 #endif
 
-#ifdef ALPACACORE_ENABLE_ALLSKY
-inline ContractEntry contract_entry_allsky_observingconditions() {
-    return make_entry(
-        "allsky_observingconditions", "allsky", "observingconditions", DeviceType::ObservingConditions,
-        [](int n) -> std::unique_ptr<AlpacaDriver> {
-            vendor::allsky::AllskyCameraConfig cfg;
-            cfg.image_url = "http://allsky.invalid/image.jpg";
-            return vendor::allsky::create_allsky_observingconditions(n, cfg);
-        },
-        kSrcAgents);
-}
-#endif
-
 #ifdef ALPACACORE_ENABLE_SCOPEDOME
 inline ContractEntry contract_entry_scopedome_dome() {
     return make_entry(
@@ -1279,11 +1280,6 @@ inline ContractEntry contract_entry_scopedome_dome() {
 #define CS_SIMULATOR(X) X(simulator_dome)
 #else
 #define CS_SIMULATOR(X)
-#endif
-#ifdef ALPACACORE_ENABLE_ALLSKY
-#define CS_ALLSKY(X) X(allsky_observingconditions)
-#else
-#define CS_ALLSKY(X)
 #endif
 #ifdef ALPACACORE_ENABLE_SCOPEDOME
 #define CS_SCOPEDOME(X) X(scopedome_dome)
@@ -1341,6 +1337,11 @@ inline ContractEntry contract_entry_scopedome_dome() {
 #define CS_OPENWEATHER(X) X(openweather_observingconditions)
 #else
 #define CS_OPENWEATHER(X)
+#endif
+#ifdef ALPACACORE_ENABLE_ALLSKY
+#define CS_ALLSKY(X) X(allsky_observingconditions)
+#else
+#define CS_ALLSKY(X)
 #endif
 #ifdef ALPACACORE_ENABLE_REMOTEALPACA
 #define CS_REMOTEALPACA(X)              \
@@ -1545,6 +1546,7 @@ inline constexpr FakeRosterRow kFakeConnectableRoster[] = {
     {"remotealpaca", "covercalibrator", "fake_http_client.h"},      // the same, as a CoverCalibrator
     {"weewx", "observingconditions", "fake_http_client.h"},         // a scripted WeeWX JSON feed
     {"openweather", "observingconditions", "fake_http_client.h"},   // a scripted OpenWeather reply
+    {"allsky", "observingconditions", "fake_http_client.h"},        // a scripted camera server (HEAD, then the frame)
     {"deepskydad", "covercalibrator", "fake_deepskydad_flatpanel.h"},
     {"gemini", "focuser", "fake_gemini_focuser.h"},
     {"gemini", "covercalibrator", "fake_gemini_flatpanel.h"},       // the Pro firmware: gemini_covercalibrator_pro

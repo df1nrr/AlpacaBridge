@@ -16,6 +16,7 @@
 
 #include "catch2_compat.h"
 #include "fake_bisque_mount.h"
+#include "mount_scenarios.h"
 #include "mount_sequence.h"
 
 namespace {
@@ -43,16 +44,17 @@ WireMount make_mount(FakeTaskClock& clock) {
             .poll_reads = {"GetRaDec"},
             .stops = {"Abort()", "DoCommand(10,"},
             .stop_reply = "|No error. Error = 0.OK#",
-            .reply_timeout = 800ms,
-            // IsSlewComplete says nothing about a MoveAxis, so the driver does
-            // not check DoCommand(10) (#3701).
-            .traits = {.checks_jog_stop = false, .at_park_raises_stop_error = true, .park_keeps_jog = true}};
+            .reply_timeout = 800ms};
 }
 
 }  // namespace
 
 TEST_CASE("Bisque - seeded commands keep the reported motion consistent with the mount",
           "[bisque][telescope][unit][bisque-sequence]") {
-    alpacacore::test::run_mount_sequences({10u, 2097u, 2459u},
+    alpacacore::test::run_mount_sequences({10u, 2097u, 2459u, 68065951u},
                                           [] { return std::make_unique<WireSequence>(make_mount); });
+}
+
+TEST_CASE("Bisque - shared motion scenarios", "[bisque][telescope][unit][mount-scenarios]") {
+    alpacacore::test::MountScenarios::run([] { return std::make_unique<WireSequence>(make_mount); }, {});
 }

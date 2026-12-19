@@ -30,6 +30,7 @@ option(ALPACACORE_ENABLE_SKYWATCHER "Enable SkyWatcher motor controller vendor s
 option(ALPACACORE_ENABLE_ONSTEP "Enable OnStep vendor support" OFF)
 option(ALPACACORE_ENABLE_WEEWX "Enable WeeWX vendor support" OFF)
 option(ALPACACORE_ENABLE_OPENWEATHER "Enable OpenWeather vendor support" OFF)
+option(ALPACACORE_ENABLE_ALLSKY "Enable the allsky camera cloud cover (ObservingConditions from a published JPEG)" OFF)
 option(ALPACACORE_ENABLE_REMOTEALPACA "Enable the remotealpaca upstream Alpaca client (decision 0023)" OFF)
 option(ALPACACORE_ENABLE_GEMINI "Enable Gemini vendor support (focuser, flat panel)" OFF)
 option(ALPACACORE_ENABLE_SVBONY "Enable SVBONY vendor support" OFF)
@@ -56,7 +57,6 @@ option(ALPACACORE_ENABLE_ASTROASIS "Enable Astroasis Oasis Focuser vendor suppor
 option(ALPACACORE_ENABLE_DEEPSKYDAD "Enable Deep Sky Dad flat panel (CoverCalibrator) vendor support" OFF)
 option(ALPACACORE_ENABLE_SIMULATOR "Enable simulated devices (Dome simulator)" OFF)
 option(ALPACACORE_ENABLE_SCOPEDOME "Enable ScopeDome USB Card 2.1 dome support" OFF)
-option(ALPACACORE_ENABLE_ALLSKY "Enable allsky camera cloud cover" OFF)
 option(ALPACACORE_ENABLE_PRIMALUCELAB "Enable PrimaLuceLab ESATTO / SESTO SENSO 3 focuser and ARCO rotator support" OFF)
 option(ALPACACORE_ENABLE_GPHOTO "Enable libgphoto2 DSLR/mirrorless camera vendor support" OFF)
 option(ALPACACORE_ENABLE_JACKERY "Jackery Explorer power stations over Bluetooth LE (links libsystemd)" OFF)
@@ -81,6 +81,7 @@ if(ALPACACORE_ENABLE_ALL_VENDORS)
     set(ALPACACORE_ENABLE_ONSTEP ON)
     set(ALPACACORE_ENABLE_WEEWX ON)
     set(ALPACACORE_ENABLE_OPENWEATHER ON)
+    set(ALPACACORE_ENABLE_ALLSKY ON)
     set(ALPACACORE_ENABLE_REMOTEALPACA ON)
     set(ALPACACORE_ENABLE_GEMINI ON)
     set(ALPACACORE_ENABLE_SVBONY ON)
@@ -95,7 +96,6 @@ if(ALPACACORE_ENABLE_ALL_VENDORS)
     set(ALPACACORE_ENABLE_DEEPSKYDAD ON)
     set(ALPACACORE_ENABLE_SIMULATOR ON)
     set(ALPACACORE_ENABLE_SCOPEDOME ON)
-    set(ALPACACORE_ENABLE_ALLSKY ON)
     set(ALPACACORE_ENABLE_PRIMALUCELAB ON)
     set(ALPACACORE_ENABLE_GPHOTO ON)
     set(ALPACACORE_ENABLE_JACKERY ON)
@@ -172,11 +172,11 @@ add_library(alpacacore_builtins STATIC
     src/vendors/deepskydad/deepskydad_schema.cpp
     src/vendors/simulator/simulator_schema.cpp
     src/vendors/scopedome/scopedome_schema.cpp
-    src/vendors/allsky/allsky_schema.cpp
     src/vendors/primalucelab/primalucelab_schema.cpp
     src/vendors/skywatcher/skywatcher_schema.cpp
     src/vendors/weewx/weewx_schema.cpp
     src/vendors/openweather/openweather_schema.cpp
+    src/vendors/allsky/allsky_schema.cpp
     src/vendors/remotealpaca/remotealpaca_schema.cpp
     src/vendors/svbony/svbony_schema.cpp
     src/vendors/gphoto/gphoto_schema.cpp
@@ -276,6 +276,15 @@ if(ALPACACORE_ENABLE_OPENWEATHER)
     if(TARGET alpacacore_openweather)
         target_link_libraries(alpacacore_builtins PRIVATE alpacacore_openweather)
         target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_OPENWEATHER)
+    endif()
+endif()
+
+# Allsky camera cloud cover from the camera's published JPEG (issue #3761).
+if(ALPACACORE_ENABLE_ALLSKY)
+    add_subdirectory(src/vendors/allsky)
+    if(TARGET alpacacore_allsky)
+        target_link_libraries(alpacacore_builtins PRIVATE alpacacore_allsky)
+        target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_ALLSKY)
     endif()
 endif()
 
@@ -448,15 +457,6 @@ if(ALPACACORE_ENABLE_SCOPEDOME)
     endif()
 endif()
 
-if(ALPACACORE_ENABLE_ALLSKY)
-    add_subdirectory(src/vendors/allsky)
-    if(TARGET alpacacore_allsky)
-        target_link_libraries(alpacacore_builtins PRIVATE alpacacore_allsky)
-        # register_builtin_factories() guards its allsky factory behind this macro.
-        target_compile_definitions(alpacacore_builtins PRIVATE ALPACACORE_ENABLE_ALLSKY)
-    endif()
-endif()
-
 # Custom target to clean everything including CMake cache
 # Usage: cmake --build . --target alpacacore-clean-all
 # Note: Named with project prefix to avoid conflicts when used as subdirectory
@@ -583,6 +583,14 @@ if(ALPACACORE_ENABLE_OPENWEATHER AND TARGET alpacacore_openweather)
         RUNTIME DESTINATION bin
     )
 endif()
+if(ALPACACORE_ENABLE_ALLSKY AND TARGET alpacacore_allsky)
+    install(TARGETS alpacacore_allsky
+        EXPORT AlpacaCoreTargets
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib
+        RUNTIME DESTINATION bin
+    )
+endif()
 
 if(ALPACACORE_ENABLE_REMOTEALPACA AND TARGET alpacacore_remotealpaca)
     install(TARGETS alpacacore_remotealpaca
@@ -665,14 +673,6 @@ if(ALPACACORE_ENABLE_SIMULATOR AND TARGET alpacacore_simulator)
 endif()
 if(ALPACACORE_ENABLE_SCOPEDOME AND TARGET alpacacore_scopedome)
     install(TARGETS alpacacore_scopedome
-        EXPORT AlpacaCoreTargets
-        LIBRARY DESTINATION lib
-        ARCHIVE DESTINATION lib
-        RUNTIME DESTINATION bin
-    )
-endif()
-if(ALPACACORE_ENABLE_ALLSKY AND TARGET alpacacore_allsky)
-    install(TARGETS alpacacore_allsky
         EXPORT AlpacaCoreTargets
         LIBRARY DESTINATION lib
         ARCHIVE DESTINATION lib

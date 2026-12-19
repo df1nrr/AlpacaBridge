@@ -3,6 +3,8 @@ paths:
   - "AlpacaCore/src/vendors/allsky/**"
   - "AlpacaCore/include/alpacacore/vendor/allsky/**"
   - "AlpacaCore/tests/*allsky*"
+  - "AlpacaCore/fuzz/fuzz_allsky_image.cpp"
+  - "AlpacaCore/external/stb/**"
 ---
 
 Before working on these files, read `.github/instructions/allsky.instructions.md` in full.

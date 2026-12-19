@@ -10,9 +10,13 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
-// The allsky factory, compiled only under ALPACACORE_ENABLE_ALLSKY.
+// The allsky factory, compiled only under ALPACACORE_ENABLE_ALLSKY. The ranges are the schema's: normalize() has
+// refused an API config out of range, and turned a persisted one into the default, before create runs.
 
-#include <alpacacore/vendor/allsky/allsky_drivers.h>
+#include <alpacacore/util/error_handling.h>
+#include <alpacacore/vendor/allsky/allsky_observingconditions_driver.h>
+
+#include <chrono>
 
 #include "../../catalog/builtin_descriptors.h"
 #include "allsky_fields.h"
@@ -24,6 +28,9 @@ namespace {
 vendor::allsky::AllskyCameraConfig camera_config(const DeviceConfig& config) {
     vendor::allsky::AllskyCameraConfig cfg;
     cfg.image_url = config.get(kAllskyImageUrl);
+    if (cfg.image_url.empty()) {
+        throw AlpacaException("Allsky observing conditions requires imageUrl", AlpacaError::InvalidValue);
+    }
     cfg.latitude = config.get(kAllskyLatitude);
     cfg.longitude = config.get(kAllskyLongitude);
     cfg.clear_sky_stars = static_cast<int>(config.get(kAllskyClearSkyStars));

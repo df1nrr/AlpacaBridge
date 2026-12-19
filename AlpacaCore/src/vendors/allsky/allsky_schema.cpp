@@ -25,7 +25,6 @@ void register_allsky_schema(DeviceCatalog& catalog) {
     camera.build_option = "ALPACACORE_ENABLE_ALLSKY";
     camera.fields = allsky_observingconditions_fields();
     catalog.add(std::move(camera));
-
 }
 
 }  // namespace alpacacore::catalog
