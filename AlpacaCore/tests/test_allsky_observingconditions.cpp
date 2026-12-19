@@ -396,6 +396,12 @@ TEST_CASE("Allsky ObservingConditions Driver - no CloudCover before the first fr
     rig.poll(std::chrono::seconds(60));
     CHECK(rig.driver->get_cloud_cover() == 100.0);
     CHECK(rig.driver->get_sensor_description("CloudCover").find("120 stars") != std::string::npos);
+    // A client that disconnects and reconnects keeps the star positions: the frame the Connect brings compares at
+    // once with one 5 minutes older, instead of waiting another 5 minutes.
+    rig.driver->set_connected(false);
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 28));
+    rig.connect();
+    CHECK(rig.driver->get_cloud_cover() <= 10.0);
     rig.driver->set_connected(false);
 }
 

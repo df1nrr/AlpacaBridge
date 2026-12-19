@@ -371,9 +371,12 @@ private:
                std::chrono::duration_cast<std::chrono::system_clock::duration>(clock_.now() - task_at_connect_);
     }
 
+    // The held reading and its validators go; the star positions stay. A client that disconnects and reconnects
+    // every few minutes (OpenAstroAra does) would otherwise never keep a frame 5 minutes older to compare with.
+    // Each frame keeps its task-clock time, so the compare still needs one at least 5 minutes older, and the 2-hour
+    // limit drops the old ones on the next frame.
     void clear_frames_locked() {
         reading_.reset();
-        history_.clear();
         etag_.clear();
         last_modified_.clear();
     }
