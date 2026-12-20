@@ -71,7 +71,7 @@ public:
     ~SilentMotorRotator() { sever_link(); }
     std::string slave_path() const { return pty_.slave_path(); }
     int keepalive_fd() const { return pty_.keepalive_fd(); }
-    /// Pull the cable (idempotent): stop the worker, then close both pty ends, so the driver's writes fail with
+    /// Pull the cable (idempotent): stop the worker, then close the pty master, so the driver's writes fail with
     /// EIO and its reads return 0 at once from here on. slave_path() is empty afterwards.
     void sever_link() {
         stop_ = true;
@@ -1056,6 +1056,37 @@ TEST_CASE("WandererAstro Rotator Protocol Wrapper - a loss log that throws reads
     CHECK_FALSE(wrapper.link_alive());
     CHECK_FALSE(alpacacore::util::is_serial_port_in_use(port));
     CHECK(throws.load() == 1);
+    wrapper.disconnect();
+}
+
+// Issue #3808: a loss already released, and the next read goes to release it again: it is held before it tries
+// io_mutex_, while a Disconnect and a Connect to another rotator run. Its re-check under the lock finds the new
+// session's latch clear.
+// Falsified by: AlpacaCore/src/vendors/wandererastro/wandererastro_rotator_protocol_wrapper.cpp:618
+// release_lost_port() re-checking `link_lost_.load()` as true (the old loss closes the new rotator's port)
+TEST_CASE("WandererAstro Rotator Protocol Wrapper - a lost link released before a reconnect never closes the new port",
+          "[wandererastro][rotator][serial][unit][link-lost][issue3808]") {
+    alpacacore::test::FakeTaskClock clock;  // outlives the wrapper
+    SilentMotorRotator pulled;
+    SilentMotorRotator next;
+    alpacacore::vendor::wandererastro::WandererRotatorProtocolWrapper wrapper(clock);
+    alpacacore::vendor::wandererastro::RotatorConnectionConfig config;
+    config.serial_port = pulled.slave_path();
+    REQUIRE(wrapper.connect(config) == "WandererRotatorMini");
+    const std::string pulled_port = pulled.slave_path();  // emptied by the cut
+    pulled.sever_link();
+    REQUIRE(alpacacore::test::wait_until([&] { return !wrapper.link_alive(); }, std::chrono::seconds(2)));
+    REQUIRE_FALSE(alpacacore::util::is_serial_port_in_use(pulled_port));  // released by that read
+
+    config.serial_port = next.slave_path();
+    REQUIRE(alpacacore::test::hold_in_link_loss_gap([&] { (void)wrapper.link_alive(); },
+                                                    [&] {
+                                                        wrapper.disconnect();
+                                                        (void)wrapper.connect(config);
+                                                    }));
+    CHECK(alpacacore::util::is_serial_port_in_use(next.slave_path()));
+    CHECK(wrapper.is_connected());
+    CHECK(wrapper.link_alive());
     wrapper.disconnect();
 }
 

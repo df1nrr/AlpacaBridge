@@ -646,7 +646,7 @@ TEST_CASE("Vendor Camera - State Machine Contracts", "[vendor][camera][unit]") {
     auto driver = create_vendor_camera(0, 0);
 
     require_alpaca_error([&] { (void)driver->get_camera_state(); }, alpacacore::AlpacaError::NotConnected);
-    REQUIRE(driver->get_is_pulse_guiding() == false);
+    require_alpaca_error([&] { (void)driver->get_is_pulse_guiding(); }, alpacacore::AlpacaError::NotConnected);
     REQUIRE(driver->get_can_abort_exposure() == true);
     REQUIRE(driver->get_can_stop_exposure() == true);
 }
@@ -660,7 +660,7 @@ Most ConformU checks can be replicated without hardware. The key is knowing whic
 - All error codes (NotConnected, InvalidValue, NotImplemented)
 - Capability flags (CanSlew, CanAbortExposure, etc.)
 - Device metadata (Name, Description, InterfaceVersion)
-- State machine initial state (Idle, not moving, not guiding)
+- State machine initial state once connected (Idle, not moving, not guiding)
 - Unsupported action/method error codes
 
 **Testable without hardware (telescope-specific):**
@@ -686,7 +686,7 @@ Most ConformU checks can be replicated without hardware. The key is knowing whic
 - `CameraState` and `PercentCompleted` throw `NotConnected` while disconnected, and `CameraState` is `Idle` when connected before the first exposure
 - `get_percent_completed_checked()` raises `InvalidOperation` unless `CameraState` is `Exposing` (the shared rule is tested once in `test_device_state.cpp`); add a per-driver case that the camera leaves `Exposing` after a completed and a failed exposure
 - `CoolerOn` and `CoolerPower` raise `PropertyNotImplemented` on a camera without a cooler
-- `IsPulseGuiding` is false when idle
+- `IsPulseGuiding` throws `NotConnected` while disconnected and is false when connected and idle (#3831)
 - `ImageReady` is false before any exposure (or throws NotConnected)
 - `CanAbortExposure` and `CanStopExposure` are reportable
 
@@ -779,7 +779,7 @@ Each newer version opens one issue, "Update <name> <current> -> <latest>" (`depe
 
 ## Actions cache pruning
 
-The compiler caches in `ci.yml` and `nightly-build.yml`, and CodeQL's overlay database, are saved under a key that ends in the commit SHA and restored by prefix, which picks the newest cache with that prefix. Only that newest cache can ever be restored, so `.github/workflows/cache-prune.yml` runs after each CI, Nightly Build and CodeQL run on `main` and deletes every cache that a newer one with the same ref and key prefix has superseded (`scripts/prune_actions_caches.py`, issue #1350). Without it every push added about 2 GB, the repository passed GitHub's 10 GB cache limit and GitHub evicted caches still in use. The prefix is the key up to its 40-hex commit SHA, so each job's prefix is pruned on its own, even one that begins another job's prefix; a key without a commit SHA (the cppcheck build) is never deleted. To see what a run would delete: `python3 scripts/prune_actions_caches.py --repo open-astro/AlpacaBridge --dry-run`.
+The compiler caches in `ci.yml` and `nightly-build.yml`, and CodeQL's overlay database, are saved under a key that ends in the commit SHA and restored by prefix, which picks the newest cache with that prefix. Only that newest cache can ever be restored, so `.github/workflows/cache-prune.yml` runs after each CI, Nightly Build and CodeQL run on `main` and `stable/**` and deletes every cache that a newer one with the same ref and key prefix has superseded (`scripts/prune_actions_caches.py`, issue #1350). Without it every push added about 2 GB, the repository passed GitHub's 10 GB cache limit and GitHub evicted caches still in use. The prefix is the key up to its 40-hex commit SHA, so each job's prefix is pruned on its own, even one that begins another job's prefix; a key without a commit SHA (the cppcheck build) is never deleted. The pruning keeps one set for each branch, so each set must also stay small: before a job saves its compiler cache, `ccache --evict-older-than 7200s` drops the entries that the build did not use. One set of `ci.yml` caches is then about 1.5 GB. Without that step it grew to 5.6 GB, the sets of `main` and `stable/7.0` did not fit together, and `main` lost its caches (issue #3827). To see what a run would delete: `python3 scripts/prune_actions_caches.py --repo open-astro/AlpacaBridge --dry-run`.
 
 ## Packaging
 

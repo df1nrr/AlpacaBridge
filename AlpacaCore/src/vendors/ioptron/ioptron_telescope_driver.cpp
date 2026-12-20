@@ -189,19 +189,7 @@ private:
             if (tl_state_poll_driver == &driver_) {
                 driver_.throw_if_poll_stopped();
             }
-            // Decision 0009 rule 3: the exchange that finds the link lost stamps it, once, on the task clock. A leaf
-            // lock only, after the exchange returned or threw. Not while a Connect is still publishing: that
-            // connect fails with NotConnected and the link was never Connected.
-            struct LossStamp {
-                const iOptronTelescopeDriver& driver;
-                const iOptronProtocolWrapper& wrapper;
-                const bool was_alive;
-                ~LossStamp() {
-                    if (was_alive && !wrapper.link_alive() && driver.published_connected_.load()) {
-                        driver.link_lost_at_.note(driver.clock_.now());
-                    }
-                }
-            } loss_stamp{driver_, wrapper, wrapper.link_alive()};
+            const LossStamp loss_stamp{driver_, wrapper, wrapper.link_alive()};
             return gate.exchange([&]() -> decltype(auto) { return f(wrapper); });
         }
 
@@ -329,6 +317,20 @@ private:
         }
 
     private:
+        // Decision 0009 rule 3: the exchange that finds the link lost stamps it, once, on the task clock. A leaf
+        // lock only, after the exchange returned or threw. Not while a Connect is still publishing: that
+        // connect fails with NotConnected and the link was never Connected.
+        struct LossStamp {
+            const iOptronTelescopeDriver& driver;
+            const iOptronProtocolWrapper& wrapper;
+            const bool was_alive;
+            ~LossStamp() {
+                if (was_alive && !wrapper.link_alive() && driver.published_connected_.load()) {
+                    driver.link_lost_at_.note(driver.clock_.now());
+                }
+            }
+        };
+
         const iOptronTelescopeDriver& driver_;
     };
 
@@ -3249,7 +3251,7 @@ private:
     // NotConnected.
     void refresh_goto_deadline_locked(double phys_ra, double phys_dec, bool async) {
         if (!max_slew_deg_per_sec_) return;
-        const std::optional<double> speed = read_max_slew_speed_locked("before a GOTO");
+        const std::optional<double> speed = read_max_slew_speed_locked(/*on_connect=*/false);
         throw_if_link_lost();
         if (speed) max_slew_deg_per_sec_ = speed;
         const std::chrono::nanoseconds budget =
@@ -3266,14 +3268,15 @@ private:
     // on firmware that reports one as slewing, open-astro#843) or 4 (a meridian flip) would make the read after an
     // unanswered :MS1# look like confirmation, so it is recorded here. A pulse that reads 3 (the HAE29C, #2186)
     // confirms nothing either way. A failed read counts as moving: it confirms nothing, so an unanswered GOTO after
-    // it is stopped. A lost link throws NotConnected.
+    // it is stopped. Its line is INFO: a client can repeat the GOTO (decision 0007 rule 9, #3806), and a GOTO it left
+    // unconfirmed says so itself. A lost link throws NotConnected.
     bool mount_moving_before_goto_locked() const {
         try {
             const MountStatus status = wire().get_status();
             return status.system_status == 2 || status.system_status == 4;
         } catch (const std::exception& e) {
             throw_if_link_lost();
-            ALPACA_LOG_WARN("iOptron", std::string("Status read before a GOTO failed, so a GOTO without a clear :MS1# "
+            ALPACA_LOG_INFO("iOptron", std::string("Status read before a GOTO failed, so a GOTO without a clear :MS1# "
                                                    "reply will not be confirmed and the mount will be sent a stop: ") +
                                            e.what());
             return true;
@@ -3645,6 +3648,7 @@ private:
     // motion unbounded. A start the slot refuses is logged and leaves the router's client-silence watchdog as the
     // bound. The MoveAxis cap is not here: it is util::MoveAxisCap (move_axis_cap_).
     void start_motion_bound_watchdog() {
+        if (motion_bound_watchdog_before_start_hook_) motion_bound_watchdog_before_start_hook_();
         try {
             motion_bound_watchdog_.start([this](util::OperationContext& ctx) {
                 run_motion_bound_watchdog(ctx);
@@ -4180,7 +4184,8 @@ private:
 
     // Issue #2766: the mount's altitude limit, read at connect and kept; the driver never writes it (:SAL). A failed
     // :GAL# leaves the limit "not verified": GOTOs and MoveAxis read it again (#3774) and fail closed without it. A
-    // failure at `on_connect` is a WARN; a command's is INFO, since a client can repeat it (decision 0007 rule 9).
+    // failure at `on_connect` is a WARN and a low limit an ERROR; a command's are INFO, since a client can send it
+    // (decision 0007 rule 9, #3806) and the refused command returns the error.
     void read_altitude_limit_locked(bool on_connect) {
         const Wire protocol = wire();
         try {
@@ -4202,9 +4207,10 @@ private:
         altitude_limit_warning_ = kNoLimitWarning;
         if (*altitude_limit_deg_ <= kLowAltitudeLimitDeg) {
             altitude_limit_warning_ = *altitude_limit_deg_;
-            ALPACA_LOG_ERROR("iOptron", low_altitude_limit_text(*altitude_limit_deg_) +
-                                            (accept_low_altitude_limit_.load() ? " (accepted by the device setting)"
-                                                                               : "; GOTOs are refused"));
+            alpacacore::logging::log(
+                on_connect ? alpacacore::logging::LogLevel::Error : alpacacore::logging::LogLevel::Info, "iOptron",
+                low_altitude_limit_text(*altitude_limit_deg_) +
+                    (accept_low_altitude_limit_.load() ? " (accepted by the device setting)" : "; GOTOs are refused"));
         }
     }
 
@@ -4227,24 +4233,29 @@ private:
         } catch (const std::exception& e) {
             ALPACA_LOG_WARN("iOptron", std::string("Meridian treatment (:GMT#) unavailable on connect: ") + e.what());
         }
-        max_slew_deg_per_sec_ = read_max_slew_speed_locked("on connect");
+        max_slew_deg_per_sec_ = read_max_slew_speed_locked(/*on_connect=*/true);
     }
 
     // Issue #2769: the hand controller can lower the maximum slewing speed; the GOTO deadline uses it. :GSR# answers 7
     // (256x), 8 (512x) or 9 (the maximum), the :SRn# steps of the AxisRates table. The model-dependent maximum is taken
     // as the table's 6 degree/s: the slowest documented one, 900x (CEM70, 3.76 degree/s), stays inside the deadline's
-    // factor 2. Read only; the driver never sends :MSRn#. Empty when the read failed or the reply is not one of these.
-    std::optional<double> read_max_slew_speed_locked(const char* when) const {
+    // factor 2. Read only; the driver never sends :MSRn#. Empty when the read failed or the reply is not one of these:
+    // a WARN at `on_connect`, INFO before a GOTO, which a client can repeat (decision 0007 rule 9, #3806).
+    std::optional<double> read_max_slew_speed_locked(bool on_connect) const {
+        const char* const when = on_connect ? "on connect" : "before a GOTO";
+        const auto level = on_connect ? alpacacore::logging::LogLevel::Warn : alpacacore::logging::LogLevel::Info;
         try {
             const std::string speed = wire().send_command(":GSR");
             if (speed == "7" || speed == "8" || speed == "9") {
                 return axis_rate_steps_deg_per_sec()[static_cast<std::size_t>(speed[0] - '1')];
             }
-            ALPACA_LOG_WARN("iOptron", std::string("Maximum slewing speed (:GSR#) reply ") + when +
-                                           " not understood; the GOTO deadline is 300 s");
+            alpacacore::logging::log(level, "iOptron",
+                                     std::string("Maximum slewing speed (:GSR#) reply ") + when +
+                                         " not understood; the GOTO deadline is 300 s");
         } catch (const std::exception& e) {
-            ALPACA_LOG_WARN("iOptron", std::string("Maximum slewing speed (:GSR#) unavailable ") + when +
-                                           "; the GOTO deadline is 300 s: " + e.what());
+            alpacacore::logging::log(level, "iOptron",
+                                     std::string("Maximum slewing speed (:GSR#) unavailable ") + when +
+                                         "; the GOTO deadline is 300 s: " + e.what());
         }
         return std::nullopt;
     }
@@ -4835,6 +4846,11 @@ public:
         motion_bound_watchdog_.set_spawn_for_testing(std::move(spawn));
     }
     bool motion_bound_watchdog_running_for_testing() const { return motion_bound_watchdog_.running(); }
+    void set_motion_bound_watchdog_before_start_hook_for_testing(std::function<void()> hook) {
+        motion_bound_watchdog_before_start_hook_ = std::move(hook);
+    }
+    bool slew_dispatch_live_for_testing() const { return slew_.live(); }
+    bool state_poll_stopping_for_testing() const { return poll_stop_.load(); }
     void set_jog_floor_check_hook_for_testing(std::function<void()> hook) { jog_floor_check_hook_ = std::move(hook); }
     void set_move_axis_cap_spawn_for_testing(const std::function<std::thread(std::function<void()>)>& spawn) {
         move_axis_cap_.set_spawn_for_testing(spawn);
@@ -5075,6 +5091,7 @@ private:
     mutable std::array<JogFloor, 2> jog_floor_{};
     mutable std::array<int, 2> jog_floor_stopped_{};  // #2967: per axis, the direction the floor stopped, or 0
     std::function<void()> jog_floor_check_hook_;  // test seam; set before the jog starts
+    std::function<void()> motion_bound_watchdog_before_start_hook_;
 
     mutable bool dec_guide_calibration_attempted_ = false;
     mutable bool dec_guide_calibrated_ = false;
@@ -5495,6 +5512,22 @@ void set_move_axis_cap_spawn_for_testing(TelescopeDriver& driver,
     if (auto* ioptron = dynamic_cast<iOptronTelescopeDriver*>(&driver)) {
         ioptron->set_move_axis_cap_spawn_for_testing(std::move(spawn));
     }
+}
+
+void set_motion_bound_watchdog_before_start_hook_for_testing(TelescopeDriver& driver, std::function<void()> hook) {
+    if (auto* ioptron = dynamic_cast<iOptronTelescopeDriver*>(&driver)) {
+        ioptron->set_motion_bound_watchdog_before_start_hook_for_testing(std::move(hook));
+    }
+}
+
+bool slew_dispatch_live_for_testing(TelescopeDriver& driver) {
+    const auto* ioptron = dynamic_cast<iOptronTelescopeDriver*>(&driver);
+    return ioptron != nullptr && ioptron->slew_dispatch_live_for_testing();
+}
+
+bool state_poll_stopping_for_testing(TelescopeDriver& driver) {
+    const auto* ioptron = dynamic_cast<iOptronTelescopeDriver*>(&driver);
+    return ioptron != nullptr && ioptron->state_poll_stopping_for_testing();
 }
 
 bool motion_bound_watchdog_running_for_testing(TelescopeDriver& driver) {

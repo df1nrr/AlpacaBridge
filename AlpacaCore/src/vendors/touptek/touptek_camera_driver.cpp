@@ -764,7 +764,7 @@ public:
     }
 
     bool get_is_pulse_guiding() const override {
-        if (!link_.is_open()) return false;
+        ensure_connected();
         if (!pulse_guiding_.load()) return false;
         try {
             auto& sdk = sdk_;
@@ -1523,7 +1523,10 @@ public:
                 if (dirty_format && !format_applied) format_dirty_ = true;
                 if (dirty_roi && !roi_applied) roi_dirty_ = true;
             }
-            if (published) return;
+            if (published) {
+                if (frame_published_hook_) frame_published_hook_();  // test seam: the body returns after the frame
+                return;
+            }
             const bool stopped_by_driver = stop_own_stream();
             if (!failure) return;
             if (stopped_by_driver || cancelled()) {
@@ -1603,6 +1606,8 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         disconnect_gap_hook_ = std::move(hook);
     }
+
+    void set_frame_published_hook_for_testing(std::function<void()> hook) { frame_published_hook_ = std::move(hook); }
 
     void set_pulse_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
         pulse_slot_.set_spawn_for_testing(std::move(spawn));
@@ -1684,6 +1689,7 @@ private:
     // disconnecting thread after closing_ is set and before disconnect_and_join(),
     // with no driver lock held; empty in production.
     std::function<void()> disconnect_gap_hook_;
+    std::function<void()> frame_published_hook_;  // set by a test before any exposure; empty in production
 
     // Thermal cache fed by thermal_poll_loop (all guarded by mutex_).
     static constexpr std::chrono::milliseconds kThermalPollInterval{1000};
@@ -1960,7 +1966,6 @@ private:
         start_y_ = 0;
         format_dirty_ = true;
         roi_dirty_ = true;
-        session_.discard_image();
     }
 
     // width/height (or sx/sy) of std::nullopt means "leave that axis unchanged",
@@ -1982,7 +1987,6 @@ private:
         num_x_ = width;
         num_y_ = height;
         roi_dirty_ = true;
-        session_.discard_image();
     }
 
     // NOTE: the ROI origin snaps DOWN to an even sensor-coordinate boundary at
@@ -2063,6 +2067,12 @@ std::unique_ptr<CameraDriver> create_toupcam_family_camera(int device_number, in
 void set_disconnect_gap_hook_for_testing(CameraDriver& driver, std::function<void()> hook) {
     if (auto* camera = dynamic_cast<ToupTekCameraDriver*>(&driver)) {
         camera->set_disconnect_gap_hook_for_testing(std::move(hook));
+    }
+}
+
+void set_frame_published_hook_for_testing(CameraDriver& driver, std::function<void()> hook) {
+    if (auto* camera = dynamic_cast<ToupTekCameraDriver*>(&driver)) {
+        camera->set_frame_published_hook_for_testing(std::move(hook));
     }
 }
 

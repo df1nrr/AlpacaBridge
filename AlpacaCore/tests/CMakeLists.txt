@@ -80,6 +80,7 @@ set(TEST_SOURCES
     test_capture_session.cpp
     test_connection_resolver.cpp
     test_serial_by_id_scan.cpp
+    first_use_registries.cpp
     test_serial_link.cpp
     test_serial_read.cpp
     test_serial_scan.cpp
@@ -675,7 +676,9 @@ if(TARGET alpacacore_svbony)
 endif()
 # Include Catch2's test discovery module
 include(${Catch2_DIR}/Catch.cmake)
-catch_discover_tests(alpacacore_tests)
+# The [stress] cases get the ctest label `stress`, so run_all_tests.sh can run them apart from the rest (#3371).
+catch_discover_tests(alpacacore_tests TEST_SPEC "~[stress]")
+catch_discover_tests(alpacacore_tests TEST_SPEC "[stress]" PROPERTIES LABELS stress)
 
 if(TARGET alpacacore_ioptron)
     add_executable(alpacacore_iguider_v4l2_tests
@@ -695,7 +698,7 @@ if(TARGET alpacacore_primalucelab)
     add_executable(alpacacore_primalucelab_tests
         test_primalucelab_focuser.cpp test_primalucelab_rotator.cpp test_primalucelab_link.cpp
         test_primalucelab_json.cpp test_primalucelab_ecco.cpp test_primalucelab_alto.cpp
-        test_primalucelab_giotto.cpp test_primalucelab_units.cpp)
+        test_primalucelab_giotto.cpp test_primalucelab_units.cpp first_use_registries.cpp)
     target_link_libraries(alpacacore_primalucelab_tests PRIVATE alpacacore alpacacore_primalucelab
         ${CATCH2_MAIN_TARGET})
     target_compile_definitions(alpacacore_primalucelab_tests PRIVATE ALPACACORE_ENABLE_PRIMALUCELAB)

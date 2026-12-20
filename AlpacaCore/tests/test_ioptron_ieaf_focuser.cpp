@@ -566,6 +566,36 @@ TEST_CASE("iEAF Link - an idle pull reads Connected false before any command",
     CHECK(driver->get_link_fault().empty());
 }
 
+// Issue #3808: a Connected read that found the pull is held between the wrapper's verdict and the stamp, while the
+// client disconnects and connects the replugged focuser. Its re-check under firmware_mutex_ finds the new link up and
+// stamps nothing: the Connect consumed the old loss, and the new session has none.
+// Falsified by: ioptron_ieaf_focuser_driver.cpp:312 link_up() re-checking `protocol_.link_loss_latched()` as true (the
+// old loss is stamped on the relinked focuser)
+TEST_CASE("iEAF Link - a pull found before a reconnect is not stamped on the relinked focuser",
+          "[ioptron][focuser][unit][fake][link-lost][issue3808]") {
+    namespace ioptron = alpacacore::vendor::ioptron;
+    alpacacore::test::FakeTaskClock clock;
+    alpacacore::test::FakeIoptronIeaf fake;
+    alpacacore::test::FakeIoptronIeaf replugged;
+    ReplugPort port(fake);
+    auto driver = ioptron::create_ieaf_focuser(0, port.path.string(), "ieaf", clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+
+    fake.unplug();
+    REQUIRE(alpacacore::test::hold_in_link_loss_gap([&] { (void)driver->get_connected(); },
+                                                    [&] {
+                                                        driver->set_connected(false);
+                                                        port.replug(replugged);
+                                                        driver->set_connected(true);
+                                                    }));
+    CHECK_FALSE(ioptron::consume_ieaf_link_lost_at_for_testing(*driver).has_value());
+    CHECK(driver->get_connected());
+    CHECK(alpacacore::util::is_serial_port_in_use(replugged.slave_path()));
+    CHECK(replugged.connects() == 1);
+    REQUIRE_NOTHROW(driver->set_connected(false));
+}
+
 // Falsified by: ioptron_ieaf_focuser_driver.cpp get_device_firmware() not calling link_up() (the web UI's firmware
 // read keeps showing firmware over a pulled focuser and stamps nothing, issue #3481)
 TEST_CASE("iEAF Link - an idle pull found by the firmware read hides the firmware and is stamped",
@@ -1451,5 +1481,44 @@ TEST_CASE("iOptron iEAF - Halt during teardown cannot stamp the old loss",
     disconnect.get();
     // The wrapper keeps its loss verdict after the Disconnect; a firmware read then must not stamp it as a new loss.
     CHECK_FALSE(driver->get_device_firmware().has_value());
+    CHECK_FALSE(ioptron::consume_ieaf_link_lost_at_for_testing(*driver).has_value());
+}
+
+// Decision 0009 rule 3: a getter that finds an idle pull while a Disconnect clears Connected stamps nothing: the client
+// ended that connection itself. The getter is held at the loss log line, before it would stamp.
+// Falsified by: ioptron_ieaf_focuser_driver.cpp link_up() drop the connected_.load() half (the closed focuser is
+// stamped, and the next Connect reads a loss that was the client's own Disconnect).
+TEST_CASE("iOptron iEAF - a getter that finds a pull during a Disconnect stamps no loss",
+          "[ioptron][focuser][unit][fake][link-lost]") {
+    namespace ioptron = alpacacore::vendor::ioptron;
+    alpacacore::test::Latch held;
+    alpacacore::test::FakeTaskClock clock;
+    alpacacore::test::FakeIoptronIeaf fake;
+    auto driver = ioptron::create_ieaf_focuser(0, fake.slave_path(), "ieaf", clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    const alpacacore::test::CaseLogSink sink(alpacacore::logging::LogLevel::Error,
+                                             [&](alpacacore::logging::LogLevel, std::string_view message) {
+                                                 if (message.starts_with("iEAF link lost on ")) held.block();
+                                             });
+    std::future<int> read;
+    std::future<void> disconnect;
+    const alpacacore::test::ReleaseLatchOnExit release{held};
+
+    fake.unplug();
+    read = std::async(std::launch::async,
+                      [&] { return alpacacore::test::worker_code_of([&] { (void)driver->get_step_size(); }); });
+    REQUIRE(held.wait_entered());
+    disconnect = std::async(std::launch::async, [&] { driver->set_connected(false); });
+    REQUIRE(wait_until([&] {
+        std::string message;
+        (void)alpacacore::test::error_code_of([&] { (void)driver->get_step_size(); }, &message);
+        return message == "Focuser not connected";
+    }));
+    // Those reads found the loss too, while Connected was still true: only the held one may stamp from here on.
+    (void)ioptron::consume_ieaf_link_lost_at_for_testing(*driver);
+    held.release();
+    CHECK(read.get() == kNotConnected);
+    disconnect.get();
     CHECK_FALSE(ioptron::consume_ieaf_link_lost_at_for_testing(*driver).has_value());
 }

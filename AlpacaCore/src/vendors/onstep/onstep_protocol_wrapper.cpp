@@ -283,6 +283,19 @@ MountStatus parse_status(std::string text) {
     return status;
 }
 
+// Whether `text` can be a :GU# frame at all. Both builders (OnStepX Status.command.cpp, OnStep 4.x Command.ino)
+// write letters, '(' and the PEC character (one of "/,~;^"), then three code characters '0' to '?'. A coordinate,
+// angle or rate reply has a '.', '*', '+' or '-', or a ':' before those three (high-precision "16:47:30.2773",
+// "-40*00:00.000", "HH:MM:SS"): the reply to an earlier command that came in after its timeout, read in place of the
+// status. It has no 'g', so taken as the status it would end a MoveAxis the mount is still running.
+bool is_status_frame(const std::string& text) {
+    if (text.find_first_of(".*+-") != std::string::npos) {
+        return false;
+    }
+    const auto colon = text.find(':');
+    return colon == std::string::npos || colon + 3 >= text.size();
+}
+
 // Line settings shared by the probe and the connected link: 8N1 raw at
 // @p speed, with HUPCL cleared so DTR stays asserted on close.
 //
@@ -618,9 +631,10 @@ public:
                 if (!present) {
                     reason = "the adapter at " + link_path_ + " was removed or re-enumerated";
                 }
-            } else if (link_socket_fd_ >= 0) {
+            } else {
                 // The fd is recorded under this lock and cleared under it before the close (disconnect_locked()),
-                // so it is still open here. A hangup is a lost link at once, as a removed node is (#2220).
+                // so it is still open here. A hangup is a lost link at once, as a removed node is (#2220). With no
+                // fd (-1, a Disconnect got in first) poll() reports no hangup.
                 present = !socket_hung_up(link_socket_fd_);
                 if (!present) {
                     reason = "the controller at " + link_endpoint_ + " closed the connection";
@@ -897,7 +911,13 @@ public:
         return limits;
     }
 
-    MountStatus get_status() { return parse_status(send_command(":GU#", true, 0)); }
+    MountStatus get_status() {
+        std::string reply = send_command(":GU#", true, 0);
+        if (!is_status_frame(reply)) {
+            throw AlpacaException("Invalid OnStep status response");
+        }
+        return parse_status(std::move(reply));
+    }
 
     void set_target_ra(double ra_hours) {
         // :Sr#/:Sd# are the same "bare '1', no '#'" ack pattern as
@@ -2044,6 +2064,7 @@ void set_link_loss_hook(std::function<void(LinkLossHookPoint)> hook) {
 }
 
 void run_connection_check_hook() { run_link_loss_hook(LinkLossHookPoint::AfterConnectionCheck); }
+void run_link_read_hook() { run_link_loss_hook(LinkLossHookPoint::BeforeLinkRead); }
 
 void set_tcp_read_slice_for_testing(std::chrono::milliseconds slice) {
     tcp_read_slice_override_ms().store(slice.count() > 0 ? static_cast<int>(slice.count()) : 0,

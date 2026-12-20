@@ -97,6 +97,9 @@ constexpr auto kDefaultSlewTimeout = std::chrono::minutes(15);
 constexpr auto kParkMotionSettle = std::chrono::seconds(2);
 constexpr auto kPulseGuideHold = std::chrono::milliseconds(500);
 
+// Every Dec offset write takes this bound (#3832): +/-90, as Sync always did; only Sync moves it more than a pulse.
+double bound_dec_offset(double degrees) { return std::clamp(degrees, -90.0, 90.0); }
+
 std::int64_t floor_div(std::int64_t value, std::int64_t divisor) {
     std::int64_t quotient = value / divisor;
     const std::int64_t remainder = value % divisor;
@@ -361,6 +364,7 @@ public:
         if (!connected) {
             connected_.store(false);
             caches_ready_.store(false);
+            if (stop_verify_hook_) stop_verify_hook_("disconnecting");  // test seam
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 snapshot_.reset();
@@ -2159,8 +2163,7 @@ public:
             const auto start_time = std::max(pulse.queue_end, now);
             pulse.queue_end = start_time + std::chrono::milliseconds(effective_duration);
             ra_offset_hours_ += expected_hours;
-            dec_offset_deg_ += expected_dec;
-            dec_offset_deg_ = std::clamp(dec_offset_deg_, -180.0, 180.0);
+            dec_offset_deg_ = bound_dec_offset(dec_offset_deg_ + expected_dec);
             pulse_before = pulse.hold;
             pulse.hold.arm(now, (pulse.queue_end - now) + kPulseGuideHold);
             pulse_armed_until = pulse.hold.until();
@@ -2619,7 +2622,7 @@ public:
             if (ra_offset_hours_ < 0.0) {
                 ra_offset_hours_ += 24.0;
             }
-            dec_offset_deg_ = std::clamp(dec_offset_deg_ + dec_delta, -90.0, 90.0);
+            dec_offset_deg_ = bound_dec_offset(dec_offset_deg_ + dec_delta);
             cached_equatorial_ = raw;
             write_frame_locked();
         } else {
@@ -3444,6 +3447,7 @@ private:
 
     void stop_poll_thread() {
         poll_stop_.store(true);
+        if (stop_verify_hook_) stop_verify_hook_("poll_stop");  // test seam
         poll_operation_.cancel_all_and_join();
     }
 
@@ -3601,7 +3605,7 @@ private:
                     if (axis == 1 || pulse_[1].hold.active(now)) {
                         const double target_dec =
                             std::clamp(cached_equatorial_->dec_degrees + dec_offset_deg_, -90.0, 90.0);
-                        dec_offset_deg_ = target_dec - eq.dec_degrees;
+                        dec_offset_deg_ = bound_dec_offset(target_dec - eq.dec_degrees);
                     }
                 }
                 cached_equatorial_ = eq;

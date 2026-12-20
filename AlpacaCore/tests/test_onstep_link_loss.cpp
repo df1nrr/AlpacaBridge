@@ -106,7 +106,7 @@ public:
         REQUIRE(::write(pty_.master_fd(), bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
     }
 
-    /// USB unplug: stop answering and close both pty ends, so the slave node
+    /// USB unplug: stop answering and close the pty master, so the slave node
     /// is gone, writes fail with EIO and reads see the hang-up.
     void sever_link() {
         stop_and_join();
@@ -589,6 +589,47 @@ TEST_CASE("OnStep link loss - a Disconnect during the node check records no loss
     CHECK_FALSE(protocol.consume_last_alive_before_loss().has_value());
 }
 
+// #3371: two checks that find the same removed node record one loss. The second one is held before its record until the
+// first has recorded and not yet closed the port.
+// Falsified by: onstep_protocol_wrapper.cpp note_loss_if_current() with `if (true)` for `if (recorded)` (the loss is
+// logged twice).
+TEST_CASE("OnStep link loss - a loss that two node checks find at once is logged once", "[onstep][serial][connected]") {
+    LossHookReset hook_reset;
+    OnStepProtocolWrapper protocol;  // a link of its own, outside the registry (#2223)
+    FakeOnStepSerialMount mount;
+    PortLink link(mount.slave_path());
+    REQUIRE(protocol.connect(serial_info(link)));
+    REQUIRE(protocol.link_alive());
+    link.remove();
+
+    std::atomic<int> logged{0};
+    const alpacacore::test::CaseLogSink sink(alpacacore::logging::LogLevel::Warn,
+                                             [&](alpacacore::logging::LogLevel, std::string_view message) {
+                                                 if (message.find("Link to the mount lost") != std::string_view::npos)
+                                                     ++logged;
+                                             });
+    alpacacore::test::Latch recorded;
+    std::atomic<bool> first_recorded{false};
+    std::thread first;
+    JoinOnExit join{first};
+    const alpacacore::test::ReleaseLatchOnExit release{recorded};
+    const auto second = std::this_thread::get_id();
+    alpacacore::vendor::onstep::detail::set_link_loss_hook([&](LinkLossHookPoint point) {
+        if (std::this_thread::get_id() != second) {
+            if (point == LinkLossHookPoint::AliveBeforeClose) recorded.block();
+        } else if (point == LinkLossHookPoint::AliveBeforeRecord) {
+            first = std::thread([&] { static_cast<void>(protocol.link_alive()); });
+            first_recorded = recorded.wait_entered();
+        } else if (point == LinkLossHookPoint::AliveBeforeClose) {
+            recorded.release();
+        }
+    });
+    CHECK_FALSE(protocol.link_alive());
+    CHECK(first_recorded.load());
+    CHECK(logged.load() == 1);
+    CHECK_FALSE(protocol.link_lost_reason().empty());
+}
+
 // The same race with the Disconnect still in progress: it has marked the link
 // down but not yet closed the port when link_alive() goes to record. The
 // snapshot link_alive() took before it must not match by then.
@@ -632,6 +673,30 @@ TEST_CASE("OnStep link loss - a Disconnect still closing the port records no los
     CHECK(protocol.link_lost_reason().empty());
     CHECK_FALSE(protocol.consume_link_lost_at().has_value());
     CHECK_FALSE(protocol.consume_last_alive_before_loss().has_value());
+}
+
+// A client's Disconnect that lands after the loss is recorded and before the liveness check closes the port takes the
+// loss with it. Falsified by: onstep_protocol_wrapper.cpp disconnect() drop clear_loss() (the reason outlives the
+// Disconnect). Dropping link_alive()'s own "connected_ &&" changes nothing: disconnect_locked() checks it again.
+TEST_CASE("OnStep link loss - a Disconnect after the loss is recorded leaves no loss behind",
+          "[onstep][serial][connected]") {
+    LossHookReset hook_reset;
+    OnStepProtocolWrapper protocol;  // a link of its own, outside the registry (#2223)
+    FakeOnStepSerialMount mount;
+    PortLink link(mount.slave_path());
+    REQUIRE(protocol.connect(serial_info(link)));
+    REQUIRE(protocol.link_alive());
+    link.remove();
+
+    bool recorded = false;
+    alpacacore::vendor::onstep::detail::set_link_loss_hook([&](LinkLossHookPoint point) {
+        if (point != LinkLossHookPoint::AliveBeforeClose) return;
+        recorded = !protocol.link_lost_reason().empty();
+        protocol.disconnect();
+    });
+    CHECK_FALSE(protocol.link_alive());
+    CHECK(recorded);
+    CHECK(protocol.link_lost_reason().empty());
 }
 
 // #1289 item 3, the relink half: a reconnect to the replugged adapter that
@@ -2218,6 +2283,29 @@ TEST_CASE("OnStep protocol wrapper - a step count or decimal that does not fit i
     CHECK(wrapper.focuser_microns_per_step(1).has_value());
 }
 
+// #3811: the reply to a :GRa# that timed out can arrive after the next :GU# is sent, where the discard before the
+// command cannot see it. Read as the status it has no 'g', and it ended a MoveAxis the mount was still running.
+TEST_CASE("OnStep protocol wrapper - a late reply to another command is not read as the status",
+          "[onstep][network][wrapper]") {
+    WireFake fake;
+    REQUIRE(fake.server.ok());
+    OnStepProtocolWrapper wrapper;
+    REQUIRE(wrapper.connect(fake.info()));
+    DisconnectOnExit disconnect{wrapper};
+    // RA, low-precision RA, Dec, altitude, tracking rate, horizon limit
+    for (const char* late : {"16:47:30.2773#", "16:47:30#", "-44*00:00.000#", "+79*51:24#", "60.16427#", "-10*#"}) {
+        INFO("late reply: " << late);
+        fake.answer(":GU#", late);
+        CHECK(alpacacore::test::error_code_of([&] { (void)wrapper.get_status(); }) != 0);
+    }
+    // ':' is error code 10 among the three closing code characters, and "/,~;^" are the PEC characters.
+    for (const char* frame : {"nNpET1:0#", "nNpET18:#", "NpgET180#", "Np/ET180#", "Np;ET180#", "N(pEo190#"}) {
+        INFO("status: " << frame);
+        fake.answer(":GU#", frame);
+        CHECK(alpacacore::test::error_code_of([&] { (void)wrapper.get_status(); }) == 0);
+    }
+}
+
 TEST_CASE("OnStep protocol wrapper - accessory status preserves the rate digit and derotation flags",
           "[onstep][network][wrapper]") {
     WireFake fake;
@@ -2536,6 +2624,32 @@ TEST_CASE("OnStep network - a send that times out fails the command, one the con
         CHECK(t.code == alpacacore::AlpacaError::NotConnected);
         CHECK(t.message.find("closed the connection") != std::string::npos);
         CHECK_FALSE(wrapper.link_alive());
+    }
+    // A poll() of the socket can still show nothing when the send names the loss: the errno alone decides. Falsified
+    // by: onstep_protocol_wrapper.cpp is_socket_loss_errno() returning false (a DriverException, and Connected stays
+    // true).
+    SECTION("a send whose errno names a dead connection loses the link, whatever poll() shows") {
+        static std::atomic<int> send_errno{0};
+        for (const int err : {EPIPE, ECONNRESET, ENOTCONN, ENOTSOCK, EBADF}) {
+            CAPTURE(err);
+            WireFake fake;
+            REQUIRE(fake.server.ok());
+            OnStepProtocolWrapper wrapper;
+            REQUIRE(wrapper.connect(fake.info()));
+            DisconnectOnExit disconnect{wrapper};
+            struct RestoreSend {
+                ~RestoreSend() { alpacacore::util::send_syscall_for_testing().store(nullptr); }
+            } restore_send;
+            send_errno = err;
+            alpacacore::util::send_syscall_for_testing().store([](int, const void*, std::size_t, int) -> ssize_t {
+                errno = send_errno.load();
+                return -1;
+            });
+            const auto t = thrown_by([&] { (void)wrapper.send_command(":GVP#"); });
+            CHECK(t.code == alpacacore::AlpacaError::NotConnected);
+            CHECK(t.message.find("closed the connection") != std::string::npos);
+            CHECK_FALSE(wrapper.link_alive());
+        }
     }
 }
 
