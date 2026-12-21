@@ -688,4 +688,58 @@ void run_vendor_config_round_trips(alpacahttp::Router& router) {
         remove_device(router, "weewx", "observingconditions", 9614);
     }
 #endif
+
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
+    {
+        // case: scopedome dome port, azimuths, tolerance and shutter timeout survive the config round-trip
+        // scopedome / dome — every field persists through sanitize_device_config and the
+        // factory builds the driver with no card attached.
+        const auto cfg = roundtrip_config(router,
+                                          {{"vendor", "scopedome"},
+                                           {"deviceType", "dome"},
+                                           {"deviceNumber", 9963},
+                                           {"portPath", "/dev/ttyUSB3"},
+                                           {"homeAzimuth", 12.5},
+                                           {"parkAzimuth", 180.0},
+                                           {"azimuthTolerance", 2.0},
+                                           {"shutterTimeoutSec", 240.0}},
+                                          "Dome", 9963);
+        EXPECT(cfg.is_object() && !cfg.empty());
+        EXPECT(cfg.value("portPath", "") == "/dev/ttyUSB3");
+        EXPECT(cfg.value("homeAzimuth", -1.0) == 12.5);
+        EXPECT(cfg.value("parkAzimuth", -1.0) == 180.0);
+        EXPECT(cfg.value("azimuthTolerance", -1.0) == 2.0);
+        EXPECT(cfg.value("shutterTimeoutSec", -1.0) == 240.0);
+        const auto name = route_request(router, "GET", "/api/v1/dome/9963/name");
+        EXPECT(name.status_code() == 200);
+        EXPECT(nlohmann::json::parse(name.body(), nullptr, false).value("Value", "") == "ScopeDome USB Card 2.1");
+        remove_device(router, "scopedome", "dome", 9963);
+    }
+#endif
+
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+    {
+        // case: simulator dome rates and positions survive the config round-trip
+        // simulator / dome — every field persists through sanitize_device_config and the
+        // factory builds the simulator with no hardware.
+        const auto cfg = roundtrip_config(router,
+                                          {{"vendor", "simulator"},
+                                           {"deviceType", "dome"},
+                                           {"deviceNumber", 9964},
+                                           {"slewRateDegPerSec", 12.5},
+                                           {"shutterTimeSec", 20.0},
+                                           {"homeAzimuth", 5.0},
+                                           {"parkAzimuth", 270.0}},
+                                          "Dome", 9964);
+        EXPECT(cfg.is_object() && !cfg.empty());
+        EXPECT(cfg.value("slewRateDegPerSec", -1.0) == 12.5);
+        EXPECT(cfg.value("shutterTimeSec", -1.0) == 20.0);
+        EXPECT(cfg.value("homeAzimuth", -1.0) == 5.0);
+        EXPECT(cfg.value("parkAzimuth", -1.0) == 270.0);
+        const auto name = route_request(router, "GET", "/api/v1/dome/9964/name");
+        EXPECT(name.status_code() == 200);
+        EXPECT(nlohmann::json::parse(name.body(), nullptr, false).value("Value", "") == "AlpacaBridge Dome Simulator");
+        remove_device(router, "simulator", "dome", 9964);
+    }
+#endif
 }

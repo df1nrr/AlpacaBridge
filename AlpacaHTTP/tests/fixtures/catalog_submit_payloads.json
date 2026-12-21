@@ -220,6 +220,14 @@
     "defaults": {"deviceType": "telescope", "deviceNumber": 2, "vendor": "remotealpaca", "connectionType": null, "upstreamHost": "", "upstreamPort": 32323, "upstreamDeviceNumber": 0, "pollPeriodSeconds": 2},
     "filled": {"deviceType": "telescope", "deviceNumber": 2, "vendor": "remotealpaca", "connectionType": null, "upstreamHost": "Example", "upstreamPort": 27.5, "upstreamDeviceNumber": 27.5, "pollPeriodSeconds": 27.5}
   },
+  "scopedome/dome": {
+    "defaults": {"deviceType": "dome", "deviceNumber": 2, "vendor": "scopedome", "connectionType": null, "portPath": "", "homeAzimuth": 0, "parkAzimuth": 0, "azimuthTolerance": 1, "shutterTimeoutSec": 180},
+    "filled": {"deviceType": "dome", "deviceNumber": 2, "vendor": "scopedome", "connectionType": null, "portPath": "Example", "homeAzimuth": 27.5, "parkAzimuth": 27.5, "azimuthTolerance": 27.5, "shutterTimeoutSec": 27.5}
+  },
+  "simulator/dome": {
+    "defaults": {"deviceType": "dome", "deviceNumber": 2, "vendor": "simulator", "connectionType": null, "slewRateDegPerSec": 6, "shutterTimeSec": 10, "homeAzimuth": 0, "parkAzimuth": 180},
+    "filled": {"deviceType": "dome", "deviceNumber": 2, "vendor": "simulator", "connectionType": null, "slewRateDegPerSec": 27.5, "shutterTimeSec": 27.5, "homeAzimuth": 27.5, "parkAzimuth": 27.5}
+  },
   "skywatcher/telescope": {
     "defaults": {"deviceType": "telescope", "deviceNumber": 2, "vendor": "skywatcher", "connectionType": "auto", "siteLatitude": 45, "siteLongitude": 5, "minAltitudeDeg": null, "meridianLimitMinutes": null, "decAxisSense": "auto", "backlashStepsRA": 0, "backlashStepsDec": 0, "backlashEnabledRA": false, "backlashEnabledDec": false, "learnSiteFromClient": true, "allowRawMotionCommands": false},
     "filled": {"deviceType": "telescope", "deviceNumber": 2, "vendor": "skywatcher", "connectionType": "auto", "apertureDiameter": 0.0275, "focalLength": 0.0275, "siteLatitude": 45, "siteLongitude": 5, "siteElevation": 27.5, "minAltitudeDeg": 27.5, "meridianLimitMinutes": 27.5, "decAxisSense": "auto", "backlashStepsRA": 27, "backlashStepsDec": 27, "backlashEnabledRA": true, "backlashEnabledDec": true, "learnSiteFromClient": false, "allowRawMotionCommands": true, "moveAxisTimeLimitSeconds": 27.5, "maxSyncOffsetDegrees": 27.5},

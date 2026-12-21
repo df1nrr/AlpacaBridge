@@ -29,7 +29,7 @@ void run_catalog_and_attached_devices() {
         std::ifstream fixture_in(fixture_path);
         EXPECT(fixture_in.good());
         nlohmann::json fixture = nlohmann::json::parse(fixture_in, nullptr, false);
-        EXPECT(!fixture.is_discarded() && fixture.is_array() && fixture.size() == 68);
+        EXPECT(!fixture.is_discarded() && fixture.is_array() && fixture.size() == 70);
         // The fixture is written for the all-vendors build. `available` is the
         // one value that depends on the build (true with the vendor on, false
         // with ALPACACORE_ENABLE_<VENDOR>=OFF), so it is set from this build
@@ -210,6 +210,20 @@ void run_catalog_and_attached_devices() {
             }
             if (entry.value("vendor", "") == "allsky") {
 #ifdef ALPACACORE_ENABLE_ALLSKY
+                entry["available"] = true;
+#else
+                entry["available"] = false;
+#endif
+            }
+            if (entry.value("vendor", "") == "simulator") {
+#ifdef ALPACACORE_ENABLE_SIMULATOR
+                entry["available"] = true;
+#else
+                entry["available"] = false;
+#endif
+            }
+            if (entry.value("vendor", "") == "scopedome") {
+#ifdef ALPACACORE_ENABLE_SCOPEDOME
                 entry["available"] = true;
 #else
                 entry["available"] = false;

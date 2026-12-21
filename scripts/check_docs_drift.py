@@ -1883,6 +1883,7 @@ HELPER_FAKES = {
     "fake_observingconditions_source.h": "scripted ObservingConditions device the conditions safety monitor reads as its source; the monitor has no fake connect path of its own",
     "fake_primalucelab_unit.h": "the pseudo-terminal reader, fault knobs and identity keys the ALTO and GIOTTO fakes share (#3581); each of those has its own roster row",
     "fake_pty_write.h": "bounded pty-master write and PtyPair, shared by the pty-backed fakes",
+    "fake_observingconditions_source.h": "scripted ObservingConditions device the conditions safety monitor reads as its source; the monitor has no fake connect path of its own",
     "fake_raw_decoder.h": "fake RawDecoder seam for the gphoto camera, used together with fake_gphoto_sdk.h",
     "fake_task_clock.h": "virtual-time TaskClock for driver wait tests",
     "fake_timed_completion.h": "TaskClock deadlines for camera SDK fakes (#2693) and scripted Remote Alpaca operations, including asynchronous switch writes (#2078)",
