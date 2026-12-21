@@ -80,6 +80,7 @@ set(TEST_SOURCES
     test_capture_session.cpp
     test_connection_resolver.cpp
     test_serial_by_id_scan.cpp
+    test_usb_replug.cpp
     first_use_registries.cpp
     test_serial_link.cpp
     test_serial_read.cpp
@@ -195,7 +196,8 @@ if(TARGET alpacacore_skywatcher)
     list(APPEND TEST_SOURCES test_skywatcher_telescope.cpp
         test_skywatcher_async.cpp test_skywatcher_serial.cpp
         test_skywatcher_pointing.cpp
-        test_skywatcher_link_loss.cpp test_skywatcher_snapshot.cpp)
+        test_skywatcher_link_loss.cpp test_skywatcher_snapshot.cpp
+        test_skywatcher_synlink_switch.cpp)
     # Altitude floor / meridian limit: goto target check over the fake mount
     # (open-astro#436).
     list(APPEND TEST_SOURCES test_skywatcher_motion_limits.cpp)

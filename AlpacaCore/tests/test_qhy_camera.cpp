@@ -6877,6 +6877,61 @@ TEST_CASE("QHY Camera Driver - a bare pull answers a Gain, Offset or StartExposu
     driver->set_connected(false);
 }
 
+// Issue #3688 (rig, QHY5III585M, 2026-12-20): a camera pulled and plugged back in while idle is listed again, and
+// every call on the old handle answers the generic error, so a listed camera's failure used to keep Connected true
+// for ever. The wrapper's sysfs check finds the USB device renumbered.
+// Falsified by: qhy_camera_driver.cpp gone_reason() losing its sdk_.camera_replugged() step (the write throws
+// DriverException and Connected stays true).
+TEST_CASE("QHY Camera Driver - a pull and replug no call saw answers the next failing write with the loss (#3688)",
+          "[qhy][camera][unit][link][issue3688]") {
+    const std::string member = GENERATE(as<std::string>{}, "Gain", "Offset", "StartExposure");
+    INFO(member);
+    auto fake = make_fake();
+    LockedQHYSDK sdk(fake);
+    auto driver = alpacacore::vendor::qhy::create_qhy_camera(0, "fake-qhy-0", sdk);
+    driver->set_connected(true);
+    const auto write = [&] {
+        if (member == "Gain") {
+            driver->set_gain(5);
+        } else if (member == "Offset") {
+            driver->set_offset(5);
+        } else {
+            driver->start_exposure(0.05, true);
+        }
+    };
+    fake.set_replugged(true);  // listed again; every call on the old handle answers the generic error
+    const std::string reason = not_connected_text(write);
+    CHECK(reason.find("unplugged and plugged back in") != std::string::npos);
+    CHECK_FALSE(driver->get_connected());
+    CHECK(driver->get_link_fault() == reason);
+    CHECK(driver->get_device_state().empty());
+    CHECK(fake.ref_count("fake-qhy-0") == 0);  // the dead handle is closed at the loss
+
+    fake.set_replugged(false);
+    driver->set_connected(true);  // only the client's Connect relinks, with a fresh open
+    CHECK(driver->get_connected());
+    CHECK(driver->get_link_fault().empty());
+    CHECK_NOTHROW(driver->set_gain(5));
+    driver->set_connected(false);
+}
+
+// A replug check that fails is no evidence: the listed camera's generic failure keeps the link (decision 0009).
+// Falsified by: gone_reason() reading a throwing camera_replugged() as a replug.
+TEST_CASE("QHY Camera Driver - a failed replug check is no evidence of a pull (#3688)",
+          "[qhy][camera][unit][link][issue3688]") {
+    auto fake = make_fake();
+    LockedQHYSDK sdk(fake);
+    auto driver = alpacacore::vendor::qhy::create_qhy_camera(0, "fake-qhy-0", sdk);
+    driver->set_connected(true);
+    fake.throw_from.insert("set_param");
+    fake.throw_from.insert("camera_replugged");
+    require_alpaca_error([&] { driver->set_gain(5); }, alpacacore::AlpacaError::DriverException);
+    CHECK(driver->get_connected());
+    CHECK(driver->get_link_fault().empty());
+    fake.throw_from.clear();
+    driver->set_connected(false);
+}
+
 // PulseGuide used to log the failed guide call and report success, so a guider never learnt the camera was gone.
 TEST_CASE("QHY Camera Driver - a bare pull fails a guide pulse with the loss, until the next Connect (#3591)",
           "[qhy][camera][unit][link][issue3591][taskclock]") {
@@ -6933,6 +6988,50 @@ TEST_CASE("QHY Camera Driver - a guide call that fails after a reconnect keeps i
                            std::chrono::milliseconds(200)));
     CHECK(driver->get_connected());
     fake.clear_fail_from();
+    disconnect_stepping(clock, *driver);
+}
+
+// The old session's pulse ends while the new session's pulses still guide: the old body is not the newest pulse, so
+// it leaves IsPulseGuiding up (#3591). The Disconnect and the Connect each move the count on, so the new session's
+// second pulse is the one a count stepped backwards would give the old pulse's number again.
+// Falsified by: qhy_camera_driver.cpp:2170 reset_exposure_state_locked() decrementing pulse_count_ (the old body
+// takes the new second pulse for its own and clears its flag)
+TEST_CASE("QHY Camera Driver - a pulse of the old session that ends after a reconnect leaves the new pulse guiding",
+          "[qhy][camera][unit][issue3591][taskclock]") {
+    FakeTaskClock clock;
+    auto fake = make_fake();
+    SdkGate old_pulse;
+    SdkGate first_new;
+    SdkGate second_new;
+    std::atomic<int> guides{0};
+    fake.before_call = [&](const std::string& name) {
+        if (name != "guide") return;
+        const int n = ++guides;
+        if (n == 1) old_pulse.hold();
+        if (n == 2) first_new.hold();
+        if (n == 3) second_new.hold();
+    };
+    // The fake itself, not LockedQHYSDK: the held guide calls must not block the Disconnect's close or each other.
+    auto driver = alpacacore::vendor::qhy::create_qhy_camera(0, "fake-qhy-0", fake, clock);
+    TeardownGuard teardown{clock, driver, &old_pulse, nullptr, &first_new};
+    struct ReleaseOnExit {
+        SdkGate& gate;
+        ~ReleaseOnExit() { gate.release = true; }
+    } release_second_new{second_new};
+    driver->set_connected(true);
+    driver->pulse_guide(0, 10);
+    REQUIRE(wait_until([&] { return old_pulse.entered.load(); }, std::chrono::seconds(5)));
+    disconnect_stepping(clock, *driver);
+    driver->set_connected(true);
+    driver->pulse_guide(0, 5000);
+    REQUIRE(wait_until([&] { return first_new.entered.load(); }, std::chrono::seconds(5)));
+    driver->pulse_guide(2, 5000);
+    REQUIRE(wait_until([&] { return second_new.entered.load(); }, std::chrono::seconds(5)));
+    old_pulse.release = true;  // the old session's guide call returns
+    CHECK_FALSE(wait_until([&] { return !driver->get_is_pulse_guiding(); }, std::chrono::milliseconds(300)));
+    first_new.release = true;
+    second_new.release = true;
+    CHECK(wait_until([&] { return !driver->get_is_pulse_guiding(); }, std::chrono::seconds(5)));
     disconnect_stepping(clock, *driver);
 }
 

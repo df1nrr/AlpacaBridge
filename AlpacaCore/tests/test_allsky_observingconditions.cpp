@@ -459,12 +459,53 @@ TEST_CASE("Allsky ObservingConditions Driver - no CloudCover before the first fr
     rig.poll(std::chrono::seconds(60));
     CHECK(rig.driver->get_cloud_cover() == 100.0);
     CHECK(rig.driver->get_sensor_description("CloudCover").find("120 stars") != std::string::npos);
-    // A client that disconnects and reconnects keeps the star positions: the frame the Connect brings compares at
-    // once with one 5 minutes older, instead of waiting another 5 minutes.
     rig.driver->set_connected(false);
-    rig.camera.set(star_field_jpeg(150, 30, 7, false, 28));
+}
+
+// #3865: a client that disconnects and connects again keeps the star positions, so the frame 5 minutes after the
+// first compares with it although a reconnect came between. Frames keep their task-clock times: right after the
+// reconnect, 4 minutes in, there is still none 5 minutes older. Frames past kStarHistory and a lost camera start over.
+TEST_CASE("Allsky ObservingConditions Driver - a reconnect keeps the star positions and a lost camera starts over",
+          "[allsky][observingconditions][unit]") {
+    Rig rig(kNight, camera_config(std::chrono::seconds(60)));
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 0));
     rig.connect();
+    for (int minute = 1; minute <= 3; ++minute) {
+        rig.camera.set(star_field_jpeg(150, 30, 7, false, 4 * minute));
+        rig.poll(std::chrono::seconds(60));
+    }
+    rig.driver->set_connected(false);
+    rig.clock.advance(std::chrono::seconds(60));
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 16));
+    rig.connect();
+    std::string message;
+    CHECK(rig.code([&] { (void)rig.driver->get_cloud_cover(); }, &message) == AlpacaError::ValueNotSet);
+    CHECK(message.find("5 minutes older") != std::string::npos);
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 20));
+    rig.poll(std::chrono::seconds(60));
     CHECK(rig.driver->get_cloud_cover() <= 10.0);
+    // Frames from before a gap longer than kStarHistory (2 h) are no reference: after a sidereal day the stars stand
+    // where they stood.
+    rig.driver->set_connected(false);
+    rig.clock.advance(std::chrono::hours(3));
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 0));
+    rig.connect();
+    CHECK(rig.code([&] { (void)rig.driver->get_cloud_cover(); }, &message) == AlpacaError::ValueNotSet);
+    CHECK(message.find("5 minutes older") != std::string::npos);
+
+    rig.fake.fail_next(1000);
+    for (int i = 0; i < 3; ++i) {
+        rig.poll(std::chrono::seconds(60));
+    }
+    rig.poll(std::chrono::milliseconds(119999));
+    rig.poll(std::chrono::seconds(60));
+    REQUIRE_FALSE(rig.driver->get_connected());
+    (void)as::consume_link_lost_at_for_testing(*rig.driver);
+    rig.fake.fail_next(0);
+    rig.camera.set(star_field_jpeg(150, 30, 7, false, 24));
+    rig.connect();
+    CHECK(rig.code([&] { (void)rig.driver->get_cloud_cover(); }, &message) == AlpacaError::ValueNotSet);
+    CHECK(message.find("5 minutes older") != std::string::npos);
     rig.driver->set_connected(false);
 }
 
@@ -748,6 +789,28 @@ TEST_CASE("Allsky ObservingConditions Driver - a Refresh that a Disconnect abort
     CHECK(code == AlpacaError::NotConnected);
     CHECK(message == "Allsky camera disconnected during Refresh");
     CHECK_FALSE(in_fetch.load());  // the fake saw the abort before it answered
+}
+
+// A Disconnect that lands once the Refresh's download has finished, before the frame is kept: the frame is dropped and
+// the Refresh is NotConnected. The Disconnect runs inside the fake's answer, after its last abort check, so the
+// download ends normally. Main's coverage gate depended on a race to reach this path before.
+TEST_CASE("Allsky ObservingConditions Driver - a Refresh whose camera is disconnected after the download keeps nothing",
+          "[allsky][observingconditions][unit]") {
+    Rig rig;
+    rig.connect();
+    const auto refresher = std::this_thread::get_id();
+    std::atomic<bool> disconnected{false};
+    rig.fake.set_responder([&, inner = rig.camera.responder()](const FakeHttpClient::Request& r) {
+        if (r.method == "GET" && std::this_thread::get_id() == refresher && !disconnected.exchange(true)) {
+            rig.driver->set_connected(false);
+        }
+        return inner(r);
+    });
+    std::string message;
+    CHECK(rig.code([&] { rig.driver->refresh(); }, &message) == AlpacaError::NotConnected);
+    CHECK(disconnected.load());
+    CHECK(message == "Device not connected");
+    CHECK_FALSE(rig.driver->get_connected());
 }
 
 TEST_CASE("Allsky ObservingConditions Driver - a refused poll thread fails the Connect",
