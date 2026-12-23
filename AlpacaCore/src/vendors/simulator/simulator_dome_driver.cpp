@@ -57,7 +57,7 @@ public:
     DeviceType get_device_type() const override { return DeviceType::Dome; }
     std::string fallback_unique_id() const override { return "SIMULATOR_DOME_" + std::to_string(device_number_); }
     std::string get_description() const override {
-        return "Simulated observatory dome: rotation, shutter, park and home with no hardware";
+        return "Simulated dome: rotation, shutter, park and home, no hardware";
     }
     std::string get_driver_info() const override { return "AlpacaCore Simulator Dome Driver"; }
     std::string get_driver_version() const override { return alpacacore::kVersion; }

@@ -67,7 +67,7 @@ TEST_CASE("Simulator Dome Driver - Defaults", "[simulator][dome][unit]") {
 TEST_CASE("Simulator Dome Driver - Device metadata", "[simulator][dome][unit]") {
     auto driver = sim::create_simulator_dome(3);
     CHECK(driver->get_device_number() == 3);
-    CHECK(driver->get_description() == "Simulated observatory dome: rotation, shutter, park and home with no hardware");
+    CHECK(driver->get_description() == "Simulated dome: rotation, shutter, park and home, no hardware");
     CHECK(driver->get_driver_info() == "AlpacaCore Simulator Dome Driver");
     CHECK(driver->get_driver_version() == alpacacore::kVersion);
     CHECK(driver->get_interface_version() == 3);
