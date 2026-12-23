@@ -1,0 +1,60 @@
+2026-12-23 07:55:22.721 [INFO ] [SVBONY SV241] Probing /dev/pts/0 (usb-1a86_USB_Serial-if00-port0) for an SVBONY SV241...
+2026-12-23 07:55:22.721 [INFO ] [SVBONY SV241] Probing /tmp/alpacacore-usb-tree-22609-3/dev/not-a-tty (usb-1a86_USB_Serial_FILE-if00-port0) for an SVBONY SV241...
+2026-12-23 07:55:22.722 [WARN ] [Serial] Could not lock /tmp/alpacacore-usb-tree-22609-3/dev/not-a-tty for exclusive use (Inappropriate ioctl for device); another program can still open it
+2026-12-23 07:55:22.942 [INFO ] [SVBONY SV241] Probing /dev/pts/0 restarted the device on it (SV241Pro V1.3 2025-12-18)
+2026-12-23 07:55:23.083 [INFO ] [SVBONY SV241] Found an SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:23.104 [INFO ] [SVBONY SV241] Probing /dev/pts/0 (usb-1a86_USB_Serial-if00-port0) for an SVBONY SV241...
+2026-12-23 07:55:23.325 [INFO ] [SVBONY SV241] Probing /dev/pts/0 restarted the device on it (SV241Pro V1.3 2025-12-18)
+2026-12-23 07:55:23.345 [INFO ] [SVBONY SV241] Found an SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:23.346 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when auto-detect probed its port (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:23.466 [INFO ] [SVBONY SV241] The SV241 on /dev/pts/0 is starting its sensors; waiting for them
+2026-12-23 07:55:23.829 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:23.951 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:25.763 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:25.884 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:25.905 [INFO ] [SVBONY SV241] Probing /dev/pts/0 (usb-1a86_USB_Serial-if00-port0) for an SVBONY SV241...
+2026-12-23 07:55:26.126 [INFO ] [SVBONY SV241] Probing /dev/pts/0 restarted the device on it (SV241Pro V1.3 2025-12-18)
+2026-12-23 07:55:26.167 [INFO ] [SVBONY SV241] Found an SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:26.167 [INFO ] [SVBONY SV241] Probing /dev/pts/0 (usb-1a86_USB_Serial-if00-port0) for an SVBONY SV241...
+2026-12-23 07:55:26.187 [INFO ] [SVBONY SV241] Found an SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:26.187 [INFO ] [SVBONY SV241] Auto-detected an SVBONY SV241 at /dev/pts/0
+2026-12-23 07:55:26.450 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:26.571 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:26.723 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:26.875 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.027 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.179 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.331 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.452 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.713 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:27.834 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:27.976 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:28.237 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:28.358 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:28.620 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:28.741 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:29.002 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:29.123 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:29.385 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:29.506 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:29.767 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:29.889 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:30.150 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:30.271 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:30.533 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:30.654 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:30.915 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:31.037 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:31.298 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:31.419 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:31.681 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:31.802 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:32.064 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:32.185 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:32.446 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:32.568 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+2026-12-23 07:55:32.829 [WARN ] [SVBONY SV241] The SV241 on /dev/pts/0 restarted when its port was opened (the port was last used by another program, or the box was just plugged in) (firmware SV241Pro V1.3 2025-12-18); its outputs are at their power-on state
+2026-12-23 07:55:32.950 [INFO ] [SVBONY SV241] Connected to the SVBONY SV241 on /dev/pts/0
+===============================================================================
+All tests passed (2896 assertions in 248 test cases)
+
