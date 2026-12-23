@@ -15,11 +15,11 @@
 #include <alpacacore/observingconditions_driver.h>
 #include <alpacacore/safetymonitor_driver.h>
 #include <alpacacore/util/task_clock.h>
+#include <alpacacore/util/test_seams.h>
 
 #include <chrono>
 #include <functional>
 #include <memory>
-#include <thread>
 
 namespace alpacacore::vendor::conditions {
 
@@ -31,8 +31,8 @@ using ConditionsSource = std::function<std::shared_ptr<ObservingConditionsDriver
 std::shared_ptr<ObservingConditionsDriver> registered_observingconditions(int device_number);
 
 struct ConditionsSafetyConfig {
-    int weather_device = 0;  ///< RainRate, WindSpeed, WindGust, Humidity, and CloudCover when the cloud device has none
-    int cloud_device = -1;   ///< preferred CloudCover (an allsky camera); -1: none
+    int weather_device = 0;         ///< RainRate, WindSpeed, WindGust, Humidity, and CloudCover when it has the sensor
+    int cloud_device = -1;          ///< CloudCover (an allsky camera), the cloudier of the two decides; -1: none
     double max_cloud_cover = 50.0;  ///< %
     double max_wind_speed = 10.0;   ///< m/s
     double max_wind_gust = 15.0;    ///< m/s
@@ -49,13 +49,14 @@ struct ConditionsSafetyConfig {
  * @brief A rules-based SafetyMonitor over other ObservingConditions devices of this bridge.
  *
  * It measures nothing itself. It reads RainRate, WindSpeed, WindGust and Humidity from the
- * weather device, and CloudCover from the cloud device when that has a value (an allsky
- * camera at night) or from the weather device otherwise. Unsafe at once when a rule fails or
- * a source is missing, disconnected or too old; safe only after every rule has held for the
- * hold-off time. A sensor the source does not report (PropertyNotImplemented, ValueNotSet)
- * has no rule. Connect connects the sources that are not connected; the poll (a slot body,
- * once per poll_interval) never does, so a source that dropped is unsafe until a client
- * connects it (decision 0009 rule 4). IsSafe throws NotConnected while disconnected.
+ * weather device, and CloudCover from both devices, where the cloudier decides. Unsafe at
+ * once when a rule fails or a source is missing, disconnected or too old; safe only after
+ * every rule has held for the hold-off time. A cloud device with no CloudCover is unsafe too,
+ * unless it reports daylight (CloudCoverDaylight). Any other sensor the source does not
+ * report (PropertyNotImplemented, ValueNotSet) has no rule. Connect connects the sources
+ * that are not connected; the poll (a slot body, once per poll_interval) never does, so a
+ * source that dropped is unsafe until a client connects it (decision 0009 rule 4). IsSafe
+ * throws NotConnected while disconnected.
  *
  * @param source The sources; empty: registered_observingconditions
  */
@@ -71,8 +72,14 @@ std::unique_ptr<SafetyMonitorDriver> create_conditions_safetymonitor(int device_
                                                                      const ConditionsSafetyConfig& config,
                                                                      ConditionsSource source, util::TaskClock& clock);
 
-/// Test seam: replaces the thread factory of the driver's poll slot, so a case can make the poll's start in Connect
-/// fail. Call only while no Connect is in flight, on a driver from the factories above.
-void set_poll_spawn_for_testing(SafetyMonitorDriver& driver, std::function<std::thread(std::function<void()>)> spawn);
+/// Test seams of the conditions safety monitor (issue #3888): each field replaces one slot's thread factory.
+struct ConditionsSafetyMonitorSeams {
+    /// The poll slot, so a case can make the poll's start at the end of a Connect fail. Set it while no Connect is in
+    /// flight.
+    util::TestSpawn poll_spawn;
+};
+
+/// The seams of a driver from the factories above, valid for its lifetime. Throws std::bad_cast on any other driver.
+ConditionsSafetyMonitorSeams& seams_for_testing(SafetyMonitorDriver& driver);
 
 }  // namespace alpacacore::vendor::conditions

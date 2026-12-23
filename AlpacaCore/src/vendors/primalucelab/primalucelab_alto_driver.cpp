@@ -39,6 +39,8 @@ constexpr auto kMoveStartGrace = std::chrono::seconds(3);
 // A move that has not reached its end by then is a failed move. INDI sets no bound; a full travel took about 35 s on
 // the rig's ALTO-1 and 36 s on its ALTO-2, so this leaves room for the larger, untested ALTO-3 and ALTO-3L.
 constexpr auto kMoveTimeout = std::chrono::seconds(120);
+// A MOT_STOP with no answer is sent again, this many times in all; each waits at most the link's 1 s reply timeout.
+constexpr int kStopTries = 3;
 constexpr const char* kLog = "PrimaLuceLab";
 
 enum class AltoEnd : std::uint8_t { Closed, Open, Neither };
@@ -64,7 +66,10 @@ public:
         : AsyncConnectable("PrimaLuceLab"),
           clock_(clock),
           device_number_(device_number),
-          unit_(detail::kAltoNames, std::move(config), std::move(resolver), clock, [this] { return poll_frame(); }) {}
+          unit_(detail::kAltoNames, std::move(config), std::move(resolver), clock, [this] { return poll_frame(); }) {
+        seams_.connection_spawn.bind_sink(
+            [this](util::TestSpawn::Spawn spawn) { set_connection_spawn_for_testing(std::move(spawn)); });
+    }
 
     ~PrimaLuceAltoDriver() override {
         // Blocks new connection tasks, then joins the in-flight one: first, before members it touches die.
@@ -173,9 +178,8 @@ public:
 
     void set_brightness(int brightness) override { calibrator_on(brightness); }
 
-    void set_connect_task_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        AsyncConnectable::set_connection_spawn_for_testing(std::move(spawn));
-    }
+    // The test seams, for alto_seams_for_testing().
+    PrimaLuceAltoSeams& seams() { return seams_; }
 
     std::optional<util::TaskClock::clock::time_point> consume_link_lost_at_for_testing() {
         return unit_.consume_link_lost_at();
@@ -196,24 +200,45 @@ public:
         return cover_state_locked(*reading);
     }
 
-    bool get_cover_moving() const override { return get_cover_state() == CoverState::Moving; }
+    // True exactly while CoverState is Moving. A failed move and a faulted link throw: false would say the cover is
+    // still (decision 0030).
+    bool get_cover_moving() const override {
+        const auto reading = unit_.served();
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto state = cover_state_locked(reading);
+        if (cover_failure_) {
+            throw AlpacaException("ALTO cover move failed: " + *cover_failure_, AlpacaError::DriverException);
+        }
+        return state == CoverState::Moving;
+    }
 
     void open_cover() override { start_cover_move(true); }
 
     void close_cover() override { start_cover_move(false); }
 
-    // The ALTO has a stop (MOT_STOP). CoverState stops reporting Moving at once, as ConformU requires after
-    // HaltCover, and then reads the end the arm stopped at, or Unknown part-way.
+    // The ALTO has a stop (MOT_STOP). It is sent while the status poll is faulted too: a stop is refused only without a
+    // link. A stop with no answer is sent again, then raised with the move still reported. Once the unit has accepted
+    // it, CoverState stops reporting Moving at once, as ConformU requires after HaltCover, and then reads the end the
+    // arm stopped at, or Unknown part-way.
     void halt_cover() override {
-        (void)unit_.served();
+        unit_.ensure_connected();
         std::lock_guard<std::mutex> command(command_mutex_);
-        if (unit_.link().stop() == PrimaLuceAck::Refused) {
-            throw AlpacaException("PrimaLuceLab ALTO refused the stop", AlpacaError::DriverException);
+        auto answer = PrimaLuceAck::Silent;
+        for (int tries = 0; tries < kStopTries && answer == PrimaLuceAck::Silent; ++tries) {
+            answer = unit_.link().stop();
         }
-        std::lock_guard<std::mutex> lock(mutex_);
-        cover_target_ = CoverTarget::None;
-        cover_halted_ = true;
-        cover_failure_.reset();
+        if (answer != PrimaLuceAck::Accepted) {
+            throw AlpacaException(answer == PrimaLuceAck::Refused
+                                      ? "PrimaLuceLab ALTO refused the stop"
+                                      : "PrimaLuceLab ALTO did not answer the stop; the cover may still be moving",
+                                  AlpacaError::DriverException);
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            cover_target_ = CoverTarget::None;
+            cover_failure_.reset();
+        }
+        unit_.state().write([](AltoStatus& s) { s.halted = s.moving; });
     }
 
     // No per-vendor get_device_state(): the CoverCalibratorDriver base builds it from these getters.
@@ -225,6 +250,7 @@ private:
     void start_cover_move(bool open) {
         (void)unit_.served();
         std::lock_guard<std::mutex> command(command_mutex_);
+        unit_.ensure_connected();  // a Disconnect that came in meanwhile: send nothing
         const int target = open ? kAltoOpenPosition : kAltoClosedPosition;
         // A Silent answer is no error: the move is watched through the status frame (INDI's set reads no reply).
         if (unit_.link().move_to(target) == PrimaLuceAck::Refused) {
@@ -236,10 +262,12 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             cover_target_ = open ? CoverTarget::Open : CoverTarget::Closed;
             cover_command_at_ = clock_.now();
-            cover_halted_ = false;
             cover_failure_.reset();  // a new command clears the previous failure
         }
-        unit_.state().write([](AltoStatus& s) { s.moving = true; });
+        unit_.state().write([](AltoStatus& s) {
+            s.moving = true;
+            s.halted = false;
+        });
     }
 
     // Caller holds mutex_. Records a failed move (kept until the next command or reconnect, as the ASCOM async FAQ
@@ -249,8 +277,8 @@ private:
         const auto& s = reading.value;
         const AltoEnd end = end_of(s.position);
         if (cover_target_ == CoverTarget::None) {
-            if (s.moving && !cover_halted_) return CoverState::Moving;  // moved by PrimaLuceLab's software or by hand
-            if (s.moving) return CoverState::Unknown;  // halted: no longer reported while the motor stops
+            if (s.moving && !s.halted) return CoverState::Moving;  // moved by PrimaLuceLab's software or by hand
+            if (s.moving) return CoverState::Unknown;              // halted: no longer reported while the motor stops
             if (end == AltoEnd::Closed) return CoverState::Closed;
             if (end == AltoEnd::Open) return CoverState::Open;
             return CoverState::Unknown;
@@ -291,12 +319,15 @@ private:
 
     void clear_cover_command_locked() {
         cover_target_ = CoverTarget::None;
-        cover_halted_ = false;
         cover_failure_.reset();
     }
 
     void teardown_locked() {
-        unit_.unpublish();
+        {
+            // A command in flight commits before the frame is reset, never into the next connection's.
+            std::lock_guard<std::mutex> command(command_mutex_);
+            unit_.unpublish();
+        }
         unit_.close();
         std::lock_guard<std::mutex> lock(mutex_);
         clear_cover_command_locked();
@@ -304,22 +335,26 @@ private:
 
     AltoStatus poll_frame() {
         const auto asked_at = clock_.now();
-        const AltoStatus s = unit_.link().status();
+        AltoStatus s = unit_.link().status();
+        // A halt holds while the motor runs down and ends with the first frame that shows it stopped: a movement seen
+        // after that is a new one.
+        const auto held = unit_.state().read();
+        s.halted = s.moving && held && held->value.halted;
         note_settled(s, asked_at);
         return s;
     }
 
     util::TaskClock& clock_;
     int device_number_;
+    PrimaLuceAltoSeams seams_;  // test seams, bound in the constructor; empty in production
 
     // Lock order: transition_mutex_ -> command_mutex_ (an I/O-level lock: the command's wire exchange and its state
-    // commit) -> mutex_ (short state leaf). Getters take mutex_ only.
+    // commit; teardown_locked() takes it to unpublish the unit) -> mutex_ (short state leaf). Getters take mutex_ only.
     std::mutex transition_mutex_;
     std::mutex command_mutex_;
     mutable std::mutex mutex_;
     CoverTarget cover_target_ = CoverTarget::None;
     util::TaskClock::clock::time_point cover_command_at_{};
-    bool cover_halted_ = false;
     mutable std::optional<std::string> cover_failure_;  // set by the first read that sees the failure
 
     // Declared last: its poll touches everything above, and its destructor joins it.
@@ -337,11 +372,8 @@ std::unique_ptr<CoverCalibratorDriver> create_primalucelab_alto_deferred(
                                                              clock);
 }
 
-void set_connection_spawn_for_testing(CoverCalibratorDriver& driver,
-                                      std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* alto = dynamic_cast<PrimaLuceAltoDriver*>(&driver)) {
-        alto->set_connect_task_spawn_for_testing(std::move(spawn));
-    }
+PrimaLuceAltoSeams& alto_seams_for_testing(CoverCalibratorDriver& driver) {
+    return dynamic_cast<PrimaLuceAltoDriver&>(driver).seams();
 }
 
 std::optional<util::TaskClock::clock::time_point> consume_primalucelab_alto_link_lost_at_for_testing(

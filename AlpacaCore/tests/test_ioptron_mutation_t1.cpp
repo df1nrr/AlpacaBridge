@@ -156,15 +156,15 @@ void goto_and_wait_landed(TelescopeDriver& driver, FakeIoptronMount& mount, doub
 
 // A thread for each MoveAxis cap slot that never runs the cap body, so a case may hold a jog on the task clock.
 void idle_move_axis_caps(TelescopeDriver& driver, FakeTaskClock& clock) {
-    io::set_move_axis_cap_spawn_for_testing(driver,
-                                            [&clock](std::function<void()>) { return clock.spawn_without_body(); });
+    io::seams_for_testing(driver).move_axis_cap_spawn.set(
+        [&clock](std::function<void()>) { return clock.spawn_without_body(); });
 }
 
 // The state poll thread of the latest Connect, from the poll's spawn seam: wait_for_waiters() counts every task parked
 // on the clock, so a case where more than the poll and the clock-sync body park names the poll by its thread.
 std::shared_ptr<std::atomic<std::thread::id>> record_poll_thread(TelescopeDriver& driver) {
     auto id = std::make_shared<std::atomic<std::thread::id>>();
-    io::set_state_poll_spawn_for_testing(driver, [id](std::function<void()> body) {
+    io::seams_for_testing(driver).state_poll_spawn.set([id](std::function<void()> body) {
         std::thread thread(std::move(body));
         id->store(thread.get_id());
         return thread;
@@ -326,6 +326,49 @@ TEST_CASE("iOptron telescope - stopping a Dec MoveAxis sends :qD# and ends Slewi
     REQUIRE(mount.count(":qD#") == 0);
     driver->move_axis(1, 0.0);
     CHECK(mount.count(":qD#") == 1);
+    CHECK_FALSE(driver->get_slewing());
+    driver->set_connected(false);
+}
+
+// #3904: the Disconnect sends the stop of the jogging axis alone, which leaves a GOTO of the other running. ":Q#" would
+// end both.
+TEST_CASE("iOptron telescope - a Disconnect during a MoveAxis sends that axis's stop and no :Q#",
+          "[ioptron][telescope][unit][fake][moveaxis]") {
+    FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
+    FakeTaskClock clock;
+    auto driver = connected_driver(mount, clock);
+    idle_move_axis_caps(*driver, clock);
+    int axis = 0;
+    SECTION("RA") { axis = 0; }
+    SECTION("Dec") { axis = 1; }
+    driver->move_axis(axis, driver->get_axis_rate_range(axis).first);
+    driver->set_connected(false);
+    REQUIRE(wait_until([&] { return mount.count(axis == 0 ? ":qR#" : ":qD#") == 1; }));
+    CHECK(mount.count(axis == 0 ? ":qD#" : ":qR#") == 0);
+    CHECK(mount.count(":Q#") == 0);
+}
+
+// The mount parked under the jog, by its hand controller. The stop goes out before the parked check, and the Tracking
+// from before the jog does not come back on a parked mount.
+TEST_CASE("iOptron telescope - MoveAxis at rate 0 on a mount that parked stops the axis and starts no tracking (#3905)",
+          "[ioptron][telescope][unit][fake][moveaxis]") {
+    FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
+    FakeTaskClock clock;
+    auto driver = connected_driver(mount, clock);
+    idle_move_axis_caps(*driver, clock);
+    age_past_connect_grace(clock);
+    driver->set_tracking(true);
+    int axis = 0;
+    SECTION("RA") { axis = 0; }
+    SECTION("Dec") { axis = 1; }
+    driver->move_axis(axis, driver->get_axis_rate_range(axis).first);
+    mount.set_system_status(6);  // parked
+    poll_tick_until_read(clock, mount);
+    REQUIRE(driver->get_at_park());
+    const int starts = mount.count(":ST1#");
+    require_alpaca_error([&] { driver->move_axis(axis, 0.0); }, AlpacaError::InvalidWhileParked);
+    CHECK(mount.count(axis == 0 ? ":qR#" : ":qD#") == 1);
+    CHECK(mount.count(":ST1#") == starts);
     CHECK_FALSE(driver->get_slewing());
     driver->set_connected(false);
 }
@@ -621,7 +664,7 @@ TEST_CASE("iOptron telescope - the stop check of a relink stop starts as the Con
     auto driver = connected_driver(mount, clock);
     idle_move_axis_caps(*driver, clock);
     std::atomic<int> checks{0};
-    io::set_stop_verify_spawn_for_testing(*driver, [&](std::function<void()> body) {
+    io::seams_for_testing(*driver).stop_verify_spawn.set([&](std::function<void()> body) {
         ++checks;
         return std::thread(std::move(body));
     });
@@ -702,7 +745,7 @@ struct ClockSyncRig {
         io::set_state_poll_paused_for_testing(*driver, true);
         io::set_host_utc_source_for_testing(
             *driver, [this] { return std::chrono::system_clock::time_point(seconds(host_s.load())); });
-        io::set_clock_sync_utc_hook_for_testing(*driver, [this](bool after_send) {
+        io::seams_for_testing(*driver).clock_sync_utc.set([this](bool after_send) {
             if (after_send) ++passes;
         });
     }
@@ -757,7 +800,7 @@ TEST_CASE("iOptron telescope - a host clock change during a Connect over a lost 
     REQUIRE_FALSE(rig.driver->get_connected());
 
     alpacacore::test::Latch held;
-    io::set_connected_entry_hook_for_testing(*rig.driver, [&] { held.block(); });
+    io::seams_for_testing(*rig.driver).connected_entry.set([&] { held.block(); });
     const int before = rig.passes.load();
     std::thread client([&] { rig.driver->set_connected(true); });
     REQUIRE(held.wait_entered());
@@ -766,7 +809,7 @@ TEST_CASE("iOptron telescope - a host clock change during a Connect over a lost 
     rig.driver->on_host_clock_changed(kStepped);  // stored: the Connect holds transition_mutex_
     held.release();
     client.join();
-    io::set_connected_entry_hook_for_testing(*rig.driver, {});
+    io::seams_for_testing(*rig.driver).connected_entry.set({});
     REQUIRE(rig.driver->get_connected());
 
     rig.driver->set_utc_date(kRealHost + seconds(60));  // the client's write, before the pass runs

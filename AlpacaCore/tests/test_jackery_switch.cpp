@@ -29,6 +29,10 @@
 #include <alpacacore/vendor/jackery/jackery_switch_driver.h>
 #include <alpacacore/version.h>
 
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+#include <alpacacore/vendor/remotealpaca/remotealpaca_switch_driver.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -43,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -211,7 +216,7 @@ TEST_CASE("Jackery Switch Driver - Defaults", "[jackery][switch][unit]") {
 TEST_CASE("Jackery Switch Driver - Device metadata", "[jackery][switch][unit]") {
     Rig rig(3, config_of("testjackery0001"));
     CHECK(rig.driver->get_device_number() == 3);
-    const std::string description = "Jackery Explorer power station gauges over Bluetooth LE, serial ...0001";
+    const std::string description = "Jackery power station, serial ...0001";
     CHECK(rig.driver->get_description() == description);
     CHECK(rig.driver->get_driver_info() ==
           "AlpacaCore Jackery Switch driver (read-only gauges, Bluetooth LE through BlueZ)");
@@ -226,7 +231,7 @@ TEST_CASE("Jackery Switch Driver - Device metadata", "[jackery][switch][unit]") 
     // A fault code the unit reports shows in the Description, never the full serial (decision 0028 rule 11).
     rig.unit->set_status(status_json({{"rb", 75}, {"ec", 7}}));
     rig.poll();
-    CHECK(rig.driver->get_description() == description + "; unit reports fault code 7");
+    CHECK(rig.driver->get_description() == description + "; fault code 7");
     CHECK_FALSE(contains(rig.driver->get_description(), kSerial));
     rig.driver->set_connected(false);
     CHECK(rig.driver->get_description() == description);
@@ -332,6 +337,10 @@ TEST_CASE("Jackery Switch Driver - Value range validation", "[jackery][switch][u
         require_alpaca_error([&] { sw.set_switch_value(0, bad); }, AlpacaError::InvalidValue);
         require_alpaca_error([&] { sw.set_async_value(0, bad); }, AlpacaError::InvalidValue);
     }
+    // So is a value outside the gauge's fixed range; one inside it gets the connection check.
+    require_alpaca_error([&] { sw.set_switch_value(0, 101.0); }, AlpacaError::InvalidValue);
+    require_alpaca_error([&] { sw.set_switch_value(3, -41.0); }, AlpacaError::InvalidValue);
+    require_alpaca_error([&] { sw.set_switch_value(3, -40.0); }, AlpacaError::NotConnected);
     rig.connect();
     for (const int id : {-1, 6}) {
         CAPTURE(id);
@@ -651,7 +660,7 @@ TEST_CASE("Jackery Switch Driver - a Disconnect queued against a relink over a l
     REQUIRE_FALSE(sw.get_connected());
     REQUIRE_FALSE(sw.get_link_fault().empty());
 
-    jackery::set_connection_spawn_for_testing(sw, [&go](std::function<void()> task) {
+    jackery::seams_for_testing(sw).connection_spawn.set([&go](std::function<void()> task) {
         return std::thread([&go, task = std::move(task)] {
             alpacacore::test::hold_until(go);
             task();
@@ -706,3 +715,14 @@ TEST_CASE("Jackery Switch Driver - a Connect waits for the sibling's last Discon
     CHECK(rig.unit->violations().empty());
     rig.driver->set_connected(false);
 }
+
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+TEST_CASE("Jackery Switch Driver - the test seams refuse another vendor's driver",
+          "[jackery][switch][unit][test-seams]") {
+    alpacacore::vendor::remotealpaca::RemoteDeviceConfig config;
+    config.host = "127.0.0.1";
+    config.port = 11111;
+    auto other = alpacacore::vendor::remotealpaca::create_remotealpaca_switch(0, config);
+    CHECK_THROWS_AS(alpacacore::vendor::jackery::seams_for_testing(*other), std::bad_cast);
+}
+#endif

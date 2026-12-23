@@ -19,6 +19,10 @@
 #include <alpacacore/vendor/svbony/svbony_camera_driver.h>
 #include <alpacacore/version.h>
 
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+#include <alpacacore/vendor/remotealpaca/remotealpaca_camera_driver.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -34,6 +38,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -51,7 +56,7 @@ namespace {
 
 using alpacacore::test::require_alpaca_error;
 
-} // namespace
+}  // namespace
 
 TEST_CASE("SVBONY Camera Driver - Defaults", "[svbony][camera][unit]") {
     auto driver = alpacacore::vendor::svbony::create_svbony_camera(0, 0);
@@ -286,7 +291,7 @@ TEST_CASE("SVBONY Camera Driver - A name refresh that overlapped a connect does 
     refresher.join();
 
     CHECK(camera->get_name() == "SVBONY Fake SVBONY Camera");
-    CHECK(camera->get_sensor_name() == "Fake SVBONY Camera");
+    CHECK(camera->get_sensor_name().empty());  // the SDK names the camera model, never the sensor part (#3911)
     camera->set_connected(false);
 }
 
@@ -2110,8 +2115,15 @@ TEST_CASE("SVBONY Camera Driver - PulseGuide on a camera without guiding support
     CHECK(code == alpacacore::AlpacaError::NotImplemented);
     CHECK(text == "Pulse guide not supported");
     require_alpaca_error([&] { camera->pulse_guide(4, 0); }, alpacacore::AlpacaError::InvalidValue);
-    CHECK_FALSE(camera->get_is_pulse_guiding());
     CHECK(sdk.call_count("pulse_guide") == 0);
+}
+
+TEST_CASE("SVBONY Camera Driver - IsPulseGuiding without a guide port is not implemented",
+          "[svbony][camera][unit][fake-sdk]") {
+    alpacacore::test::FakeSVBSDK sdk;
+    sdk.edit_camera([](auto& info) { info.supports_pulse_guide = false; });
+    auto camera = alpacacore::vendor::svbony::create_svbony_camera(0, 0, sdk);
+    alpacacore::test::check_is_pulse_guiding_without_port(*camera);
 }
 
 TEST_CASE("SVBONY Camera Driver - a pulse failure that is no AlpacaException is raised as a DriverException",
@@ -2139,14 +2151,14 @@ TEST_CASE("SVBONY Camera Driver - a PulseGuide whose drain cannot start changes 
           "[svbony][camera][unit][fake-sdk][issue2735]") {
     alpacacore::test::FakeSVBSDK sdk;
     auto camera = svbony_connected_camera(sdk);
-    alpacacore::vendor::svbony::set_pulse_spawn_for_testing(*camera, [](std::function<void()>) -> std::thread {
+    alpacacore::vendor::svbony::seams_for_testing(*camera).pulse_spawn.set([](std::function<void()>) -> std::thread {
         throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
     });
     CHECK(error_of([&] { camera->pulse_guide(0, 10); }).first == alpacacore::AlpacaError::DriverException);
     CHECK_FALSE(camera->get_is_pulse_guiding());
 
-    alpacacore::vendor::svbony::set_pulse_spawn_for_testing(
-        *camera, [](std::function<void()> fn) { return std::thread(std::move(fn)); });
+    alpacacore::vendor::svbony::seams_for_testing(*camera).pulse_spawn.set(
+        [](std::function<void()> fn) { return std::thread(std::move(fn)); });
     camera->pulse_guide(1, 10);
     REQUIRE(wait_until([&] { return !camera->get_is_pulse_guiding(); }));
     const auto pulses = sdk.pulses();
@@ -2308,7 +2320,6 @@ TEST_CASE("SVBONY Camera Driver - a redundant Disconnect keeps the camera info r
     REQUIRE(camera->get_max_adu() == 4095);
     camera->set_connected(false);
     CHECK(camera->get_max_adu() == 4095);
-    CHECK(camera->get_sensor_name() == "Fake SVBONY Camera");
     CHECK(sdk.call_count("stop_video_capture") == 0);
 }
 
@@ -2921,7 +2932,7 @@ TEST_CASE("SVBONY Camera Driver - a Name refresh that overlapped a connect keeps
         sdk.set_camera_name("Stale");
         hold.holds.at("enumerate_cameras").release = true;
         refresher.join();
-        CHECK(camera->get_sensor_name() == "Fake SVBONY Camera");
+        CHECK(camera->get_name() == "SVBONY Fake SVBONY Camera");
     }
     SECTION("a connect is still inside the SDK open") {
         connector = std::thread(
@@ -2930,7 +2941,7 @@ TEST_CASE("SVBONY Camera Driver - a Name refresh that overlapped a connect keeps
         sdk.set_camera_name("Stale");
         hold.holds.at("enumerate_cameras").release = true;
         refresher.join();
-        CHECK(camera->get_sensor_name() == "Fake SVBONY Camera");
+        CHECK(camera->get_name() == "SVBONY Fake SVBONY Camera");
         hold.holds.at("open_camera").release = true;
         connector.join();
         CHECK(camera->get_connected());
@@ -2949,3 +2960,14 @@ TEST_CASE("SVBONY Camera Driver - Gain and Offset take the ends of their ranges"
     camera->set_offset(0);
     CHECK(camera->get_offset() == 0);
 }
+
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+TEST_CASE("SVBONY Camera Driver - the test seams refuse another vendor's driver",
+          "[svbony][camera][unit][test-seams]") {
+    alpacacore::vendor::remotealpaca::RemoteDeviceConfig config;
+    config.host = "127.0.0.1";
+    config.port = 11111;
+    auto other = alpacacore::vendor::remotealpaca::create_remotealpaca_camera(0, config);
+    CHECK_THROWS_AS(alpacacore::vendor::svbony::seams_for_testing(*other), std::bad_cast);
+}
+#endif

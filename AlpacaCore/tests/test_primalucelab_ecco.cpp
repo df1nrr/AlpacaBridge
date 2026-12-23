@@ -32,12 +32,14 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <typeinfo>
 #include <vector>
 
 #include "catch2_compat.h"
 #include "connect_hold_gate.h"
 #include "deferred_connect_cases.h"
 #include "driver_rig.h"
+#include "fake_observingconditions_source.h"
 #include "fake_primalucelab_ecco.h"
 #include "fake_task_clock.h"
 #include "fake_usb_serial_tree.h"
@@ -274,8 +276,7 @@ TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - Device specifics once 
 
     CHECK(d.get_name() == "PrimaLuceLab ECCO2");
     CHECK(d.get_device_firmware() == std::optional<std::string>("2.0"));
-    CHECK(d.get_description().find(rig.fake().slave_path()) != std::string::npos);
-    CHECK(d.get_description().find("serial ECCO2FAKE01") != std::string::npos);
+    CHECK(d.get_description() == "PrimaLuceLab ECCO sensor on " + rig.fake().slave_path() + ", serial ECCO2FAKE01");
     CHECK(d.get_temperature() == Catch::Approx(22.12));
     CHECK(d.get_humidity() == Catch::Approx(39.51));
     CHECK(d.get_pressure() == Catch::Approx(972.26));
@@ -340,6 +341,31 @@ TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - Value range validation
     require_alpaca_error([&] { (void)offline->get_time_since_last_update("Temperature"); }, AlpacaError::NotConnected);
     offline->set_average_period(0.0);
     CHECK(offline->get_average_period() == 0.0);
+}
+
+// #3922: ASCOM wants SensorDescription answered while disconnected, and every ECCO has the same four sensors.
+TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - SensorDescription answers while disconnected",
+          "[primalucelab][ecco][observingconditions][fake]") {
+    EccoRig rig;
+    REQUIRE(rig.fake().ok());
+    auto& d = rig.driver();
+    const auto check_answers = [&d] {
+        CHECK(d.get_sensor_description("Temperature").find("Ta") != std::string::npos);
+        CHECK(d.get_sensor_description("Humidity").find("Ha") != std::string::npos);
+        CHECK(d.get_sensor_description("Pressure").find("not reduced to sea level") != std::string::npos);
+        CHECK(d.get_sensor_description("DewPoint").find("computed") != std::string::npos);
+        for (const char* name : {"CloudCover", "RainRate", "SkyBrightness", "SkyQuality", "SkyTemperature", "StarFWHM",
+                                 "WindDirection", "WindGust", "WindSpeed"}) {
+            INFO(name);
+            require_alpaca_error([&] { (void)d.get_sensor_description(name); }, AlpacaError::PropertyNotImplemented);
+        }
+    };
+    check_answers();
+    REQUIRE(rig.connect());
+    check_answers();
+    d.set_connected(false);
+    check_answers();
+    require_alpaca_error([&] { (void)d.get_temperature(); }, AlpacaError::NotConnected);
 }
 
 TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - State machine",
@@ -561,14 +587,14 @@ TEST_CASE(
     rig.fake().set_ambient("1700", "6000", "96000");
     rig.clock().advance(1500ms);
     bool reconnected = false;
-    pll::set_ecco_after_refresh_read_for_testing(d, [&] {
+    pll::seams_for_testing(d).after_refresh_read.set([&] {
         if (reconnected) return;
         d.set_connected(false);
         rig.fake().set_ambient("1850", "6000", "96000");
         reconnected = rig.connect();
     });
     d.refresh();  // read 17.00, then the hook reconnects, which reads 18.50
-    pll::set_ecco_after_refresh_read_for_testing(d, nullptr);
+    pll::seams_for_testing(d).after_refresh_read.set(nullptr);
     REQUIRE(reconnected);
     CHECK(d.get_connected());
     CHECK(d.get_temperature() == Catch::Approx(18.5));
@@ -798,7 +824,7 @@ TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - a refused poll thread 
     FakePrimaLuceLabEcco fake;
     REQUIRE(fake.ok());
     auto driver = pll::create_primalucelab_ecco(0, fake.slave_path(), clock);
-    pll::set_ecco_poll_spawn_for_testing(*driver, [](std::function<void()>) -> std::thread {
+    pll::seams_for_testing(*driver).poll_spawn.set([](std::function<void()>) -> std::thread {
         throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
     });
     CHECK(error_code_of([&] { driver->set_connected(true); }) == AlpacaError::DriverException);
@@ -806,8 +832,8 @@ TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - a refused poll thread 
     CHECK_FALSE(alpacacore::util::is_serial_port_in_use(fake.slave_path()));
     CHECK(clock.waiter_count() == 0);
 
-    pll::set_ecco_poll_spawn_for_testing(*driver,
-                                         [](std::function<void()> body) { return std::thread(std::move(body)); });
+    pll::seams_for_testing(*driver).poll_spawn.set(
+        [](std::function<void()> body) { return std::thread(std::move(body)); });
     REQUIRE(alpacacore::test::connect_and_park(*driver, clock, kBound));
     CHECK(driver->get_temperature() == Catch::Approx(22.12));
 }
@@ -1051,4 +1077,10 @@ TEST_CASE("PrimaLuceLab ECCO scan - USB tokens", "[primalucelab][ecco][autodetec
     const auto& tokens = pll::ecco_usb_tokens();
     CHECK(std::find(tokens.begin(), tokens.end(), "0403") != tokens.end());
     CHECK(std::find(tokens.begin(), tokens.end(), "FTDI") != tokens.end());
+}
+
+TEST_CASE("PrimaLuceLab ECCO ObservingConditions Driver - the test seams refuse another vendor's driver",
+          "[primalucelab][ecco][unit][test-seams]") {
+    alpacacore::test::FakeObservingConditionsSource other;  // this executable links no other vendor
+    CHECK_THROWS_AS(alpacacore::vendor::primalucelab::seams_for_testing(other), std::bad_cast);
 }

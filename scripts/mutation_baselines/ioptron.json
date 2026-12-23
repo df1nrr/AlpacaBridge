@@ -984,22 +984,6 @@
     ]
   },
   {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_iguider_camera_driver.cpp",
-    "at": 922,
-    "mutator": "cxx_remove_void_call",
-    "line": "dynamic_cast<IGuiderCameraDriver&>(camera).set_stream_spawn_for_testing(std::move(spawn));",
-    "classification": "misreport",
-    "reason": "The IR also has a __cxa_bad_cast variant. Omitting the stream spawn forwarder by hand prevents the injection in 'iOptron iGuider closes the streaming handle when its worker cannot start and accepts a retry'."
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_iguider_camera_driver.cpp",
-    "at": 927,
-    "mutator": "cxx_remove_void_call",
-    "line": "dynamic_cast<IGuiderCameraDriver&>(camera).set_exposure_spawn_for_testing(std::move(spawn));",
-    "classification": "misreport",
-    "reason": "The IR also has a __cxa_bad_cast variant. Removing the exposure spawn forwarder by hand fails 'iOptron iGuider Camera Driver - an exposure whose body cannot start leaves the camera idle and usable'."
-  },
-  {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_protocol_wrapper.cpp",
     "at": 135,
     "mutator": "cxx_lt_to_le",
@@ -1754,14 +1738,6 @@
       23,
       "((void)(connected_), true)"
     ]
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
-    "at": 545,
-    "mutator": "cxx_remove_void_call",
-    "line": "if (hook) hook();",
-    "classification": "misreport",
-    "reason": "Mull's exact mutant passes the case (3 runs). The same removal made by hand (`if (hook) (void)(hook);`) fails it 3 of 3 on ARM64: the exit hook never runs, so REQUIRE(delivered) at test_ioptron_clock_sync_slot.cpp:898 fails."
   },
   {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
@@ -3365,7 +3341,7 @@
     "mutator": "cxx_assign_const",
     "line": "frame.status.is_slewing = true;",
     "classification": "skipped-gap",
-    "reason": "frame.status.is_slewing = true after Park/Unpark could not be pinned: Park's own direct status read is sampled at the instant its window opens, so `slew_hold_.active(frame.status_sampled_at)` keeps Slewing true until the next poll whatever the flag says, and an Unpark case with the poll paused past its 2 s window still read Slewing true with the flag written false by hand (some other term holds it; not found). The next poll (250 ms) replaces the frame."
+    "reason": "frame.status.is_slewing = true after Park/Unpark could not be pinned: after a Park `driver_motion_` keeps Slewing true until the poll lands it, whatever the flag says, and an Unpark case with the poll paused past its 2 s window still read Slewing true with the flag written false by hand (some other term holds it; not found). The next poll (250 ms) replaces the frame."
   },
   {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
@@ -3814,14 +3790,6 @@
   },
   {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
-    "at": 3434,
-    "mutator": "cxx_replace_scalar_call_zr",
-    "line": "(!status.is_at_home || slew_hold_.active(now) || !home_search_seen_moving_);",
-    "classification": "equivalent",
-    "reason": "slew_hold_.active(now) inside search_running only matters when the status reads 7 with home_search_seen_moving_ set; a status that showed motion set slew_hold_motion_seen_ (:3395-3396) and this no-motion 7 then cleared the hold a few lines above (:3397-3398), so the hold is never active there."
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
     "at": 3483,
     "mutator": "cxx_remove_void_call",
     "line": "note_zero_search_motion_locked(status);",
@@ -3841,7 +3809,7 @@
     "mutator": "cxx_remove_void_call",
     "line": "clear_slew_hold_locked();",
     "classification": "equivalent",
-    "reason": "The hold a stopped zero search leaves open is never read: stop_zero_search_locked() stores last_slew_error_, so Slewing throws it, the poll returns early on it (:2924) and PulseGuide does not read the hold while no driver motion runs; every command that clears the error re-arms or clears the window itself (the initiators, MoveAxis, AbortSlew).",
+    "reason": "The hold a stopped zero search leaves open is never read: stop_zero_search_locked() stores last_slew_error_, so Slewing throws it, the poll returns early on it (:2924) and PulseGuide never reads the hold; every command that clears the error re-arms or clears the window itself (the initiators, MoveAxis, AbortSlew).",
     "identity": [
       8,
       9,
@@ -3927,7 +3895,7 @@
     "mutator": "cxx_remove_void_call",
     "line": "clear_slew_hold_locked();",
     "classification": "equivalent",
-    "reason": "The hold a bound stop leaves open is never read: the stop stores last_slew_error_ first, so Slewing throws it, the poll returns early on it (:2924) and PulseGuide does not read the hold while no driver motion runs; every command that clears the error re-arms or clears the window itself.",
+    "reason": "The hold a bound stop leaves open is never read: the stop stores last_slew_error_ first, so Slewing throws it, the poll returns early on it (:2924) and PulseGuide never reads the hold; every command that clears the error re-arms or clears the window itself.",
     "identity": [
       9,
       9,
@@ -4242,14 +4210,6 @@
     "line": "while (host_clock_gate_.owed()) {",
     "classification": "equivalent",
     "reason": "With the loop condition true and nothing owed, take_owed() returns false (:4329) or the lock try fails and the call returns (:4324); the only difference is the busy hook firing with nothing owed, a test seam. Same observable behaviour."
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
-    "at": 4349,
-    "mutator": "cxx_replace_scalar_call_nz",
-    "line": "if (host_clock_busy_hook_) host_clock_busy_hook_();  // test seam: no driver lock held",
-    "classification": "equivalent",
-    "reason": "Calling an empty host_clock_busy_hook_ throws std::bad_function_call, which the catch (...) at :4333 swallows, ending the drain exactly as the return at :4324 does; with a hook set the call is the same."
   },
   {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
@@ -4598,22 +4558,6 @@
     "reason": "tcp_port is written by util::parse_network_location() before any read and read only when it returned true, so the start value is never observed."
   },
   {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
-    "at": 5413,
-    "mutator": "cxx_remove_void_call",
-    "line": "dynamic_cast<iOptronTelescopeDriver&>(driver).set_clock_sync_spawn_for_testing(std::move(spawn));",
-    "classification": "misreport",
-    "reason": "Removing the set_clock_sync_spawn_for_testing forwarder call by hand fails 'iOptron host clock resynchronization retries the next event after a refused worker start' on ARM64 (the seam it forwards is never installed). The IR also has a __cxa_bad_cast variant."
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_telescope_driver.cpp",
-    "at": 5418,
-    "mutator": "cxx_remove_void_call",
-    "line": "dynamic_cast<iOptronTelescopeDriver&>(driver).set_state_poll_spawn_for_testing(std::move(spawn));",
-    "classification": "misreport",
-    "reason": "Removing the set_state_poll_spawn_for_testing forwarder call by hand fails 'iOptron Connect releases the mount when the state poll thread cannot start' on ARM64 (the seam it forwards is never installed). The IR also has a __cxa_bad_cast variant."
-  },
-  {
     "file": "AlpacaCore/src/vendors/ioptron/ioptron_filterwheel_driver.cpp",
     "at": 60,
     "mutator": "cxx_remove_void_call",
@@ -4942,21 +4886,6 @@
       0,
       48,
       "(void)(driver)"
-    ]
-  },
-  {
-    "file": "AlpacaCore/src/vendors/ioptron/ioptron_filterwheel_driver.cpp",
-    "at": 625,
-    "mutator": "cxx_remove_void_call",
-    "line": "dynamic_cast<IefwFilterWheelDriver&>(driver).set_move_check_hook_for_testing(std::move(hook));",
-    "classification": "misreport",
-    "reason": "The same edit by hand fails 'iOptron iEFW Filter Wheel Driver - a Disconnect between a move's two connection checks is NotConnected' (the hook never runs).",
-    "identity": [
-      1,
-      5,
-      0,
-      98,
-      "((void)(dynamic_cast<IefwFilterWheelDriver&>(driver)), (void)(std::move(hook)))"
     ]
   }
 ]

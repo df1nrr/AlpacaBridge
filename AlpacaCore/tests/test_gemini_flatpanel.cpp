@@ -58,6 +58,7 @@
 
 namespace {
 
+using alpacacore::test::alpaca_error_message;
 using alpacacore::test::require_alpaca_error;
 namespace gemini = alpacacore::vendor::gemini;
 
@@ -353,8 +354,10 @@ TEST_CASE("Gemini Flat Panel Slots - a cover body that fails reports Error until
     auto driver = connect_slot_pro(panel);
 
     driver->open_cover();
-    REQUIRE(slot_wait_until([&] { return !driver->get_cover_moving(); }, milliseconds(3000)));
+    REQUIRE(slot_wait_until([&] { return driver->get_cover_state() != CoverState::Moving; }, milliseconds(3000)));
     CHECK(failed_commands.load() == 1);
+    CHECK(alpaca_error_message([&] { (void)driver->get_cover_moving(); }, alpacacore::AlpacaError::DriverException)
+              .starts_with("Gemini flat panel cover move failed: "));
     // Never a live >S# read in between: Error from the moment the body ends.
     for (int i = 0; i < 3; ++i) {
         CHECK(driver->get_cover_state() == CoverState::Error);
@@ -434,6 +437,8 @@ TEST_CASE("Gemini Flat Panel Slots - after a missing cover reply a TimedOut stat
     driver->open_cover();
     panel.set_reply_override(">S#", "*S0M0L3C0D76C405O#");  // the panel reports TimedOut
     CHECK(first_settled_cover_state(*driver) == CoverState::Error);
+    CHECK(alpaca_error_message([&] { (void)driver->get_cover_moving(); }, alpacacore::AlpacaError::DriverException) ==
+          "Gemini flat panel cover move failed: the panel reports that the cover timed out");
 }
 
 TEST_CASE("Gemini Flat Panel Slots - a late cover ack after a silent open does not disturb the next replies",
@@ -464,12 +469,16 @@ TEST_CASE("Gemini Flat Panel Slots - after a missing cover reply a failed status
     wait_for_missing_reply(panel);
     panel.set_reply_override(">S#", "*Z#");  // unparsable status
     CHECK(driver->get_cover_state() == CoverState::Error);
+    require_alpaca_error([&] { (void)driver->get_cover_moving(); }, alpacacore::AlpacaError::DriverException);
 
     // The next start clears the record: the same bad status read is Unknown again.
     driver->close_cover();
-    REQUIRE(
-        slot_wait_until([&] { return panel.count(">C#") == 1 && !driver->get_cover_moving(); }, milliseconds(3000)));
+    REQUIRE(slot_wait_until([&] { return panel.count(">C#") == 1 && driver->get_cover_state() != CoverState::Moving; },
+                            milliseconds(3000)));
     CHECK(driver->get_cover_state() == CoverState::Unknown);
+    // A cover that cannot be read back is not known to be still.
+    CHECK(alpaca_error_message([&] { (void)driver->get_cover_moving(); }, alpacacore::AlpacaError::DriverException)
+              .starts_with("Gemini flat panel cover status read failed: "));
 }
 
 TEST_CASE("Gemini Flat Panel Slots - a reconnect clears the missing cover reply record",
@@ -505,8 +514,12 @@ TEST_CASE("Gemini Flat Panel Slots - a calibrator body that fails reports Error 
     driver->open_cover();
     REQUIRE(slot_wait_until([&] { return panel.count(">O#") == 1; }, milliseconds(1000)));
     driver->calibrator_on(80);  // background path: the cover holds the port
-    REQUIRE(slot_wait_until([&] { return !driver->get_calibrator_changing(); }, milliseconds(3000)));
+    REQUIRE(slot_wait_until([&] { return driver->get_calibrator_state() != CalibratorState::NotReady; },
+                            milliseconds(3000)));
     CHECK(driver->get_calibrator_state() == CalibratorState::Error);
+    CHECK(
+        alpaca_error_message([&] { (void)driver->get_calibrator_changing(); }, alpacacore::AlpacaError::DriverException)
+            .starts_with("Gemini flat panel calibrator command failed: "));
     CHECK(failed_commands.load() == 1);
     CHECK(driver->get_brightness() == 0);  // the failed command was not committed
 
@@ -515,6 +528,7 @@ TEST_CASE("Gemini Flat Panel Slots - a calibrator body that fails reports Error 
         panel.set_reply_override(">L#", "");
         driver->calibrator_on(50);
         CHECK(driver->get_calibrator_state() == CalibratorState::Ready);
+        CHECK_FALSE(driver->get_calibrator_changing());
         CHECK(driver->get_brightness() == 50);
     }
     SECTION("reconnect clears the failure before reporting the panel's state") {
@@ -1006,6 +1020,140 @@ TEST_CASE("Gemini flat panel wrapper - a lost link released before a reconnect n
     CHECK(alpacacore::util::is_serial_port_in_use(next.slave_path()));
     CHECK(wrapper.is_connected());
     CHECK(wrapper.link_alive());
+}
+
+// #3922: Falsified by: gemini_flatpanel_protocol_wrapper.cpp lose_unplugged_link() not re-checking link_.lost() once it
+// has tried the I/O lock, so a late unplug handler closes, or stamps, the session that replaced the lost one.
+TEST_CASE("Gemini flat panel wrapper - a late unplug handler leaves the session that replaced the lost one alone",
+          "[gemini][flatpanel][unit][fake][link-lost]") {
+    const bool busy = GENERATE(false, true);  // the new session has a command on the wire, or none
+    alpacacore::test::ConnectHoldGate gate;
+    FakeGeminiFlatPanel pulled;
+    FakeGeminiFlatPanel next;
+    gemini::GeminiFlatPanelProtocolWrapper wrapper;
+    (void)wrapper.connect(panel_config(pulled.slave_path(), gemini::FlatPanelModel::Pro));
+    const auto next_config = panel_config(next.slave_path(), gemini::FlatPanelModel::Pro);
+    std::jthread exchange;
+    pulled.unplug();
+    REQUIRE(alpacacore::test::hold_in_link_loss_gap(
+        [&] { (void)wrapper.link_alive(); },
+        [&] {
+            wrapper.disconnect();
+            (void)wrapper.connect(next_config);
+            if (!busy) return;
+            next.set_reply_delay(">J#", milliseconds(1));  // the gate holds the reply
+            exchange =
+                std::jthread([&] { (void)alpacacore::test::worker_code_of([&] { (void)wrapper.get_brightness(); }); });
+            REQUIRE(gate.wait_entered(std::chrono::seconds(4)));
+        }));
+    gate.release();
+    if (exchange.joinable()) exchange.join();
+    CHECK(alpacacore::util::is_serial_port_in_use(next.slave_path()));
+    CHECK(wrapper.is_connected());
+    CHECK(wrapper.link_alive());
+    CHECK_FALSE(wrapper.consume_link_lost_at().has_value());
+    CHECK(wrapper.get_brightness() == 0);
+}
+
+// #3922: Falsified by: gemini_flatpanel_driver.cpp GeminiFlatPanelV2Driver::teardown_locked() keeping the calibrator
+// state, so a reconnect whose state read fails serves the last session's.
+TEST_CASE("Gemini Flat Panel Slots - a reconnect whose state read fails does not serve the last session's calibrator",
+          "[gemini][flatpanel][unit][fake]") {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    driver->calibrator_on(120);
+    REQUIRE(driver->get_calibrator_state() == CalibratorState::Ready);
+    driver->set_connected(false);
+    panel.set_reply_override(">S", kOverlongReply);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    CHECK(driver->get_calibrator_state() == CalibratorState::Off);
+    CHECK(driver->get_brightness() == 0);
+    driver->set_connected(false);
+}
+
+// #3922: Falsified by: gemini_flatpanel_driver.cpp GeminiFlatPanelV2Driver::run_calibrator_command() publishing its
+// result while disconnected.
+TEST_CASE("Gemini Flat Panel Slots - a command finishing during a disconnect does not republish its state",
+          "[gemini][flatpanel][unit][fake]") {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    alpacacore::test::ConnectHoldGate gate;
+    panel.set_reply_delay(">B40#", milliseconds(1));  // the gate holds the reply
+    std::jthread caller([&] { driver->calibrator_on(40); });
+    REQUIRE(gate.wait_entered(std::chrono::seconds(4)));
+    std::jthread disconnecting([&] { driver->set_connected(false); });
+    REQUIRE(slot_wait_until([&] { return !driver->get_connected(); }, milliseconds(3000)));
+    gate.release();
+    caller.join();
+    disconnecting.join();
+
+    panel.set_reply_override(">S", kOverlongReply);
+    driver->set_connected(true);
+    CHECK(driver->get_brightness() == 0);
+    CHECK(driver->get_calibrator_state() == CalibratorState::Off);
+    driver->set_connected(false);
+}
+
+// #3922: Falsified by: gemini_flatpanel_driver.cpp read_cover() not checking cover_in_flight_ again under the status
+// read lock, so the read waits behind the whole cover travel.
+TEST_CASE("Gemini Flat Panel Slots - a CoverState read overtaken by OpenCover reads Moving at once",
+          "[gemini][flatpanel][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;
+    FakeGeminiFlatPanel panel;
+    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
+    driver->set_connected(true);
+    clock.advance(milliseconds(1100));  // the connect's cover reading is no longer fresh
+    alpacacore::test::ConnectHoldGate travel;
+    panel.set_reply_delay(">O#", milliseconds(1));  // the cover travels until the gate lets it go
+
+    alpacacore::test::Latch reading;
+    auto& seams = gemini::flatpanel_motorized_seams_for_testing(*driver);
+    seams.cover_read_started.set([&] { reading.block(); });
+    std::atomic<bool> returned{false};
+    std::atomic<CoverState> state{CoverState::Unknown};
+    std::jthread reader([&] {
+        state.store(driver->get_cover_state());
+        returned.store(true);
+    });
+    REQUIRE(reading.wait_entered());
+    driver->open_cover();
+    REQUIRE(travel.wait_entered(std::chrono::seconds(4)));  // the open holds the port
+    reading.release();
+    CHECK(slot_wait_until([&] { return returned.load(); }, milliseconds(2000)));
+    CHECK(panel.cover() == 1);  // still travelling
+    travel.release();
+    reader.join();
+    CHECK(state.load() == CoverState::Moving);
+    CHECK(slot_wait_until([&] { return driver->get_cover_state() == CoverState::Open; }, milliseconds(3000)));
+    driver->set_connected(false);
+}
+
+// #3922: Falsified by: gemini_flatpanel_driver.cpp start_cover_task()'s body sending the cover command without waiting
+// for a status read that has already claimed the wire.
+TEST_CASE("Gemini Flat Panel Slots - OpenCover lets a cover read already claimed reach the panel first",
+          "[gemini][flatpanel][unit][fake]") {
+    alpacacore::test::FakeTaskClock clock;
+    FakeGeminiFlatPanel panel;
+    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
+    driver->set_connected(true);
+    clock.advance(milliseconds(1100));  // the connect's cover reading is no longer fresh
+
+    alpacacore::test::Latch claimed;
+    gemini::flatpanel_motorized_seams_for_testing(*driver).cover_read_claimed.set([&] { claimed.block(); });
+    std::atomic<CoverState> state{CoverState::Unknown};
+    std::jthread reader([&] { state.store(driver->get_cover_state()); });
+    REQUIRE(claimed.wait_entered());
+    const int reads = panel.count(">S#");
+    driver->open_cover();  // returns at once
+    CHECK(driver->get_cover_state() == CoverState::Moving);
+    CHECK_FALSE(slot_wait_until([&] { return panel.count(">O#") > 0; }, milliseconds(200)));
+    claimed.release();
+    reader.join();
+    CHECK(state.load() == CoverState::Closed);  // asked before the move
+    CHECK(slot_wait_until([&] { return driver->get_cover_state() == CoverState::Open; }, milliseconds(3000)));
+    CHECK(panel.count(">S#") >= reads + 1);
+    driver->set_connected(false);
 }
 
 // Falsified by: gemini_flatpanel_driver.cpp start_calibrator_task() dropping release_calibrator_claim() from the
@@ -2302,7 +2450,7 @@ TEST_CASE("Gemini Flat Panel Slots - a calibrator body that throws a non-standar
     driver->set_connected(false);
 }
 
-TEST_CASE("Gemini Flat Panel Slots - HaltCover during a cover move reports Unknown until the move ends",
+TEST_CASE("Gemini Flat Panel Slots - HaltCover is not implemented and leaves a cover move reported",
           "[gemini][flatpanel][unit][fake]") {
     alpacacore::test::FakeGeminiFlatPanel panel;
     auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path());
@@ -2316,9 +2464,10 @@ TEST_CASE("Gemini Flat Panel Slots - HaltCover during a cover move reports Unkno
         REQUIRE(gate.wait_entered(std::chrono::seconds(10)));
         CHECK(driver->get_cover_state() == alpacacore::CoverState::Moving);
 
-        driver->halt_cover();
-        CHECK(driver->get_cover_state() == alpacacore::CoverState::Unknown);
-        CHECK_FALSE(driver->get_cover_moving());
+        require_alpaca_error([&] { driver->halt_cover(); }, alpacacore::AlpacaError::MethodNotImplemented);
+        // The motor still runs: Moving until the panel answers that it stopped.
+        CHECK(driver->get_cover_state() == alpacacore::CoverState::Moving);
+        CHECK(driver->get_cover_moving());
         gate.release();
         REQUIRE(alpacacore::test::wait_until([&] { return driver->get_cover_state() == alpacacore::CoverState::Open; },
                                              std::chrono::seconds(5)));
@@ -2337,30 +2486,33 @@ TEST_CASE("Gemini Flat Panel Slots - HaltCover during a cover move reports Unkno
 }
 
 namespace {
-// Restores std::thread for the flat panel slots when a case ends, however it ends.
-struct SlotSpawnReset {
-    ~SlotSpawnReset() { gemini::set_gemini_flatpanel_slot_spawn_for_testing({}); }
-};
+// Starts the cover and calibrator bodies of @p driver through @p spawn, which gets the slot's name. Call before the
+// first cover or light command.
+void set_slot_spawn(alpacacore::CoverCalibratorDriver& driver,
+                    const std::function<std::thread(std::string_view slot, std::function<void()> body)>& spawn) {
+    auto& seams = gemini::flatpanel_motorized_seams_for_testing(driver);
+    seams.cover_spawn.set([spawn](std::function<void()> body) { return spawn("cover", std::move(body)); });
+    seams.calibrator_spawn.set([spawn](std::function<void()> body) { return spawn("calibrator", std::move(body)); });
+}
 // A spawn that refuses the next thread for @p refused_slot once, as the OS does at its thread limit.
 // @p skip starts of that slot run first.
-void refuse_next_spawn(const std::string& refused_slot, std::atomic<int>& refusals, int skip = 0) {
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing(
-        [refused_slot, &refusals, skip](std::string_view slot, std::function<void()> body) {
-            if (slot == refused_slot && refusals.fetch_add(1) == skip) {
-                throw std::system_error(EAGAIN, std::generic_category(), "thread refused");
-            }
-            return std::thread(std::move(body));
-        });
+void refuse_next_spawn(alpacacore::CoverCalibratorDriver& driver, const std::string& refused_slot,
+                       std::atomic<int>& refusals, int skip = 0) {
+    set_slot_spawn(driver, [refused_slot, &refusals, skip](std::string_view slot, std::function<void()> body) {
+        if (slot == refused_slot && refusals.fetch_add(1) == skip) {
+            throw std::system_error(EAGAIN, std::generic_category(), "thread refused");
+        }
+        return std::thread(std::move(body));
+    });
 }
 }  // namespace
 
 TEST_CASE("Gemini Flat Panel Slots - a cover start the OS refuses rolls back and the next start runs",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     std::atomic<int> refusals{0};
-    refuse_next_spawn("cover", refusals);
     alpacacore::test::FakeGeminiFlatPanel panel;
     auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path());
+    refuse_next_spawn(*driver, "cover", refusals);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
 
@@ -2375,11 +2527,10 @@ TEST_CASE("Gemini Flat Panel Slots - a cover start the OS refuses rolls back and
 
 TEST_CASE("Gemini Flat Panel Slots - a calibrator start the OS refuses takes its command back",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     std::atomic<int> refusals{0};
-    refuse_next_spawn("calibrator", refusals);
     alpacacore::test::FakeGeminiFlatPanel panel;
     auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path());
+    refuse_next_spawn(*driver, "calibrator", refusals);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     alpacacore::test::ConnectHoldGate gate;  // holds the >O# reply, so the calibrator command takes the slot path
@@ -2399,10 +2550,11 @@ TEST_CASE("Gemini Flat Panel Slots - a calibrator start the OS refuses takes its
 
 TEST_CASE("Gemini Flat Panel Slots - superseded drains retire while an inline command holds the wire",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     std::atomic<int> entered{0};
     std::atomic<int> exited{0};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         if (slot != "calibrator") return std::thread(std::move(body));
         return std::thread([&, fn = std::move(body)] {
             entered.fetch_add(1);
@@ -2410,8 +2562,6 @@ TEST_CASE("Gemini Flat Panel Slots - superseded drains retire while an inline co
             exited.fetch_add(1);
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = connect_slot_pro(panel);
     panel.set_reply_delay(">B10#", milliseconds(300));
     alpacacore::test::ConnectHoldGate gate;
     std::atomic<int> inline_code{kNotConnected};
@@ -2436,17 +2586,16 @@ TEST_CASE("Gemini Flat Panel Slots - superseded drains retire while an inline co
 
 TEST_CASE("Gemini Flat Panel Slots - disconnect drops a drain queued behind an inline light command",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     std::atomic<bool> entered{false};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         if (slot != "calibrator") return std::thread(std::move(body));
         return std::thread([&, fn = std::move(body)] {
             entered.store(true);
             fn();
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = connect_slot_pro(panel);
     panel.set_reply_delay(">B10#", milliseconds(300));
     alpacacore::test::ConnectHoldGate gate;
     std::atomic<int> inline_code{kNotConnected};
@@ -2474,25 +2623,24 @@ TEST_CASE("Gemini Flat Panel Slots - disconnect drops a drain queued behind an i
 
 TEST_CASE("Gemini Flat Panel Slots - destruction stops a waiting cover before joining Connect",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     alpacacore::test::FakeTaskClock clock;
     alpacacore::test::Latch cover_worker;
     alpacacore::test::Latch light_worker;
     alpacacore::test::Latch connect_worker;
     std::atomic<bool> cover_exited{false};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
-        return std::thread([&, cover = slot == "cover", fn = std::move(body)] {
-            (cover ? cover_worker : light_worker).block();
-            fn();
-            if (cover) cover_exited.store(true);
-        });
-    });
     using Level = alpacacore::logging::LogLevel;
     alpacacore::test::CaseLogSink sink(Level::Trace, [&](Level, std::string_view message) {
         if (message == "run_connection_task: entry connect=true") connect_worker.block();
     });
     FakeGeminiFlatPanel panel;
     auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
+        return std::thread([&, cover = slot == "cover", fn = std::move(body)] {
+            (cover ? cover_worker : light_worker).block();
+            fn();
+            if (cover) cover_exited.store(true);
+        });
+    });
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
 
@@ -2522,17 +2670,16 @@ TEST_CASE("Gemini Flat Panel Slots - destruction stops a waiting cover before jo
 
 TEST_CASE("Gemini Flat Panel Slots - disconnect wakes a cover waiting for the inline light command",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     alpacacore::test::FakeTaskClock clock;
     std::atomic<bool> cover_exited{false};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         return std::thread([&, cover = slot == "cover", fn = std::move(body)] {
             fn();
             if (cover) cover_exited.store(true);
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
 
@@ -2563,11 +2710,12 @@ TEST_CASE("Gemini Flat Panel Slots - disconnect wakes a cover waiting for the in
 
 TEST_CASE("Gemini Flat Panel Slots - disconnect fences the queued drain before joining the cover",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     alpacacore::test::Latch cover_worker;
     alpacacore::test::Latch calibrator_worker;
     std::atomic<bool> calibrator_exited{false};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         const bool calibrator = slot == "calibrator";
         return std::thread([&, calibrator, fn = std::move(body)] {
             if (calibrator) {
@@ -2580,8 +2728,6 @@ TEST_CASE("Gemini Flat Panel Slots - disconnect fences the queued drain before j
             }
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = connect_slot_pro(panel);
     driver->open_cover();
     REQUIRE(cover_worker.wait_entered());
     driver->calibrator_on(20);
@@ -2606,18 +2752,17 @@ TEST_CASE("Gemini Flat Panel Slots - disconnect fences the queued drain before j
 
 TEST_CASE("Gemini Flat Panel Slots - disconnect drops a drain queued behind an active drain",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     alpacacore::test::Latch first_worker;
     std::atomic<int> entered{0};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         if (slot != "calibrator") return std::thread(std::move(body));
         return std::thread([&, fn = std::move(body)] {
             if (entered.fetch_add(1) == 0) first_worker.block();
             fn();
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = connect_slot_pro(panel);
     panel.set_reply_delay(">B5#", milliseconds(300));
     panel.set_reply_delay(">B10#", milliseconds(300));
     {
@@ -2656,10 +2801,11 @@ TEST_CASE("Gemini Flat Panel Slots - disconnect drops a drain queued behind an a
 
 TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start rolls back only its own command",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
     alpacacore::test::Latch first_worker;
     std::atomic<int> starts{0};
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = connect_slot_pro(panel);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         if (slot != "calibrator") return std::thread(std::move(body));
         if (starts.fetch_add(1) != 0) {
             throw std::system_error(EAGAIN, std::generic_category(), "thread refused");
@@ -2669,8 +2815,6 @@ TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start rolls back only 
             fn();
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = connect_slot_pro(panel);
     alpacacore::test::ConnectHoldGate gate;
     panel.set_reply_delay(">O#", milliseconds(300));
     driver->open_cover();
@@ -2693,13 +2837,11 @@ TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start rolls back only 
 
 TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start wakes the waiting cover",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
-    struct HookReset {
-        ~HookReset() { gemini::set_gemini_flatpanel_calibrator_queued_hook_for_testing({}); }
-    } hook_reset;
     alpacacore::test::Latch cover_worker;
     alpacacore::test::FakeTaskClock clock;
-    gemini::set_gemini_flatpanel_slot_spawn_for_testing([&](std::string_view slot, std::function<void()> body) {
+    FakeGeminiFlatPanel panel;
+    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
+    set_slot_spawn(*driver, [&](std::string_view slot, std::function<void()> body) {
         if (slot == "calibrator") {
             throw std::system_error(EAGAIN, std::generic_category(), "thread refused");
         }
@@ -2708,15 +2850,13 @@ TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start wakes the waitin
             fn();
         });
     });
-    FakeGeminiFlatPanel panel;
-    auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path(), 9600, clock);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     driver->open_cover();
     REQUIRE(cover_worker.wait_entered());
 
     bool cover_parked = false;
-    gemini::set_gemini_flatpanel_calibrator_queued_hook_for_testing([&] {
+    gemini::flatpanel_motorized_seams_for_testing(*driver).calibrator_queued.set([&] {
         cover_worker.release();
         // The cover parks on the task clock while the calibrator entry is pending.
         cover_parked = clock.wait_for_waiters(1, milliseconds(1000));
@@ -2734,14 +2874,11 @@ TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start wakes the waitin
 
 TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start whose command a running drain took succeeds",
           "[gemini][flatpanel][unit][fake]") {
-    SlotSpawnReset reset;
-    struct HookReset {
-        ~HookReset() { gemini::set_gemini_flatpanel_calibrator_queued_hook_for_testing({}); }
-    } hook_reset;
     std::atomic<int> calibrator_starts{0};
-    refuse_next_spawn("calibrator", calibrator_starts, /*skip=*/1);  // the first body starts, the second is refused
     alpacacore::test::FakeGeminiFlatPanel panel;
     auto driver = gemini::create_gemini_flatpanel_pro(0, panel.slave_path());
+    refuse_next_spawn(*driver, "calibrator", calibrator_starts,
+                      /*skip=*/1);  // the first body starts, the second is refused
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     alpacacore::test::ConnectHoldGate gate;  // holds the >O# reply, so both commands take the slot path
@@ -2753,7 +2890,7 @@ TEST_CASE("Gemini Flat Panel Slots - a refused calibrator start whose command a 
     // The second command is queued and its start not yet made: let the cover finish, so the running body
     // drains both commands, then the start is refused with nothing left in the queue to take back.
     std::atomic<bool> drained{false};
-    gemini::set_gemini_flatpanel_calibrator_queued_hook_for_testing([&] {
+    gemini::flatpanel_motorized_seams_for_testing(*driver).calibrator_queued.set([&] {
         gate.release();
         drained.store(alpacacore::test::wait_until([&] { return panel.count(">B20#") == 1; }, std::chrono::seconds(5)));
     });
@@ -2846,7 +2983,9 @@ namespace {
 
 // Decision 0009 rule 5: after a loss, a Disconnect that meets a held reconnect is recorded against it and still tears
 // down, because the raw connected_ stays true over a lost link; the reconnect then finds it at entry and stays down.
-void require_recorded_disconnect_ends_fault(alpacacore::CoverCalibratorDriver& driver, FakeGeminiFlatPanel& panel) {
+void require_recorded_disconnect_ends_fault(alpacacore::CoverCalibratorDriver& driver,
+                                            const alpacacore::util::TestSpawn& connection_spawn,
+                                            FakeGeminiFlatPanel& panel) {
     alpacacore::test::Latch held;
     driver.set_connected(true);
     REQUIRE(driver.get_connected());
@@ -2855,7 +2994,7 @@ void require_recorded_disconnect_ends_fault(alpacacore::CoverCalibratorDriver& d
     REQUIRE_FALSE(driver.get_connected());
     REQUIRE_FALSE(driver.get_link_fault().empty());
 
-    alpacacore::vendor::gemini::set_connection_spawn_for_testing(driver, [&held](std::function<void()> body) {
+    connection_spawn.set([&held](std::function<void()> body) {
         return std::thread([&held, body = std::move(body)] {
             held.block();
             body();
@@ -2881,7 +3020,8 @@ TEST_CASE("Gemini Flat Panel Lite - a Disconnect recorded against a reconnect en
     FakeGeminiFlatPanel panel;
     ReplugPort port(panel);
     auto driver = alpacacore::vendor::gemini::create_gemini_flatpanel(0, port.path.string(), 9600);
-    require_recorded_disconnect_ends_fault(*driver, panel);
+    require_recorded_disconnect_ends_fault(
+        *driver, alpacacore::vendor::gemini::flatpanel_lite_seams_for_testing(*driver).connection_spawn, panel);
 }
 
 // Falsified by: gemini_flatpanel_driver.cpp GeminiFlatPanelV2Driver::set_connected passing `false` instead of
@@ -2893,15 +3033,20 @@ TEST_CASE("Gemini Flat Panel Slots - a Disconnect recorded against a reconnect e
     FakeGeminiFlatPanel panel;
     ReplugPort port(panel);
     auto driver = alpacacore::vendor::gemini::create_gemini_flatpanel_pro(0, port.path.string(), 9600, clock);
-    require_recorded_disconnect_ends_fault(*driver, panel);
+    require_recorded_disconnect_ends_fault(
+        *driver, alpacacore::vendor::gemini::flatpanel_motorized_seams_for_testing(*driver).connection_spawn, panel);
 }
 
-// The seam takes either Gemini panel driver and documents std::bad_cast for any other (Mull run 50470332417).
-// Falsified by: gemini_flatpanel_driver.cpp:1354 set_connection_spawn_for_testing() dropping the reference cast's
-// bad_cast throw, so it calls set_connection_spawn() through a null driver.
+// Each access function documents std::bad_cast for any other driver (Mull run 50470332417), the other panel included.
+// Falsified by: gemini_flatpanel_driver.cpp flatpanel_lite_seams_for_testing() or
+// flatpanel_motorized_seams_for_testing() dropping the reference cast's bad_cast throw, so it reaches seams() through a
+// null driver.
 TEST_CASE("Gemini flat panel - the connection spawn seam refuses another driver", "[gemini][flatpanel][unit]") {
     alpacacore::test::ForeignCoverCalibrator foreign;
-    CHECK_THROWS_AS(alpacacore::vendor::gemini::set_connection_spawn_for_testing(
-                        foreign, [](std::function<void()>) -> std::thread { return {}; }),
-                    std::bad_cast);
+    CHECK_THROWS_AS(alpacacore::vendor::gemini::flatpanel_lite_seams_for_testing(foreign), std::bad_cast);
+    CHECK_THROWS_AS(alpacacore::vendor::gemini::flatpanel_motorized_seams_for_testing(foreign), std::bad_cast);
+    const auto lite = alpacacore::vendor::gemini::create_gemini_flatpanel(0, "/dev/null", 9600);
+    const auto pro = alpacacore::vendor::gemini::create_gemini_flatpanel_pro(0, "/dev/null", 9600);
+    CHECK_THROWS_AS(alpacacore::vendor::gemini::flatpanel_lite_seams_for_testing(*pro), std::bad_cast);
+    CHECK_THROWS_AS(alpacacore::vendor::gemini::flatpanel_motorized_seams_for_testing(*lite), std::bad_cast);
 }

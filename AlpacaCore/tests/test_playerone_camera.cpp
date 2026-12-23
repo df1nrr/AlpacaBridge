@@ -12,7 +12,12 @@
 
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/vendor/playerone/playerone_camera_driver.h>
+#include <alpacacore/vendor/playerone/playerone_switch_driver.h>
 #include <alpacacore/version.h>
+
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+#include <alpacacore/vendor/remotealpaca/remotealpaca_camera_driver.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -30,6 +35,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -67,6 +73,7 @@ public:
         return {};
     }
     void open_camera(int camera_id) override { record("open_camera", camera_id); }
+    void close_stale_open(int camera_id) override { record("close_stale_open", camera_id); }
     void init_camera(int camera_id) override { record("init_camera", camera_id); }
     void close_camera(int camera_id) override { record("close_camera", camera_id); }
     bool camera_replugged(int camera_id) override {
@@ -720,24 +727,23 @@ TEST_CASE("Player One Camera Driver - A disconnect drops the download its stop b
                                        });
     bool download_started = false;
     std::string kept_failure;
-    alpacacore::vendor::playerone::set_disconnect_stop_gaps_for_testing(
-        *driver,
-        [&] {
-            driver->start_exposure(0.001, true);
-            download_started = wait_until([&] { return sdk.image_data_started(); });
-        },
-        [&] {
-            static_cast<void>(wait_until([&] {
-                if (dropped) return true;
-                try {
-                    static_cast<void>(driver->get_image_ready());
-                    return false;
-                } catch (const std::exception& e) {
-                    kept_failure = e.what();
-                    return true;
-                }
-            }));
-        });
+    auto& seams = alpacacore::vendor::playerone::seams_for_testing(*driver);
+    seams.before_disconnect_stop.set([&] {
+        driver->start_exposure(0.001, true);
+        download_started = wait_until([&] { return sdk.image_data_started(); });
+    });
+    seams.after_disconnect_stop.set([&] {
+        static_cast<void>(wait_until([&] {
+            if (dropped) return true;
+            try {
+                static_cast<void>(driver->get_image_ready());
+                return false;
+            } catch (const std::exception& e) {
+                kept_failure = e.what();
+                return true;
+            }
+        }));
+    });
 
     driver->set_connected(false);
     INFO("kept failure: " << kept_failure);
@@ -1588,6 +1594,7 @@ TEST_CASE("FakePlayerOneSDK-style recording SDK behind LockedPlayerOneSDK - forw
     sdk.get_sdk_version();
     sdk.enumerate_cameras();
     sdk.open_camera(23);
+    sdk.close_stale_open(23);
     sdk.init_camera(23);
     sdk.close_camera(23);
     sdk.camera_replugged(23);
@@ -1629,6 +1636,7 @@ TEST_CASE("FakePlayerOneSDK-style recording SDK behind LockedPlayerOneSDK - forw
     const std::vector<std::string> expected = {"get_sdk_version",
                                                "enumerate_cameras",
                                                "open_camera",
+                                               "close_stale_open",
                                                "init_camera",
                                                "close_camera",
                                                "camera_replugged",
@@ -2715,6 +2723,13 @@ TEST_CASE("Player One Camera Driver - PulseGuide refuses a camera without ST4, a
     driver->set_connected(false);
 }
 
+TEST_CASE("Player One Camera Driver - IsPulseGuiding without a guide port is not implemented",
+          "[playerone][camera][unit]") {
+    FakePlayerOneSDK sdk;  // no ST4 port unless a case adds one
+    auto camera = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
+    alpacacore::test::check_is_pulse_guiding_without_port(*camera);
+}
+
 // Each ASCOM direction drives its own ST4 line, and a PulseGuide while one runs is refused.
 TEST_CASE("Player One Camera Driver - PulseGuide drives each direction and refuses a second pulse",
           "[playerone][camera][unit][taskclock]") {
@@ -2793,9 +2808,10 @@ TEST_CASE("Player One Camera Driver - a pulse timer that cannot start turns the 
         };
         auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
         driver->set_connected(true);
-        alpacacore::vendor::playerone::set_pulse_spawn_for_testing(*driver, [](std::function<void()>) -> std::thread {
-            throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
-        });
+        alpacacore::vendor::playerone::seams_for_testing(*driver).pulse_spawn.set(
+            [](std::function<void()>) -> std::thread {
+                throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+            });
 
         const std::string message = message_of([&] { driver->pulse_guide(1, 100); });
         if (off == 0) {
@@ -4329,10 +4345,11 @@ TEST_CASE("Player One Camera Driver - a pulse whose timer cannot start on a forg
     sdk.set_has_st4_port(true);
     auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
     driver->set_connected(true);
-    alpacacore::vendor::playerone::set_pulse_spawn_for_testing(*driver, [&](std::function<void()>) -> std::thread {
-        sdk.set_id_forgotten(true);  // the camera was re-enumerated away after the pulse started
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
-    });
+    alpacacore::vendor::playerone::seams_for_testing(*driver).pulse_spawn.set(
+        [&](std::function<void()>) -> std::thread {
+            sdk.set_id_forgotten(true);  // the camera was re-enumerated away after the pulse started
+            throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+        });
 
     const std::string reason = not_connected_text([&] { driver->pulse_guide(1, 100); });
     CHECK(driver->get_link_fault().find("pulse_guide_off: invalid camera id") != std::string::npos);
@@ -4355,7 +4372,7 @@ TEST_CASE("Player One Camera Driver - a pulse whose link is lost after its conne
     sdk.set_has_st4_port(true);
     alpacacore::test::FakeTaskClock clock;
     auto driver = make_clocked_driver(sdk, clock);
-    alpacacore::vendor::playerone::set_pulse_gap_for_testing(*driver, [&] {
+    alpacacore::vendor::playerone::seams_for_testing(*driver).pulse_gap.set([&] {
         sdk.set_temperature(-300.0);
         (void)not_connected_text([&] { (void)driver->get_ccd_temperature(); });  // the camera is lost here
     });
@@ -4370,7 +4387,7 @@ TEST_CASE("Player One Camera Driver - a pulse whose link is lost after its conne
     CHECK(not_connected_text([&] { (void)driver->get_is_pulse_guiding(); }) == reason);
     sdk.before_call = nullptr;
 
-    alpacacore::vendor::playerone::set_pulse_gap_for_testing(*driver, nullptr);
+    alpacacore::vendor::playerone::seams_for_testing(*driver).pulse_gap.set(nullptr);
     sdk.set_temperature(-5.0);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
@@ -4409,5 +4426,104 @@ TEST_CASE("Player One Camera Driver - a relink ends the lost session's pulse tim
     CHECK(driver->get_is_pulse_guiding());
     CHECK(driver->get_connected());
     CHECK(driver->get_link_fault().empty());
+    driver->set_connected(false);
+}
+
+#ifdef ALPACACORE_ENABLE_REMOTEALPACA
+TEST_CASE("Player One Camera Driver - the test seams refuse another vendor's driver",
+          "[playerone][camera][unit][test-seams]") {
+    alpacacore::vendor::remotealpaca::RemoteDeviceConfig config;
+    config.host = "127.0.0.1";
+    config.port = 11111;
+    auto other = alpacacore::vendor::remotealpaca::create_remotealpaca_camera(0, config);
+    CHECK_THROWS_AS(alpacacore::vendor::playerone::seams_for_testing(*other), std::bad_cast);
+}
+#endif
+
+// Issue #3922: the thermal switch still holds the open from before the replug when the camera reconnects.
+// Falsified by: playerone_camera_driver.cpp apply_connected() without its close_stale_open() call.
+TEST_CASE("Player One Camera Driver - a Connect after a replug does not share the thermal switch's dead open (#3922)",
+          "[playerone][camera][unit][link][issue3922]") {
+    alpacacore::test::FakePlayerOneSDK sdk;
+    sdk.set_thermal_controls(true, true);
+    alpacacore::test::FakeTaskClock clock;
+    auto thermal = alpacacore::vendor::playerone::create_playerone_switch(1, 0, "", sdk);
+    thermal->set_connected(true);
+    auto driver = make_clocked_driver(sdk, clock);
+    REQUIRE(sdk.open_refs(17) == 2);
+
+    sdk.set_replugged(true);
+    (void)not_connected_text([&] { driver->set_gain(10); });
+    REQUIRE(sdk.open_refs(17) == 1);  // the switch's
+    CHECK_NOTHROW(driver->set_connected(true));
+    REQUIRE(driver->get_connected());
+    CHECK_NOTHROW(driver->set_gain(10));
+    driver->set_connected(false);
+    thermal->set_connected(false);
+    CHECK(sdk.open_refs(17) == 0);
+}
+
+// Issue #3922: the loss lands while a Connect already waits for mutex_, behind the read that finds it. The Connect
+// joins the failed body before it closes the open the body still uses.
+// Falsified by: playerone_camera_driver.cpp apply_connected() reading the loss reason before it takes mutex_.
+TEST_CASE("Player One Camera Driver - a relink joins the body of a loss found after the Connect began (#3922)",
+          "[playerone][camera][unit][link][issue3922]") {
+    alpacacore::test::FakePlayerOneSDK sdk;
+    alpacacore::test::Latch read;
+    std::atomic<bool> armed{false};
+    sdk.before_call = [&](const std::string& fn) {
+        if (fn != "get_temperature_c" || !armed.exchange(false)) return;
+        read.block();
+        throw alpacacore::AlpacaException("POAGetConfig: device not found", alpacacore::AlpacaError::NotConnected);
+    };
+    sdk.set_hold_image_data(true, /*ignore_timeout=*/true);
+    auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
+    driver->set_connected(true);
+    driver->start_exposure(0.001, true);
+    REQUIRE(wait_until([&] { return sdk.image_data_started(); }));
+
+    armed = true;
+    auto reader = std::async(std::launch::async, [&] {
+        return alpacacore::test::error_code_of([&] { (void)driver->get_ccd_temperature(); });
+    });
+    REQUIRE(read.wait_entered());  // the read holds mutex_
+    std::atomic<bool> connecting{false};
+    std::atomic<bool> connected{false};
+    auto connector = std::async(std::launch::async, [&] {
+        connecting = true;
+        driver->set_connected(true);
+        connected = true;
+    });
+    REQUIRE(wait_until([&] { return connecting.load(); }));
+    std::this_thread::sleep_for(100ms);  // any order passes; this one lets the Connect reach mutex_ first
+    read.release();
+    CHECK(reader.get() == alpacacore::AlpacaError::NotConnected);
+    CHECK_FALSE(wait_until([&] { return connected.load(); }, 200ms));  // it waits for the held download
+    sdk.set_hold_image_data(false);
+    connector.get();
+    CHECK_FALSE(sdk.close_during_download());
+    CHECK(driver->get_connected());
+    CHECK(driver->get_link_fault().empty());
+    driver->set_connected(false);
+    CHECK(sdk.open_count() == sdk.close_count());
+}
+
+// Falsified by: playerone_camera_driver.cpp apply_connected() returning when consume_pending_disconnect() is true.
+TEST_CASE("Player One Camera Driver - a Disconnect that overtakes a lost camera's Connect clears the loss (#3922)",
+          "[playerone][camera][unit][link][issue3922]") {
+    alpacacore::test::FakePlayerOneSDK sdk;
+    alpacacore::test::FakeTaskClock clock;
+    auto driver = make_clocked_driver(sdk, clock);
+    sdk.set_id_forgotten(true);
+    (void)not_connected_text([&] { driver->set_gain(10); });
+    REQUIRE_FALSE(driver->get_link_fault().empty());
+
+    alpacacore::test::disconnect_overtakes_connect(*driver);
+    CHECK(driver->get_link_fault().empty());
+    CHECK(sdk.open_count() == 1);
+    CHECK(sdk.close_count() == 1);
+    sdk.set_id_forgotten(false);
+    driver->set_connected(true);
+    CHECK(driver->get_connected());
     driver->set_connected(false);
 }

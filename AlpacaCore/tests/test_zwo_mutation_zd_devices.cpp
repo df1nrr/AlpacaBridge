@@ -335,7 +335,7 @@ TEST_CASE("ZWO EFW Filter Wheel Driver - a Disconnect after the connection check
     FakeEFW sdk;
     auto driver = zwo::create_zwo_efw_filterwheel(0, sdk.id, sdk, clock);  // an id binding keeps the slot info
     driver->set_connected(true);
-    zwo::set_after_connection_check_hook_for_testing(*driver, [&] { driver->set_connected(false); });
+    zwo::seams_for_testing(*driver).after_connection_check.set([&] { driver->set_connected(false); });
     std::string message;
     CHECK(error_code_of([&] { driver->set_position(1); }, &message) == AlpacaError::NotConnected);
     CHECK(message == "Filter wheel not connected");
@@ -566,8 +566,9 @@ TEST_CASE("ZWO CAA Rotator Driver - the rotation limit comes from the reported m
         sdk.reported_max_degree = 0.0;
         auto driver = zwo::create_zwo_caa_rotator(0, sdk.id, sdk, clock);
         driver->set_connected(true);
-        driver->set_target_position(330.0);
-        CHECK(driver->get_target_position() == 30.0);
+        require_alpaca_error([&] { driver->move_mechanical(330.0); }, AlpacaError::InvalidValue);
+        driver->move_mechanical(290.0);
+        CHECK(sdk.last_move_mechanical == 290.0);
     }
     {
         sdk.reported_max_degree.reset();
@@ -577,8 +578,9 @@ TEST_CASE("ZWO CAA Rotator Driver - the rotation limit comes from the reported m
         driver->set_connected(false);
         sdk.max_degree = 0.0;  // neither reports one on the reconnect: the 180 from before stands
         driver->set_connected(true);
-        driver->set_target_position(200.0);
-        CHECK(driver->get_target_position() == 20.0);
+        require_alpaca_error([&] { driver->move_mechanical(200.0); }, AlpacaError::InvalidValue);
+        driver->move_mechanical(170.0);
+        CHECK(sdk.last_move_mechanical == 170.0);
     }
 }
 

@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "catch2_compat.h"
+#include "connect_hold_gate.h"  // Latch
 #include "fake_task_clock.h"
 
 namespace alpacacore::test {
@@ -150,34 +151,6 @@ inline bool make_unopenable_file(const std::filesystem::path& path) {
     return bound;
 }
 
-// A latch a test seam blocks on. The wait has a real-time bound, so a regression fails the case instead of hanging it.
-// The bound is long: on a loaded runner the releasing thread can be descheduled for seconds, and a block that gave up
-// first would let the held thread run on, so the case checks a path it never meant to.
-struct Latch {
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool entered = false;
-    bool open = false;
-
-    void block() {
-        std::unique_lock<std::mutex> lock(mutex);
-        entered = true;
-        cv.notify_all();
-        static_cast<void>(cv.wait_for(lock, std::chrono::seconds(20), [&] { return open; }));
-    }
-    bool wait_entered() {
-        std::unique_lock<std::mutex> lock(mutex);
-        return cv.wait_for(lock, std::chrono::seconds(20), [&] { return entered; });
-    }
-    void release() {
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            open = true;
-        }
-        cv.notify_all();
-    }
-};
-
 // Declare the latch before the rig and the guard after it. On assertion unwind, the held worker
 // can then return before the rig joins it, with the latch alive for the whole join.
 struct ReleaseLatchOnExit {
@@ -217,6 +190,13 @@ inline int error_code_of(const std::function<void()>& fn, std::string* message =
         return ex.error_code();
     }
     return 0;
+}
+
+// The code and message of the AlpacaException fn throws; {0, ""} when it returns.
+inline std::pair<int, std::string> thrown_by(const std::function<void()>& fn) {
+    std::string message;
+    const int code = error_code_of(fn, &message);
+    return {code, message};
 }
 
 // error_code_of for a thread other than the test thread, where an escaping exception ends the whole run
@@ -760,6 +740,13 @@ inline std::string time_stamp_of(const std::vector<alpacacore::DeviceState>& sta
     return {};
 }
 
+/// The names in the driver's DeviceState, in order.
+inline std::vector<std::string> device_state_names(const alpacacore::AlpacaDriver& driver) {
+    std::vector<std::string> names;
+    for (const auto& entry : driver.get_device_state()) names.push_back(entry.name);
+    return names;
+}
+
 inline std::string time_stamp_of(const alpacacore::AlpacaDriver& driver) {
     return time_stamp_of(driver.get_device_state());
 }
@@ -831,5 +818,26 @@ private:
     std::shared_ptr<State> state_ = std::make_shared<State>();
     CaseLogSink sink_;
 };
+
+/// Sends a Disconnect while a Connect task is held before it touches the driver, then lets the task run to its end:
+/// the Connect finds the newer Disconnect recorded against it. `step` runs at each poll of that end: a driver whose
+/// teardown waits on a fake clock advances it there.
+inline void disconnect_overtakes_connect(AlpacaDriver& driver, const std::function<void()>& step = [] {}) {
+    Latch held;
+    {
+        CaseLogSink sink(logging::LogLevel::Trace, [&](logging::LogLevel, std::string_view message) {
+            if (message == "run_connection_task: entry connect=true") held.block();
+        });
+        driver.connect();
+        REQUIRE(held.wait_entered());
+        driver.disconnect();
+        held.release();
+        REQUIRE(wait_until([&] {
+            step();
+            return !driver.get_connecting();
+        }));
+    }
+    CHECK_FALSE(driver.get_connected());
+}
 
 }  // namespace alpacacore::test

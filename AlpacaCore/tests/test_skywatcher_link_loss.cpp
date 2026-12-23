@@ -31,6 +31,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <future>
 #include <memory>
@@ -546,7 +547,7 @@ TEST_CASE("SkyWatcher link loss - a rate-applied check in flight does not re-kic
     std::promise<void> parked;
     std::promise<void> release;
     auto released = release.get_future().share();
-    sw::set_rate_verify_before_start_hook_for_testing(*r.driver, [&parked, released] {
+    sw::seams_for_testing(*r.driver).rate_verify_before_start.set([&parked, released] {
         parked.set_value();
         released.wait();
     });
@@ -558,7 +559,7 @@ TEST_CASE("SkyWatcher link loss - a rate-applied check in flight does not re-kic
     release.set_value();
     setter.join();
     r.step(60);  // past the settle and the longest window
-    sw::set_rate_verify_before_start_hook_for_testing(*r.driver, nullptr);
+    sw::seams_for_testing(*r.driver).rate_verify_before_start.set(nullptr);
 
     CHECK(r.frames_since(from, "IJ") == 0);
 }
@@ -569,7 +570,7 @@ TEST_CASE("SkyWatcher link loss - a park started before the board restarted send
     std::promise<void> release;
     auto released = release.get_future().share();
     std::promise<void> finished;
-    sw::set_slew_spawn_for_testing(*r.driver, [released, &finished](std::function<void()> body) {
+    sw::seams_for_testing(*r.driver).slew_spawn.set([released, &finished](std::function<void()> body) {
         return std::thread([released, &finished, body = std::move(body)] {
             released.wait();
             body();
@@ -583,7 +584,7 @@ TEST_CASE("SkyWatcher link loss - a park started before the board restarted send
     release.set_value();
     REQUIRE(finished.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
 
-    sw::set_slew_spawn_for_testing(*r.driver, nullptr);
+    sw::seams_for_testing(*r.driver).slew_spawn.set(nullptr);
 
     CHECK(r.frames_since(from, "KSGIJ") == 0);
 }
@@ -727,6 +728,23 @@ TEST_CASE("SkyWatcher link loss - MoveAxis(axis, 0) sends its stop while the lin
 TEST_CASE("SkyWatcher link loss - Tracking=false sends its stop while the link fault is latched",
           "[skywatcher][linkloss][serial][stop-while-faulted]") {
     RestartedBoardRig r;
+    latch_fault_then_unmute(r);
+    const std::size_t from = r.board.frames().size();
+    CHECK_NOTHROW(r.driver->set_tracking(false));
+    CHECK(r.frames_since(from, "K") >= 1);
+}
+
+// A Tracking write during a goto waits for the landing (open-astro#3903), but a stop on a faulted link does not wait.
+TEST_CASE("SkyWatcher link loss - Tracking=false during a goto sends its stop while the link fault is latched (#3903)",
+          "[skywatcher][linkloss][serial][stop-while-faulted]") {
+    RestartedBoardRig r;
+    const double ra = std::fmod(r.driver->get_sidereal_time() - 2.0 + 24.0, 24.0);
+    r.driver->slew_to_coordinates_async(ra, 40.0);
+    r.step(2);
+    REQUIRE(r.driver->get_slewing());
+    // The poll loop and the goto body both wait on the clock. An exchange of the body under way at the mute would clear
+    // the fault before the write, and end the goto with its own stop.
+    REQUIRE(r.clock.wait_for_waiters(2, std::chrono::seconds(5)));
     latch_fault_then_unmute(r);
     const std::size_t from = r.board.frames().size();
     CHECK_NOTHROW(r.driver->set_tracking(false));

@@ -57,8 +57,8 @@ using detail::number_text;
 constexpr int kSwitchV3 = 3;
 
 // One switch in the polled frame (decision 0010): what the upstream answered, a value or its error. `complete` is
-// measured only for a switch whose CanAsync the Connect read true; any other switch's change is complete when its
-// write returns.
+// measured unless the Connect read the switch's CanAsync false; such a switch's change is complete when its write
+// returns.
 struct SwitchReading {
     Answer<bool> on;
     Answer<double> value;
@@ -98,7 +98,9 @@ struct Info {
     Answer<bool> can_write;
     Answer<bool> can_async;  // false, not asked, for an upstream older than ISwitchV3
 
-    bool polls_complete() const { return can_async.value.value_or(false); }
+    // The poll asks StateChangeComplete, unless the Connect read CanAsync false. A CanAsync that did not read says
+    // nothing about the switch, so the upstream is asked.
+    bool polls_complete() const { return can_async.value.value_or(true); }
 
     // Two states only: MaxSwitchValue one step above MinSwitchValue, all three read at Connect. ASCOM defines on as
     // MaxSwitchValue and off as MinSwitchValue (SetSwitch), so such a switch's GetSwitch is exactly its value at the
@@ -111,7 +113,7 @@ struct Info {
 
 // What the poll measures of one switch, from what the Connect read.
 struct SwitchPlan {
-    bool complete = false;   // StateChangeComplete: CanAsync read true
+    bool complete = false;   // StateChangeComplete: Info::polls_complete()
     bool two_state = false;  // Info::two_state()
     double min = 0.0;
     double max = 0.0;
@@ -152,7 +154,10 @@ public:
         : AsyncConnectable(detail::kComponent),
           device_number_(device_number),
           proxy_({"switch", "Switch", kSwitchV3, [this] { return sample(); }}, config, std::move(http), std::move(self),
-                 clock) {}
+                 clock) {
+        proxy_.set_command_waiting_hook([this] { seams_.command_waiting(); });
+        proxy_.set_disconnect_hook([this] { seams_.disconnect(); });
+    }
 
     ~RemoteAlpacaSwitchDriver() override {
         // Blocks new connection tasks, then joins the in-flight one: first, before members the task touches die.
@@ -267,8 +272,8 @@ public:
         proxy_.run_command([this, id, state, i](util::OperationContext& ctx) {
             RemoteParams params = id_param(id);
             params.emplace_back("State", state ? "True" : "False");
-            if (command_hook_) command_hook_();
-            proxy_.client().put("setswitch", params);
+            seams_.command();
+            proxy_.checked_put("setswitch", params);
             write_through(ctx, [id, state, &i](Frame& frame) {
                 frame.edit(id, [state, &i](SwitchReading& r) {
                     r.on = {state, 0, {}};
@@ -288,8 +293,8 @@ public:
         proxy_.run_command([this, id, value, i](util::OperationContext& ctx) {
             RemoteParams params = id_param(id);
             params.emplace_back("Value", number_text(value));
-            if (command_hook_) command_hook_();
-            proxy_.client().put("setswitchvalue", params);
+            seams_.command();
+            proxy_.checked_put("setswitchvalue", params);
             // The value the device takes, on its step (snapped()), not the value as sent.
             const double taken = snapped(i, value);
             write_through(ctx, [id, taken, &i](Frame& frame) {
@@ -309,8 +314,8 @@ public:
         proxy_.run_command([this, id, state, i](util::OperationContext& ctx) {
             RemoteParams params = id_param(id);
             params.emplace_back("State", state ? "True" : "False");
-            if (command_hook_) command_hook_();
-            proxy_.client().put("setasync", params);
+            seams_.command();
+            proxy_.checked_put("setasync", params);
             started_through(ctx, id, i);
         });
     }
@@ -321,8 +326,8 @@ public:
         proxy_.run_command([this, id, value, i](util::OperationContext& ctx) {
             RemoteParams params = id_param(id);
             params.emplace_back("Value", number_text(value));
-            if (command_hook_) command_hook_();
-            proxy_.client().put("setasyncvalue", params);
+            seams_.command();
+            proxy_.checked_put("setasyncvalue", params);
             started_through(ctx, id, i);
         });
     }
@@ -335,7 +340,7 @@ public:
     void cancel_async(int id) override {
         const Info i = cancellable_info(id);
         proxy_.run_command([this, id, i](util::OperationContext& ctx) {
-            if (command_hook_) command_hook_();
+            seams_.command();
             proxy_.client().put("cancelasync", id_param(id));
             cancelled_through(ctx, id, i);
         });
@@ -348,8 +353,8 @@ public:
         proxy_.run_command([this, id, name](util::OperationContext& ctx) {
             RemoteParams params = id_param(id);
             params.emplace_back("Name", name);
-            if (command_hook_) command_hook_();
-            proxy_.client().put("setswitchname", params);
+            seams_.command();
+            proxy_.checked_put("setswitchname", params);
             proxy_.with_state([this, &ctx, id, &name](Proxy::State&) {
                 if (ctx.stop_reason() == util::StopReason::Superseded || !get_connected()) return;
                 if (static_cast<std::size_t>(id) < limits_.switches.size()) {
@@ -361,10 +366,8 @@ public:
 
     void set_poll_paused(bool paused) { proxy_.set_poll_paused(paused); }
 
-    // Set while no command runs; a command body calls it before its PUT.
-    void set_command_hook(std::function<void()> hook) { command_hook_ = std::move(hook); }
-
-    void set_command_waiting_hook(std::function<void()> hook) { proxy_.set_command_waiting_hook(std::move(hook)); }
+    // The test seams, for seams_for_testing().
+    RemoteAlpacaCommandSeams& seams() { return seams_; }
 
 protected:
     // DeviceState's TimeStamp is when the served frame was measured, not the request time (decision 0010).
@@ -574,8 +577,7 @@ private:
     }
 
     const int device_number_;
-
-    std::function<void()> command_hook_;  // test seam: set_command_hook_for_testing()
+    RemoteAlpacaCommandSeams seams_;  // test seams, bound in the constructor; empty in production
 
     // Under the proxy's state lock (with_connected(), with_state(), the Connect's store).
     Limits limits_;
@@ -612,16 +614,8 @@ void set_poll_paused_for_testing(SwitchDriver& driver, bool paused) {
     }
 }
 
-void set_command_hook_for_testing(SwitchDriver& driver, std::function<void()> hook) {
-    if (auto* remote = dynamic_cast<RemoteAlpacaSwitchDriver*>(&driver)) {
-        remote->set_command_hook(std::move(hook));
-    }
-}
-
-void set_command_waiting_hook_for_testing(SwitchDriver& driver, std::function<void()> hook) {
-    if (auto* remote = dynamic_cast<RemoteAlpacaSwitchDriver*>(&driver)) {
-        remote->set_command_waiting_hook(std::move(hook));
-    }
+RemoteAlpacaCommandSeams& seams_for_testing(SwitchDriver& driver) {
+    return dynamic_cast<RemoteAlpacaSwitchDriver&>(driver).seams();
 }
 
 }  // namespace alpacacore::vendor::remotealpaca

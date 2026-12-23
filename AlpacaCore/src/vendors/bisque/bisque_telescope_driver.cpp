@@ -132,6 +132,7 @@ constexpr util::TelescopeCommandLimits kCommandLimits = [] {
     // Bisque's stop is |rate| < 1e-9, strictly under: 1e-9 itself stays a move (#2582, #2606).
     limits.move_axis_stop_epsilon = util::kMoveAxisStopBelow1e9;
     limits.move_axis_order = util::ParkedFaultOrder::FaultFirst;
+    limits.stop_checks_fault = false;  // #3905: MoveAxis(axis, 0) goes out over a faulted link, as AbortSlew does
     limits.slew_order = util::ParkedFaultOrder::FaultFirst;
     limits.sync_order = util::ParkedFaultOrder::FaultFirst;
     limits.guide_rate_ra_min = 0.0;
@@ -192,6 +193,11 @@ public:
           site_info_valid_(site_latitude_deg.has_value() && site_longitude_deg.has_value()) {
         guide_rate_.ra = kDefaultGuideRateDegPerSec;
         guide_rate_.dec = kDefaultGuideRateDegPerSec;
+        seams_.move_axis_cap_spawn.bind(move_axis_cap_);
+        seams_.status_poll_spawn.bind(polled_);
+        seams_.motion_spawn.bind(motion_op_);
+        seams_.pulse_guide_spawn.bind(pulse_guide_op_);
+        seams_.slew_stop_spawn.bind(slew_stop_);
     }
 
     ~BisqueTelescopeDriver() override {
@@ -965,7 +971,7 @@ public:
         // bumps again after the retiring call.
         lock.unlock();
         try {
-            run_motion_start_hook();
+            seams_.motion_start();
             pulse_guide_op_.start(
                 [this, request, direction, ra_arcsec, dec_arcsec, guide_timeout_ms](util::OperationContext& ctx) {
                     std::string error;
@@ -1201,16 +1207,25 @@ public:
 
     void move_axis(int axis, double rate) override {
         const AbortVerifyStarter start_stop_check_after{*this};  // a stop's check (#3701), once the locks are released
-        const std::optional<util::MoveAxisCap::Ticket> cap = move_axis_under_initiator(axis, rate);
+        std::exception_ptr unconfirmed;
+        const std::optional<util::MoveAxisCap::Ticket> cap = move_axis_under_initiator(axis, rate, unconfirmed);
         // The initiator lock is released: the cap body's stop takes it (decision 0006 rule 4).
         if (cap) {
-            run_move_axis_cap_before_start_hook();
-            start_move_axis_cap(axis, *cap);
+            seams_.move_axis_cap_before_start();
+            try {
+                start_move_axis_cap(axis, *cap);
+            } catch (const std::exception&) {
+                if (!unconfirmed) throw;  // else the start's own error is thrown
+            }
         }
+        if (unconfirmed) std::rethrow_exception(unconfirmed);
     }
 
-    // Returns the cap's ticket when the move runs (a non-zero rate), armed when TheSkyX accepted the start.
-    std::optional<util::MoveAxisCap::Ticket> move_axis_under_initiator(int axis, double rate) {
+    // Returns the cap's ticket when the move runs (a non-zero rate), armed when TheSkyX accepted the start. With no
+    // usable reply to the start the axis may move all the same (#3905): the stop has been tried, `unconfirmed` holds
+    // the error for the client, and the ticket's cap bounds the axis until that stop is verified.
+    std::optional<util::MoveAxisCap::Ticket> move_axis_under_initiator(int axis, double rate,
+                                                                       std::exception_ptr& unconfirmed) {
         // #627: argument validation precedes the connection check.
         if (axis < 0 || axis > 1) {  // the axis in the text, as get_axis_rate_range() words it
             throw AlpacaException("Invalid axis: " + std::to_string(axis), AlpacaError::InvalidValue);
@@ -1242,27 +1257,7 @@ public:
         auto& protocol = BisqueProtocolWrapper::instance();
 
         if (stop) {
-            // Stop motion.
-            try {
-                protocol.stop_open_loop_motion();
-            } catch (...) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                restore_motion_after_failed_stop_locked(owed.slew, owed.axes);
-                throw;
-            }
-            std::lock_guard<std::mutex> lock(mutex_);
-            owed.axes[axis] = owed.axes[axis] || manual_axis_slewing_[axis];
-            end_jog_locked(axis);
-            drop_poll_in_flight_locked();
-            // DoCommand(10) stopped both axes, but only this axis's stop is the client's; the cap of the other axis
-            // finds its own flag still set and stops (and verifies) as before.
-            // #3701: the reply is not a stopped axis, so the stop check verifies it and only then ends this axis's
-            // cap. During a slew it cannot: the slew moves the mount, and the landing gate sees it at rest.
-            if (!slewing_cached_ && (owed.axes[0] || owed.axes[1])) {
-                owe_stop_check_locked(owed);
-            } else {
-                move_axis_cap_.cancel(axis);
-            }
+            stop_jogs_under_initiator(owed);
             return std::nullopt;
         }
 
@@ -1283,13 +1278,32 @@ public:
         const std::uint64_t hangups_before = protocol.hangup_count();
         try {
             protocol.start_open_loop_motion(direction, speed_index);
-        } catch (...) {
+        } catch (const std::exception& e) {
             if (protocol.hangup_count() != hangups_before) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 relink_move_stop_.note_link_lost(true);
+                throw;
             }
-            throw;
+            const auto* alpaca = dynamic_cast<const AlpacaException*>(&e);
+            const bool unsent = alpaca != nullptr && alpaca->error_code() == AlpacaError::NotConnected;
+            if (is_theskyx_refusal(e) || unsent) throw;  // nothing started, as send_slew() judges it
+            unconfirmed = std::current_exception();
         }
+        const util::MoveAxisCap::Ticket cap = note_jog_started(axis, jog);
+        if (unconfirmed) {
+            ALPACA_LOG_WARN("Bisque", "MoveAxis: TheSkyX did not confirm the start; the driver stops the axes");
+            try {
+                stop_jogs_under_initiator({});
+            } catch (const std::exception& e) {
+                ALPACA_LOG_ERROR("Bisque", std::string("MoveAxis: the stop of an unconfirmed start failed: ") +
+                                               e.what() + "; the axis may still be moving");
+            }
+        }
+        return cap;
+    }
+
+    // The jog of `axis` runs, or may run. With initiator_mutex_ held and mutex_ free.
+    util::MoveAxisCap::Ticket note_jog_started(int axis, util::MotionOwner::JogStart& jog) {
         std::lock_guard<std::mutex> lock(mutex_);
         jog.confirm();
         manual_axis_slewing_[axis] = true;
@@ -1367,13 +1381,15 @@ public:
         std::exception_ptr error;
         try {
             protocol.abort();
+            // TODO: no evidence says whether TheSkyX's Abort() alone ends an open-loop jog, so a jog always gets
+            // DoCommand(10) as well. That needs its flag, which an unconfirmed start sets too (#3905).
             if (moving.axes[0] || moving.axes[1]) {
                 protocol.stop_open_loop_motion();
             }
         } catch (...) {
             error = std::current_exception();
         }
-        run_stop_sent_hook();
+        seams_.stop_sent();
         if (error) {
             lock.lock();
             // A disconnect or connect since: the state is the new session's (decision 0016 rule 6).
@@ -1430,45 +1446,8 @@ public:
 
     void probe_before_publish_for_testing(const std::function<void()>& hook) { probe(hook); }
 
-    void set_slew_complete_hook_for_testing(std::function<void()> hook) {
-        std::lock_guard<std::mutex> lock(test_hook_mutex_);
-        slew_complete_hook_ = std::move(hook);
-    }
-
-    void set_stop_sent_hook_for_testing(std::function<void()> hook) {
-        std::lock_guard<std::mutex> lock(test_hook_mutex_);
-        stop_sent_hook_ = std::move(hook);
-    }
-
-    void set_abort_verify_hook_for_testing(std::function<void(const char*)> hook) {
-        std::lock_guard<std::mutex> lock(test_hook_mutex_);
-        abort_verify_hook_ = std::move(hook);
-    }
-
-    void set_move_axis_cap_before_start_hook_for_testing(std::function<void()> hook) {
-        std::lock_guard<std::mutex> lock(test_hook_mutex_);
-        move_axis_cap_before_start_hook_ = std::move(hook);
-    }
-
-    void set_move_axis_cap_spawn_for_testing(const std::function<std::thread(std::function<void()>)>& spawn) {
-        move_axis_cap_.set_spawn_for_testing(spawn);
-    }
-
-    void set_status_poll_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        polled_.set_spawn_for_testing(std::move(spawn));
-    }
-
-    void set_motion_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        motion_op_.set_spawn_for_testing(std::move(spawn));
-    }
-
-    void set_pulse_guide_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        pulse_guide_op_.set_spawn_for_testing(std::move(spawn));
-    }
-
-    void set_slew_stop_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        slew_stop_.set_spawn_for_testing(std::move(spawn));
-    }
+    // The hook and spawn seams, for seams_for_testing().
+    BisqueTelescopeSeams& seams() { return seams_; }
 
     bool slew_hold_active_for_testing() const {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1478,11 +1457,6 @@ public:
     bool slew_hold_cleared_for_testing() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return slew_hold_.until() == util::HoldWindow::mono::min();
-    }
-
-    void set_motion_start_hook_for_testing(std::function<void()> hook) {
-        std::lock_guard<std::mutex> lock(test_hook_mutex_);
-        motion_start_hook_ = std::move(hook);
     }
 
 private:
@@ -2105,7 +2079,7 @@ private:
                     check_connected();
                     continue;
                 }
-                run_slew_complete_hook();  // test seam: a retarget lands before the outcome is applied
+                seams_.slew_complete();  // test seam: a retarget lands before the outcome is applied
                 lock.lock();
                 // A failure an AbortSlew stored meanwhile (its stop failed) is checked before "complete": the slew
                 // may have ended short of its target, not on it. Only an AbortSlew or a retarget takes the slew's
@@ -2239,6 +2213,34 @@ private:
         check_link_locked();
     }
 
+    // MoveAxis(axis, 0): DoCommand(10), with initiator_mutex_ held and mutex_ free. It stops both axes, so it ends the
+    // jogs of both (#3905): starting the other axis again would command motion that no client asked for just now.
+    // `owed` is what an earlier stop's check has not verified yet. A stop that throws leaves the jogs and their caps.
+    void stop_jogs_under_initiator(AbortVerifyRequest owed) {
+        try {
+            BisqueProtocolWrapper::instance().stop_open_loop_motion();
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            restore_motion_after_failed_stop_locked(owed.slew, owed.axes);
+            throw;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (int axis = 0; axis < 2; ++axis) {
+            if (!manual_axis_slewing_[axis]) continue;
+            owed.axes[axis] = true;
+            end_jog_locked(axis);
+            move_axis_leases().note_axis_stopped(axis);  // #2856: the book's MoveAxis ends with the driver's jogs
+        }
+        drop_poll_in_flight_locked();
+        // #3701: the reply is not a stopped axis, so the stop check verifies it and only then ends the caps. During a
+        // slew it cannot: the slew moves the mount, and the landing gate sees it at rest.
+        if (!slewing_cached_ && (owed.axes[0] || owed.axes[1])) {
+            owe_stop_check_locked(owed);
+        } else {
+            move_axis_cap_.cancel_all();
+        }
+    }
+
     // Puts back what AbortSlew cleared when its stop failed or was not verified. Under mutex_.
     void restore_motion_after_failed_stop_locked(bool slew_active, const bool (&axes_active)[2]) {
         if (slew_active) {
@@ -2288,7 +2290,7 @@ private:
             abort_verify_pending_.reset();
         }
         try {
-            run_abort_verify_hook("before_start");
+            seams_.abort_verify("before_start");
             abort_verify_.start([this, request](util::OperationContext& ctx) { run_abort_verify(ctx, request); });
         } catch (const std::exception& ex) {
             fail_abort_verify_start(request, ex.what());
@@ -2344,7 +2346,7 @@ private:
             if (request.axes[0] || request.axes[1]) protocol.stop_open_loop_motion();
         };
         const auto read_status = [&]() -> std::optional<util::MotionStatusReading> {
-            run_abort_verify_hook("read_status");
+            seams_.abort_verify("read_status");
             if (!owns()) return std::nullopt;
             const bool moving = !protocol.is_slew_complete();
             return util::MotionStatusReading{moving, clock_.now()};
@@ -2376,17 +2378,6 @@ private:
         keep_motion_error_locked(failure);
         ALPACA_LOG_ERROR("Bisque", motion_error_);
         drop_poll_in_flight_locked();
-    }
-
-    // Test seam (#2966): runs with no driver lock held, in the stop check's start gap ("before_start") and before each
-    // status read of its body ("read_status").
-    void run_abort_verify_hook(const char* where) {
-        std::function<void(const char*)> hook;
-        {
-            std::lock_guard<std::mutex> lock(test_hook_mutex_);
-            hook = abort_verify_hook_;
-        }
-        if (hook) hook(where);
     }
 
     // SlewToRaDec with initiator_mutex_ held and `lock` (mutex_) released. A TheSkyX error reply means the slew did
@@ -2567,19 +2558,10 @@ private:
         if (motion_owner_.stop_reason(claim) == util::StopReason::None) parking_ = false;
     }
 
-    void run_motion_start_hook() {
-        std::function<void()> hook;
-        {
-            std::lock_guard<std::mutex> lock(test_hook_mutex_);
-            hook = motion_start_hook_;
-        }
-        if (hook) hook();
-    }
-
     // Starts a Park or FindHome body on motion_op_. Call without mutex_ held (AsyncOperation rule 10). A refused start
     // runs `undo` under mutex_ and rethrows, so the command's flag does not stay set with no body to clear it.
     void start_motion_body(std::function<void(util::OperationContext&)> body, const std::function<void()>& undo) {
-        run_motion_start_hook();
+        seams_.motion_start();
         try {
             motion_op_.start(std::move(body));
         } catch (...) {
@@ -2765,7 +2747,7 @@ private:
         } catch (const AlpacaException& e) {
             if (e.what() != timed_out) stop_failure = e.what();  // the expired text is the verified stop
         }
-        run_stop_sent_hook();  // test seam: a disconnect and reconnect land during the stop
+        seams_.stop_sent();  // test seam: a disconnect and reconnect land during the stop
         std::lock_guard<std::mutex> lock(mutex_);
         if (!owns()) return;
         end_locked();
@@ -2798,7 +2780,8 @@ private:
         };
         body.outcome = std::bind_front(&BisqueTelescopeDriver::keep_move_axis_cap_outcome, this, axis, other_at_stop);
         body.emergency_stop = [this, axis] {
-            static_cast<void>(move_axis_under_initiator(axis, 0.0));
+            std::exception_ptr none;  // a stop leaves it empty
+            static_cast<void>(move_axis_under_initiator(axis, 0.0, none));
             return true;
         };
         move_axis_cap_.start(ticket, body);
@@ -2885,40 +2868,6 @@ private:
         ALPACA_LOG_INFO("Bisque", motion_error_);
     }
 
-    void run_slew_complete_hook() {
-        std::function<void()> hook;
-        {
-            std::lock_guard<std::mutex> lock(test_hook_mutex_);
-            hook = slew_complete_hook_;
-        }
-        if (hook) {
-            hook();
-        }
-    }
-
-    // Test seam: runs in move_axis()'s unlocked gap, before the cap starts.
-    void run_move_axis_cap_before_start_hook() {
-        std::function<void()> hook;
-        {
-            std::lock_guard<std::mutex> lock(test_hook_mutex_);
-            hook = move_axis_cap_before_start_hook_;
-        }
-        if (hook) {
-            hook();
-        }
-    }
-
-    void run_stop_sent_hook() {
-        std::function<void()> hook;
-        {
-            std::lock_guard<std::mutex> lock(test_hook_mutex_);
-            hook = stop_sent_hook_;
-        }
-        if (hook) {
-            hook();
-        }
-    }
-
     util::TaskClock& clock_;
     int device_number_;
     ConnectionInfo connection_info_;
@@ -2958,13 +2907,9 @@ private:
     // device's session is never read as this one's or released by it (#3474).
     std::atomic<std::uint64_t> wrapper_session_{0};
     std::atomic<bool> seeding_{false};  // the connect's first probe: it publishes a frame even when TheSkyX is silent
-    std::mutex test_hook_mutex_;        // leaf; never held while the hook runs
-    std::function<void()> slew_complete_hook_;               // guarded by test_hook_mutex_
-    std::function<void()> stop_sent_hook_;                   // guarded by test_hook_mutex_
-    std::function<void()> move_axis_cap_before_start_hook_;  // guarded by test_hook_mutex_
-    std::function<void()> motion_start_hook_;                // guarded by test_hook_mutex_
-    // #2966: guarded by test_hook_mutex_.
-    std::function<void(const char*)> abort_verify_hook_;
+    // Test seams, bound in the constructor; empty in production. Declared before the slots it binds, whose bodies the
+    // destructor joins before any member dies.
+    BisqueTelescopeSeams seams_;
 
     double site_latitude_ = 0.0;
     double site_longitude_ = 0.0;
@@ -3081,6 +3026,10 @@ std::unique_ptr<TelescopeDriver> create_bisque_telescope_with_site(
                                                    site_longitude_deg, site_elevation_m, clock);
 }
 
+BisqueTelescopeSeams& seams_for_testing(TelescopeDriver& driver) {
+    return dynamic_cast<BisqueTelescopeDriver&>(driver).seams();
+}
+
 void set_status_poll_paused_for_testing(TelescopeDriver& driver, bool paused) {
     if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
         bisque->set_status_poll_paused_for_testing(paused);
@@ -3096,65 +3045,8 @@ void probe_before_publish_for_testing(TelescopeDriver& driver, const std::functi
     dynamic_cast<BisqueTelescopeDriver&>(driver).probe_before_publish_for_testing(hook);
 }
 
-void set_slew_complete_hook_for_testing(TelescopeDriver& driver, std::function<void()> hook) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_slew_complete_hook_for_testing(std::move(hook));
-    }
-}
-
-void set_stop_sent_hook_for_testing(TelescopeDriver& driver, std::function<void()> hook) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_stop_sent_hook_for_testing(std::move(hook));
-    }
-}
-
-void set_move_axis_cap_spawn_for_testing(TelescopeDriver& driver,
-                                         std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_move_axis_cap_spawn_for_testing(std::move(spawn));
-    }
-}
-
-void set_status_poll_spawn_for_testing(TelescopeDriver& driver,
-                                       std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_status_poll_spawn_for_testing(std::move(spawn));
-    }
-}
-
-void set_motion_spawn_for_testing(TelescopeDriver& driver, std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_motion_spawn_for_testing(std::move(spawn));
-    }
-}
-
-void set_pulse_guide_spawn_for_testing(TelescopeDriver& driver,
-                                       std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_pulse_guide_spawn_for_testing(std::move(spawn));
-    }
-}
-
-void set_slew_stop_spawn_for_testing(TelescopeDriver& driver, std::function<std::thread(std::function<void()>)> spawn) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_slew_stop_spawn_for_testing(std::move(spawn));
-    }
-}
-
-void set_abort_verify_hook_for_testing(TelescopeDriver& driver, std::function<void(const char*)> hook) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_abort_verify_hook_for_testing(std::move(hook));
-    }
-}
-
 std::optional<util::TaskClock::clock::time_point> consume_link_lost_at_for_testing(TelescopeDriver& driver) {
     return dynamic_cast<BisqueTelescopeDriver&>(driver).consume_link_lost_at_for_testing();
-}
-
-void set_move_axis_cap_before_start_hook_for_testing(TelescopeDriver& driver, std::function<void()> hook) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_move_axis_cap_before_start_hook_for_testing(std::move(hook));
-    }
 }
 
 bool slew_hold_active_for_testing(TelescopeDriver& driver) {
@@ -3165,12 +3057,6 @@ bool slew_hold_active_for_testing(TelescopeDriver& driver) {
 bool slew_hold_cleared_for_testing(TelescopeDriver& driver) {
     auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver);
     return bisque != nullptr && bisque->slew_hold_cleared_for_testing();
-}
-
-void set_motion_start_hook_for_testing(TelescopeDriver& driver, std::function<void()> hook) {
-    if (auto* bisque = dynamic_cast<BisqueTelescopeDriver*>(&driver)) {
-        bisque->set_motion_start_hook_for_testing(std::move(hook));
-    }
 }
 
 } // namespace alpacacore::vendor::bisque

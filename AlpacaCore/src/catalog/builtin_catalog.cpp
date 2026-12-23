@@ -23,6 +23,7 @@ void register_builtin_schemas(DeviceCatalog& catalog) {
     register_simulator_schema(catalog);
     register_scopedome_schema(catalog);
     register_primalucelab_schema(catalog);
+    register_rainbowastro_schema(catalog);
     register_skywatcher_schema(catalog);
     register_weewx_schema(catalog);
     register_openweather_schema(catalog);
@@ -63,6 +64,9 @@ void register_builtin_factories([[maybe_unused]] DeviceCatalog& catalog) {
 #endif
 #ifdef ALPACACORE_ENABLE_PRIMALUCELAB
     register_primalucelab_factory(catalog);
+#endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+    register_rainbowastro_factory(catalog);
 #endif
 #ifdef ALPACACORE_ENABLE_SKYWATCHER
     register_skywatcher_factory(catalog);

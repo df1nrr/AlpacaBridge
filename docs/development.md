@@ -151,6 +151,7 @@ cmake --build AlpacaHTTP/build --parallel
 | `ALPACACORE_ENABLE_ASTROASIS` | `OFF` | Astroasis Oasis Focuser |
 | `ALPACACORE_ENABLE_DEEPSKYDAD` | `OFF` | Deep Sky Dad FP1/FP2 flat panel (CoverCalibrator) |
 | `ALPACACORE_ENABLE_PRIMALUCELAB` | `OFF` | PrimaLuceLab ESATTO / SESTO SENSO 3 focuser, ARCO rotator, ALTO cover motor and GIOTTO flat panel |
+| `ALPACACORE_ENABLE_RAINBOWASTRO` | `OFF` | Rainbow Astro RST/MC mounts |
 | `ALPACACORE_ENABLE_JACKERY` | `OFF` | Jackery Explorer power stations over Bluetooth LE (SafetyMonitor, read-only Switch); links libsystemd (decision 0028) |
 | `ALPACACORE_ENABLE_GPHOTO` | `OFF` | libgphoto2 DSLR/mirrorless cameras (Canon, Nikon, Sony) |
 
@@ -688,7 +689,7 @@ Most ConformU checks can be replicated without hardware. The key is knowing whic
 - `CameraState` and `PercentCompleted` throw `NotConnected` while disconnected, and `CameraState` is `Idle` when connected before the first exposure
 - `get_percent_completed_checked()` raises `InvalidOperation` unless `CameraState` is `Exposing` (the shared rule is tested once in `test_device_state.cpp`); add a per-driver case that the camera leaves `Exposing` after a completed and a failed exposure
 - `CoolerOn` and `CoolerPower` raise `PropertyNotImplemented` on a camera without a cooler
-- `IsPulseGuiding` throws `NotConnected` while disconnected and is false when connected and idle (#3831)
+- `IsPulseGuiding` throws `NotConnected` while disconnected; connected and idle, it is false, or `PropertyNotImplemented` where `CanPulseGuide` is false (#3831, #3922; `check_is_pulse_guiding_without_port()` in `camera_pulse_guide_checks.h`)
 - `ImageReady` is false before any exposure (or throws NotConnected)
 - `CanAbortExposure` and `CanStopExposure` are reportable
 
@@ -788,7 +789,7 @@ The compiler caches in `ci.yml` and `nightly-build.yml`, and CodeQL's overlay da
 The Debian package is built from the `debian/` directory. It installs:
 
 - Binary at `/usr/bin/alpacabridge`
-- Vendor libraries under `/usr/lib/alpacabridge`, and libgphoto2 with its camlibs under `/usr/lib/alpacabridge/libgphoto2` (built from the vendored tarball; the executables find it through an rpath, so the host's own libgphoto2 packages are untouched and still used by other programs, and AlpacaBridge no longer depends on them; [decision 0012](decisions/0012-bundled-libgphoto2.md))
+- Vendor libraries under `/usr/lib/alpacabridge`, and libgphoto2 with its PTP camera driver under `/usr/lib/alpacabridge/libgphoto2` (built from the vendored tarball; the executables find it through an rpath, so the host's own libgphoto2 packages are untouched and still used by other programs, and AlpacaBridge no longer depends on them; [decision 0012](decisions/0012-bundled-libgphoto2.md))
 - Configuration under `/etc/alpacabridge`
 - Systemd unit `alpacabridge.service` running as the `alpacabridge` system user
 - The software-update helper: root-owned oneshot unit `alpacabridge-update.service`, its script `/usr/libexec/alpacabridge/software-update`, and the polkit rule `/usr/share/polkit-1/rules.d/50-alpacabridge-update.rules` that lets the service user start that one unit and the two `alpacabridge-channel@stable`/`@beta` update-channel units (helper `/usr/libexec/alpacabridge/set-update-channel`; see [software-update.md](software-update.md)). `debian/rules` passes only `alpacabridge.service` to `dh_installsystemd` so the helper never gets enable/start/restart snippets.

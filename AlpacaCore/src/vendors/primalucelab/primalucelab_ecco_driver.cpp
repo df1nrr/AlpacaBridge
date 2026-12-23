@@ -15,6 +15,7 @@
 #include <alpacacore/util/action_name.h>
 #include <alpacacore/util/async_operation.h>
 #include <alpacacore/util/auto_detect.h>
+#include <alpacacore/util/device_description.h>
 #include <alpacacore/util/device_name.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/link_health.h>
@@ -326,7 +327,9 @@ public:
           config_(std::move(config)),
           resolver_(std::move(resolver)),
           clock_(clock),
-          poll_op_("ECCO poll", poll_generation_, clock) {}
+          poll_op_("ECCO poll", poll_generation_, clock) {
+        seams_.poll_spawn.bind(poll_op_);
+    }
 
     ~EccoDriver() override {
         shutdown_connection();  // first: joins the in-flight connect task (base contract)
@@ -349,9 +352,9 @@ public:
     std::string get_description() const override {
         std::lock_guard<std::mutex> lock(data_mutex_);
         if (port_.empty()) return "PrimaLuceLab ECCO environmental sensor (USB serial, 9600 baud)";
-        std::string text = "PrimaLuceLab ECCO environmental sensor on " + port_;
-        if (!serial_.empty()) text += ", serial " + serial_;
-        return text;
+        return util::describe_device("PrimaLuceLab ECCO sensor",
+                                     {" on " + std::string(util::short_port_name(port_)),
+                                      serial_.empty() ? std::string() : ", serial " + serial_});
     }
 
     std::string get_driver_info() const override { return "AlpacaCore PrimaLuceLab ECCO ObservingConditions Driver"; }
@@ -437,13 +440,12 @@ public:
         return std::chrono::duration<double>(clock_.now() - *last_update_).count();
     }
 
+    // Fixed text, so it needs no connection (ASCOM: SensorDescription works while disconnected).
     std::string get_sensor_description(std::string_view property_name) const override {
         const std::string key = normalize_property_name(std::string(property_name));
         if (!is_ascom_sensor_name(key)) {
             throw AlpacaException("Unknown sensor property", AlpacaError::InvalidValue);
         }
-        std::lock_guard<std::mutex> lock(data_mutex_);
-        require_connected_locked();
         const char* description = sensor_description(key);
         if (!description) throw AlpacaException("Sensor not implemented", AlpacaError::PropertyNotImplemented);
         return description;
@@ -457,7 +459,7 @@ public:
     void refresh() override {
         const auto read = read_now();
         if (!read) return;
-        if (after_refresh_read_for_testing_) after_refresh_read_for_testing_();
+        seams_.after_refresh_read();
         bool restored = false;
         {
             std::lock_guard<std::mutex> lock(data_mutex_);
@@ -501,13 +503,8 @@ public:
         return link_lost_at_.consume();
     }
 
-    void set_poll_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        poll_op_.set_spawn_for_testing(std::move(spawn));
-    }
-
-    void set_after_refresh_read_for_testing(std::function<void()> hook) {
-        after_refresh_read_for_testing_ = std::move(hook);
-    }
+    // The test seams, for seams_for_testing().
+    EccoSeams& seams() { return seams_; }
 
 private:
     // --- Connect and Disconnect, under transition_mutex_ ---
@@ -832,6 +829,7 @@ private:
     }
 
     int device_number_;
+    EccoSeams seams_;              // test seams, bound in the constructor; empty in production
     EccoConnectionConfig config_;  // under transition_mutex_
     util::ConnectionResolver<EccoConnectionConfig> resolver_;
     bool resolved_ = false;  // under transition_mutex_
@@ -845,7 +843,6 @@ private:
     util::SerialLink link_;
 #endif
     std::string link_port_;  // the port link_ was opened on, for the read spacing; under io_mutex_
-    std::function<void()> after_refresh_read_for_testing_;  // set only while no Refresh is in flight
 
     // A leaf: the reading, its time, the fault latch and the identity; never held across an exchange.
     mutable std::mutex data_mutex_;
@@ -896,13 +893,6 @@ std::optional<util::TaskClock::clock::time_point> consume_ecco_link_lost_at_for_
     return dynamic_cast<EccoDriver&>(driver).consume_link_lost_at_for_testing();
 }
 
-void set_ecco_poll_spawn_for_testing(ObservingConditionsDriver& driver,
-                                     std::function<std::thread(std::function<void()>)> spawn) {
-    dynamic_cast<EccoDriver&>(driver).set_poll_spawn_for_testing(std::move(spawn));
-}
-
-void set_ecco_after_refresh_read_for_testing(ObservingConditionsDriver& driver, std::function<void()> hook) {
-    dynamic_cast<EccoDriver&>(driver).set_after_refresh_read_for_testing(std::move(hook));
-}
+EccoSeams& seams_for_testing(ObservingConditionsDriver& driver) { return dynamic_cast<EccoDriver&>(driver).seams(); }
 
 }  // namespace alpacacore::vendor::primalucelab

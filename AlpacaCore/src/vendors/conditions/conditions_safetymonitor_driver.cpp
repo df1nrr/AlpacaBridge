@@ -60,11 +60,15 @@ std::string fmt(double v, const char* f = "%.1f") {
 
 std::string device_label(int n) { return "ObservingConditions " + std::to_string(n); }
 
-// One sensor read from a source. `value` is empty when the source does not report the sensor (PropertyNotImplemented,
-// ValueNotSet): such a sensor has no rule. `error` is set when the read failed any other way: that is unsafe.
+// One sensor read from a source. `value` is empty when the source gave none: `missing` then says why (it has no such
+// sensor, PropertyNotImplemented; or no value now, ValueNotSet or not a number), or `daylight` is set (a cloud cover
+// measured at night only). `error` is set when the read failed any other way: that is unsafe.
 struct SensorRead {
-    std::optional<double> value;
-    std::string error;
+    std::optional<double> value{};
+    std::string error{};
+    std::string missing{};
+    bool no_sensor = false;
+    bool daylight = false;
 };
 
 // Fills @p r, taken by value, as normalize_action_name() takes its copy: a local here would leave its exception-only
@@ -73,11 +77,16 @@ template <typename Fn>
 SensorRead read_sensor(Fn&& fn, SensorRead r = {}) {
     try {
         const double v = fn();
-        if (std::isfinite(v)) r.value = v;
-    } catch (const AlpacaException& e) {
-        if (e.error_code() != AlpacaError::PropertyNotImplemented && e.error_code() != AlpacaError::ValueNotSet) {
-            r.error = e.what();
+        if (std::isfinite(v)) {
+            r.value = v;
+        } else {
+            r.missing = "not a number";
         }
+    } catch (const CloudCoverDaylight&) {
+        r.daylight = true;
+    } catch (const AlpacaException& e) {
+        r.no_sensor = e.error_code() == AlpacaError::PropertyNotImplemented;
+        (r.no_sensor || e.error_code() == AlpacaError::ValueNotSet ? r.missing : r.error) = e.what();
     } catch (const std::exception& e) {
         r.error = e.what();
     }
@@ -101,7 +110,9 @@ public:
           config_(config),
           source_(source ? std::move(source) : ConditionsSource(registered_observingconditions)),
           clock_(clock),
-          poll_op_("Conditions safety poll", poll_generation_, clock) {}
+          poll_op_("Conditions safety poll", poll_generation_, clock) {
+        seams_.poll_spawn.bind(poll_op_);
+    }
 
     ~ConditionsSafetyMonitorDriver() override {
         shutdown_connection();  // first: joins the connection task before the members it touches go
@@ -114,8 +125,9 @@ public:
     std::string fallback_unique_id() const override { return "CONDITIONS_SAFETY_" + std::to_string(device_number_); }
     std::string get_description() const override {
         // One expression, no local: a local would leave its exception-only cleanup on the closing brace (#2894).
-        return "Safety rules over " + device_label(config_.weather_device) + " (weather)" +
-               (config_.cloud_device >= 0 ? " and " + device_label(config_.cloud_device) + " (clouds)" : std::string());
+        return "Safety rules over " + device_label(config_.weather_device) +
+               (config_.cloud_device >= 0 ? " and " + std::to_string(config_.cloud_device) + " (clouds)"
+                                          : std::string());
     }
     std::string get_driver_info() const override { return "AlpacaCore Conditions SafetyMonitor Driver"; }
     std::string get_driver_version() const override { return alpacacore::kVersion; }
@@ -211,9 +223,8 @@ public:
         throw AlpacaException("Command not supported", AlpacaError::MethodNotImplemented);
     }
 
-    void set_poll_spawn(std::function<std::thread(std::function<void()>)> spawn) {
-        poll_op_.set_spawn_for_testing(std::move(spawn));
-    }
+    // The test seams, for seams_for_testing().
+    ConditionsSafetyMonitorSeams& seams() { return seams_; }
 
 private:
     // Connects source @p n when it is not connected, on the client's Connect of this monitor only. A missing or failing
@@ -275,7 +286,9 @@ private:
 
         // Clouds: every source that has a value counts and the cloudiest decides. An allsky camera that an overlay or
         // hot pixels fool reads too few clouds, and so can a weather service: neither may overrule the other toward
-        // "clear". The cloud device has no value in daylight and twilight; the weather device's then decides alone.
+        // "clear". A cloud device that measures at night only has no rule by day; the weather device's cover then
+        // decides alone. Any other cloud device without a value is unsafe: a camera that froze, that has no frame yet
+        // or that has no such sensor says nothing of the sky, and the weather device's cover does not stand in for it.
         std::optional<double> cover;
         int cover_from = -1;
         const int cn = config_.cloud_device;
@@ -286,11 +299,14 @@ private:
             } else if (!cloud->get_connected()) {
                 f.unsafe.push_back(device_label(cn) + " not connected");
             } else {
+                // The age first: a frame that lands between the two reads must not lend its age to the older cover.
+                const SensorRead age = read_sensor([&] { return cloud->get_time_since_last_update("CloudCover"); });
                 const SensorRead r = read_sensor([&] { return cloud->get_cloud_cover(); });
                 if (!r.error.empty()) {
                     f.unsafe.push_back("clouds from " + device_label(cn) + ": " + r.error);
+                } else if (!r.value && !r.daylight) {
+                    f.unsafe.push_back("no cloud reading from " + device_label(cn) + ": " + r.missing);
                 } else if (r.value) {
-                    const SensorRead age = read_sensor([&] { return cloud->get_time_since_last_update("CloudCover"); });
                     if (!age.value || *age.value < 0.0 ||
                         *age.value > std::chrono::duration<double>(config_.max_cloud_age).count()) {
                         f.unsafe.push_back("no recent cloud reading from " + device_label(cn));
@@ -302,8 +318,16 @@ private:
             }
         }
         std::vector<std::pair<int, SensorRead>> covers;
-        if (cover) covers.emplace_back(cover_from, SensorRead{cover, {}});
-        if (weather_ok) covers.emplace_back(wn, read_sensor([&] { return weather->get_cloud_cover(); }));
+        if (cover) covers.emplace_back(cover_from, SensorRead{cover});
+        if (weather_ok) {
+            const SensorRead r = read_sensor([&] { return weather->get_cloud_cover(); });
+            // A weather station without the sensor has no cloud rule; one that has it and gives no value is unsafe,
+            // unless the cloud device has just measured the sky.
+            if (!cover && !r.missing.empty() && !r.no_sensor) {
+                f.unsafe.push_back("no cloud reading from " + device_label(wn) + ": " + r.missing);
+            }
+            covers.emplace_back(wn, r);
+        }
         const std::pair<int, SensorRead>* worst = nullptr;
         double worst_cover = 0.0;
         for (const auto& c : covers) {
@@ -376,6 +400,7 @@ private:
     }
 
     int device_number_;
+    ConditionsSafetyMonitorSeams seams_;  // test seams, bound in the constructor; empty in production
     ConditionsSafetyConfig config_;
     ConditionsSource source_;
     util::TaskClock& clock_;  // the hold-off; the poll waits on it through poll_op_
@@ -412,8 +437,8 @@ std::unique_ptr<SafetyMonitorDriver> create_conditions_safetymonitor(int device_
     return std::make_unique<ConditionsSafetyMonitorDriver>(device_number, config, std::move(source), clock);
 }
 
-void set_poll_spawn_for_testing(SafetyMonitorDriver& driver, std::function<std::thread(std::function<void()>)> spawn) {
-    dynamic_cast<ConditionsSafetyMonitorDriver&>(driver).set_poll_spawn(std::move(spawn));
+ConditionsSafetyMonitorSeams& seams_for_testing(SafetyMonitorDriver& driver) {
+    return dynamic_cast<ConditionsSafetyMonitorDriver&>(driver).seams();
 }
 
 }  // namespace alpacacore::vendor::conditions

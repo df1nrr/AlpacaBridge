@@ -100,11 +100,18 @@
 #include <alpacacore/vendor/onstep/onstep_rotator_driver.h>
 #include <alpacacore/vendor/onstep/onstep_switch_driver.h>
 #include <alpacacore/vendor/onstep/onstep_telescope_driver.h>
+
+#include "fake_onstep_scripted.h"
 #endif
 #ifdef ALPACACORE_ENABLE_BISQUE
 #include <alpacacore/vendor/bisque/bisque_telescope_driver.h>
 
 #include "fake_bisque_mount.h"
+#endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+#include <alpacacore/vendor/rainbowastro/rainbowastro_telescope_driver.h>
+
+#include "fake_rainbowastro_mount.h"
 #endif
 #if defined(ALPACACORE_ENABLE_ZWO) || defined(ALPACACORE_ENABLE_CELESTRON) || defined(ALPACACORE_ENABLE_SYNSCAN) || \
     defined(ALPACACORE_ENABLE_ONSTEP) || defined(ALPACACORE_ENABLE_BISQUE)
@@ -701,6 +708,18 @@ const std::vector<ProbeExemption> kProbeExemptions = {
     {"zwo_telescope", kOff, "sync_to_alt_az(91, 0)", kPermanent, "sync_to_alt_az is not implemented"},
     {"zwo_telescope", kOn, "sync_to_alt_az(91, 0)", kPermanent, "sync_to_alt_az is not implemented"},
     {"zwo_telescope", kParked, "sync_to_alt_az(91, 0)", kPermanent, "sync_to_alt_az is not implemented"},
+    // Rainbow Astro: no pier-side write (CanSetPierSide false) and no rate offsets (CanSetRightAscensionRate and
+    // CanSetDeclinationRate false). SyncToAltAz checks its arguments first, so its probes answer InvalidValue and need
+    // no row.
+    {"rainbowastro_telescope", kOff, "set_declination_rate(NaN)", kPermanent, "set_declination_rate is not implemented"},
+    {"rainbowastro_telescope", kOn, "set_declination_rate(NaN)", kPermanent, "set_declination_rate is not implemented"},
+    {"rainbowastro_telescope", kParked, "set_declination_rate(NaN)", kPermanent, "set_declination_rate is not implemented"},
+    {"rainbowastro_telescope", kOff, "set_right_ascension_rate(NaN)", kPermanent, "set_right_ascension_rate is not implemented"},
+    {"rainbowastro_telescope", kOn, "set_right_ascension_rate(NaN)", kPermanent, "set_right_ascension_rate is not implemented"},
+    {"rainbowastro_telescope", kParked, "set_right_ascension_rate(NaN)", kPermanent, "set_right_ascension_rate is not implemented"},
+    {"rainbowastro_telescope", kOff, "set_side_of_pier(5)", kPermanent, "set_side_of_pier is not implemented"},
+    {"rainbowastro_telescope", kOn, "set_side_of_pier(5)", kPermanent, "set_side_of_pier is not implemented"},
+    {"rainbowastro_telescope", kParked, "set_side_of_pier(5)", kPermanent, "set_side_of_pier is not implemented"},
     // #2287, Bisque.
     {"bisque_telescope", kOff, "set_declination_rate(NaN)", kPermanent, "set_declination_rate is not implemented"},
     {"bisque_telescope", kOn, "set_declination_rate(NaN)", kPermanent, "set_declination_rate is not implemented"},
@@ -1123,7 +1142,6 @@ std::vector<Probe> not_implemented_probes(AlpacaDriver& d, const ContractEntry& 
             p.push_back({"get_wind_direction", [&] { (void)o.get_wind_direction(); }});
             p.push_back({"get_wind_gust", [&] { (void)o.get_wind_gust(); }});
             p.push_back({"get_wind_speed", [&] { (void)o.get_wind_speed(); }});
-            p.push_back({"get_sensor_description(CloudCover)", [&] { (void)o.get_sensor_description("CloudCover"); }});
             break;
         }
         default:
@@ -2029,6 +2047,37 @@ const std::map<std::string, StateType>* ascom_device_state_types(DeviceType type
     alpacacore::test::require_last_exposure_unset(dynamic_cast<alpacacore::CameraDriver&>(*hosted.driver));
 }
 
+// #3911, camera rows only: SensorName is the sensor's part, or empty when it is not known (ICameraV4). The camera's
+// model is neither, so a name that is part of Name (brand and model) is refused.
+[[maybe_unused]] void case_t2_sensor_name_is_not_the_model(const Tier2Host& h) {
+    REQUIRE(h.type == DeviceType::Camera);
+    INFO(h.id << " over " << h.fake_header);
+    Hosted hosted = connected_host(h);
+    const std::string sensor = dynamic_cast<alpacacore::CameraDriver&>(*hosted.driver).get_sensor_name();
+    const std::string name = hosted.driver->get_name();
+    CAPTURE(sensor, name);
+    CHECK((sensor.empty() || name.find(sensor) == std::string::npos));
+}
+
+// #3922, camera rows only: IsPulseGuiding follows CanPulseGuide (ICameraV4). Where it is false the read is
+// PropertyNotImplemented and DeviceState has no entry; where it is true an idle camera reads false in both.
+[[maybe_unused]] void case_t2_is_pulse_guiding_follows_can(const Tier2Host& h) {
+    REQUIRE(h.type == DeviceType::Camera);
+    INFO(h.id << " over " << h.fake_header);
+    Hosted hosted = connected_host(h);
+    auto& c = dynamic_cast<alpacacore::CameraDriver&>(*hosted.driver);
+    const bool can = c.get_can_pulse_guide();
+    bool guiding = true;
+    const int code = error_code_of([&] { guiding = c.get_is_pulse_guiding(); });
+    const auto state = c.get_device_state();
+    const bool in_state =
+        std::any_of(state.begin(), state.end(), [](const auto& s) { return s.name == "IsPulseGuiding"; });
+    CAPTURE(can, code);
+    CHECK(code == (can ? 0 : err::PropertyNotImplemented));
+    if (can) CHECK_FALSE(guiding);
+    CHECK(in_state == can);
+}
+
 // #3839, camera rows only: geometry is the next exposure's setting. After an exposure, a Bin, NumX, NumY, StartX or
 // StartY write leaves ImageReady, ImageArray (at the dimensions it was taken with) and LastExposure* as they were.
 [[maybe_unused]] void case_t2_geometry_keeps_the_image(const Tier2Host& h) {
@@ -2653,24 +2702,26 @@ std::unique_ptr<AlpacaDriver> onstep_telescope_over(int port, bool hold, alpacac
     return ons::create_onstep_telescope(0, info, clock);
 }
 
-// Recipe of test_onstep_concurrency_stress.cpp, with an idle OnStepX for
-// :GU# and :hP#. The default "0#" has no 'N', so :GU# would report a GOTO that
-// never ends, and Park stops running motion and waits for it first (#1430).
-// Once :hP# is accepted, :GU# reports parked, so a Park lands (#2468); the parked case steps the driver's status poll
-// on a FakeTaskClock (connectable_on_clock).
+// The scripted OnStepX of the OnStep telescope tests, in the state `status` names (:GU#).
+std::shared_ptr<alpacacore::test::ScriptedOnStep> sweep_onstepx(const char* status) {
+    return std::make_shared<alpacacore::test::ScriptedOnStep>(alpacacore::test::OnStepScenario{.product = "OnStep",
+                                                                                               .version = "10.23a",
+                                                                                               .coordinate_mode = "1",
+                                                                                               .status = status,
+                                                                                               .local_time = "10:20:30",
+                                                                                               .local_date = "10/28/26",
+                                                                                               .utc_offset = "+00:00"});
+}
+
+// Not tracking, no GOTO, not parked. Once :hP# is accepted, :GU# reports parked, so a Park lands (#2468); the parked
+// case steps the driver's status poll on a FakeTaskClock (connectable_on_clock).
 Tier2Host tier2_host_onstep_telescope() {
-    auto idle_onstep = [fallback = alpacacore::test::FakeMountServer::default_responder(),
-                        parked = std::make_shared<std::atomic<bool>>(false)](const std::string& chunk) {
-        if (chunk.rfind(":GU", 0) == 0) {
-            return std::string(parked->load() ? "nNP#" : "nNp#");  // not tracking, no GOTO, parked or not
-        }
-        if (chunk.rfind(":hP", 0) == 0) {
-            parked->store(true);
-            return std::string("1");  // park accepted (bare digit)
-        }
-        return fallback(chunk);
-    };
-    return mount_server_host_on_clock<onstep_telescope_over>("onstep_telescope", "onstep", idle_onstep);
+    auto mount = sweep_onstepx("nNpEW180#");
+    mount->set_on_command([m = mount.get()](const std::string& command) {
+        if (command == ":hP#") m->set_status("nNPEW180#");
+    });
+    return mount_server_host_on_clock<onstep_telescope_over>("onstep_telescope", "onstep",
+                                                             alpacacore::test::onstep_responder(mount));
 }
 
 // What a garbled OnStepX fake answers to every command: '#'-terminated, so the read ends at once, and no reply any
@@ -3069,6 +3120,80 @@ Tier2Host tier2_host_bisque_telescope() {
     h.park_waits_for_mount =
         "#2809: park() polls IsParked until the mount arrives (bisque_telescope_driver.cpp park()), so it does not "
         "return at once";
+    return h;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+// The fake behind a Rainbow Astro row's Hosted: the stateful mount of fake_rainbowastro_mount.h and the
+// FakeMountServer that serves it here, declared after it so the server (whose handler threads call the mount) stops
+// first. The mount's '1' acks go out with its reply bytes (latency 0) and its MM/MME frames go in front of a reply, so
+// every byte it writes comes back through this server's responder; the mount's own listener is never connected to.
+struct RainbowAstroHosted {
+    std::shared_ptr<alpacacore::test::FakeRainbowAstroMount> mount;
+    std::shared_ptr<alpacacore::test::FakeMountServer> server;
+};
+
+// The driver over a FakeRainbowAstroMount whose motion is `motion`, on `clock`. With `hold` the first reply (the :AV#
+// identity read) waits on the connect hold (connect_hold_gate.h), under a reply timeout raised past it.
+Hosted rainbowastro_telescope_hosted(bool hold, alpacacore::util::TaskClock& clock,
+                                     alpacacore::test::FakeMountMotionModel::Config motion) {
+    namespace ra = alpacacore::vendor::rainbowastro;
+    auto fake = std::make_shared<RainbowAstroHosted>();
+    fake->mount = std::make_shared<alpacacore::test::FakeRainbowAstroMount>(std::move(motion));
+    fake->mount->set_ack_latency(std::chrono::milliseconds(0));
+    auto first = std::make_shared<std::atomic<bool>>(hold);
+    fake->server =
+        std::make_shared<alpacacore::test::FakeMountServer>([first, mount = fake->mount](const std::string& chunk) {
+            if (first->exchange(false)) alpacacore::test::connect_hold(kHold);
+            return mount->respond(chunk);
+        });
+    REQUIRE(fake->server->ok());
+    ra::ConnectionInfo info;
+    info.type = ra::ConnectionType::Network;
+    info.host = "127.0.0.1";
+    info.tcp_port = fake->server->port();
+    info.response_timeout_ms = hold ? kHeldReplyTimeoutMs : 250;
+    Hosted hosted;
+    hosted.driver = ra::create_rainbowastro_telescope(0, info, {}, clock);
+    hosted.fake = fake;
+    return hosted;
+}
+
+// Recipe of test_rainbowastro_concurrency_stress.cpp: the stateful mount on the real clock (the fake ConformU
+// motion), which answers the identity, the poll set and the '1' acks, and runs a GOTO, a MoveAxis and the host-side
+// park (an alt/az GOTO, then tracking off). The parked case steps the driver's park body and status poll, and the
+// fake's motion with them, on a FakeTaskClock (connectable_on_clock).
+Tier2Host tier2_host_rainbowastro_telescope() {
+    Tier2Host h{"rainbowastro_telescope",
+                "rainbowastro",
+                "telescope",
+                "fake_mount_server.h",
+                DeviceType::Telescope,
+                "rainbowastro_telescope",
+                {},
+                true,
+                {},
+                ""};
+    h.target_unset_error = err::InvalidOperation;  // a new driver follows Master Interfaces 1.0.27 (ascom-contract)
+    h.connectable = [](bool hold) {
+        return rainbowastro_telescope_hosted(hold, alpacacore::util::default_task_clock(),
+                                             alpacacore::test::FakeRainbowAstroMount::conformu_motion_config());
+    };
+    h.failing = [] {
+        return host_over_held_port(SOCK_STREAM, [](int port) -> std::unique_ptr<AlpacaDriver> {
+            namespace ra = alpacacore::vendor::rainbowastro;
+            ra::ConnectionInfo info;
+            info.type = ra::ConnectionType::Network;
+            info.host = "127.0.0.1";
+            info.tcp_port = port;
+            info.response_timeout_ms = 250;
+            return ra::create_rainbowastro_telescope(0, info);
+        });
+    };
+    h.connectable_on_clock = [](alpacacore::util::TaskClock& clock) {
+        return rainbowastro_telescope_hosted(false, clock, alpacacore::test::FakeRainbowAstroMount::motion_on(clock));
+    };
     return h;
 }
 #endif
@@ -3812,7 +3937,7 @@ Tier2Host tier2_host_weewx_observingconditions() {
     auto make = [](bool hold, bool refuse) {
         auto http = std::make_shared<alpacacore::test::FakeHttpClient>([] {
             const long long now = static_cast<long long>(std::time(nullptr));
-            return R"({"lcd_datasheet":{"current":{"outTemp":{"value":50.0},"outHumidity":{"value":40.0},)"
+            return R"({"lcd_datasheet":{"current":{"outTemp":{"value":50.0,"units":"\u00b0F"},"outHumidity":{"value":40.0},)"
                    R"("dateTime":{"value":)" +
                    std::to_string(now) + "}}}}";
         });
@@ -4190,6 +4315,7 @@ struct ToupTekSdkHold {
     alpacacore::test::LockedToupTekSDK sdk{fake};
     ToupTekSdkHold() {
         fake.cameras.push_back(alpacacore::test::FakeToupTekSDK::default_camera("fake-cam-0", "FakeCam One"));
+        fake.cameras.back().model_name = "FakeCam One";  // as on real cameras: the name and the model are one string
     }
 };
 
@@ -4917,6 +5043,11 @@ Tier2Host tier2_host_jackery_switch() { return tier2_host_jackery("jackery_switc
 #else
 #define CS2_WANDERERASTRO(X)
 #endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+#define CS2_RAINBOWASTRO(X) X(rainbowastro_telescope, TEL)
+#else
+#define CS2_RAINBOWASTRO(X)
+#endif
 #define CONTRACT_SWEEP_TIER2_HOSTS(X) \
     CS2_ZWO(X) \
     CS2_CELESTRON(X) \
@@ -4941,7 +5072,8 @@ Tier2Host tier2_host_jackery_switch() { return tier2_host_jackery("jackery_switc
     CS2_SVBONY_POWER(X) \
     CS2_PLAYERONE(X) \
     CS2_GPHOTO(X) \
-    CS2_WANDERERASTRO(X)
+    CS2_WANDERERASTRO(X) \
+    CS2_RAINBOWASTRO(X)
 // clang-format on
 
 // ---------------------------------------------------------------------------
@@ -5611,30 +5743,58 @@ Tier3Recipe tier3_recipe_bisque_telescope() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+// The tier-3 mount's GOTO speed: the slew from the pole to Dec +30 (120 degrees) takes 240 s of the recipe's clock,
+// far past the 21 s the case steps, so the healthy mount keeps the GOTO running and never sends its :MM0#.
+constexpr double kRainbowAstroTier3SlewDegPerSec = 0.5;
+
+// A Rainbow Astro GOTO the healthy mount keeps running (:CL# reads 1), then the mount stops answering with the socket
+// open (FakeRainbowAstroMount::set_dark: no reply, no ack, no MM frame). The driver and the fake's motion are on the
+// recipe's clock, so the driver's GOTO body, its 1 s status poll and its fault latch are stepped, never waited out.
+// The target is 1 h west of the meridian in the fake's own sky, not from the driver's SiderealTime: the driver reads
+// SiderealTime from the mount clock, which a trusted host clock sets to the wall time at Connect, while the fake's sky
+// stays on its model clock. With SiderealTime the target's altitude would depend on the time of day, and the fake
+// would refuse it below the horizon.
+// Falsified by: get_slewing() answering from the GOTO watch, or reporting the GOTO done, while the status poll's
+// fault is latched.
+Tier3Recipe tier3_recipe_rainbowastro_telescope() {
+    auto clock = std::make_shared<alpacacore::test::FakeTaskClock>();
+    const auto mount = [](Hosted& hosted) -> alpacacore::test::FakeRainbowAstroMount& {
+        return *t3_fake<RainbowAstroHosted>(hosted).mount;
+    };
+    return t3_on_clock_windows(t3_on_clock(
+        {[mount](Hosted& hosted) {
+             auto& t = dynamic_cast<alpacacore::TelescopeDriver&>(*hosted.driver);
+             if (!t.get_tracking()) t.set_tracking(true);
+             t.slew_to_coordinates_async(std::fmod(mount(hosted).motion().lst_hours() - 1.0 + 24.0, 24.0), 30.0);
+         },
+         [mount](Hosted& hosted) {
+             REQUIRE(mount(hosted).goto_active());  // the fault lands on a GOTO the mount is running
+             mount(hosted).set_dark(true);
+         },
+         [mount](Hosted& hosted) { mount(hosted).set_dark(false); }, "FakeRainbowAstroMount::set_dark mid-GOTO",
+         [clock](bool) {
+             auto motion = alpacacore::test::FakeRainbowAstroMount::motion_on(*clock);
+             motion.slew_deg_per_s = kRainbowAstroTier3SlewDegPerSec;
+             return rainbowastro_telescope_hosted(false, *clock, std::move(motion));
+         }},
+        DeviceType::Telescope, clock));
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_ONSTEP
-// OnStep tracking and idle, then a goto running once :MS# is accepted; the replies are those of
-// test_onstep_link_loss.cpp. Falsified by: get_slewing() reporting the cached :GU# state when the status read times
-// out.
+// OnStep tracking and idle, then a goto running once :MS# is accepted. Falsified by: get_slewing() reporting the cached
+// :GU# state when the status read times out.
 Tier3Recipe tier3_recipe_onstep_telescope() {
     auto started = std::make_shared<std::atomic<bool>>(false);
-    auto responder = [started](const std::string& cmd) -> std::string {
-        if (cmd.rfind(":GVP", 0) == 0) return "On-Step#";
-        if (cmd.rfind(":GVN", 0) == 0) return "10.23a#";
-        if (cmd.rfind(":GU", 0) == 0) return started->load() ? "pEo190#" : "NpEo190#";
-        if (cmd.rfind(":GR", 0) == 0) return "01:00:00.0000#";
-        if (cmd.rfind(":GD", 0) == 0) return "+10*00:00.000#";
-        if (cmd.rfind(":GA", 0) == 0) return "+40*00:00#";
-        if (cmd.rfind(":GZ", 0) == 0) return "000*00:00#";
-        if (cmd.rfind(":MS", 0) == 0) {
-            started->store(true);
-            return "0";
-        }
-        if (cmd.rfind(":Q", 0) == 0) return "";
-        if (cmd.rfind(":S", 0) == 0 || cmd.rfind(":GXEE", 0) == 0) return "1";
-        return "0#";
-    };
-    return t3_on_clock_windows(
-        tier3_mount_server_recipe("onstep_telescope", "onstep", started, responder, onstep_telescope_over));
+    auto mount = sweep_onstepx("NpEW180#");
+    mount->set_on_command([started, m = mount.get()](const std::string& command) {
+        if (command != ":MS#") return;
+        started->store(true);
+        m->set_status("pEW180#");  // a GOTO keeps the tracking flag
+    });
+    return t3_on_clock_windows(tier3_mount_server_recipe(
+        "onstep_telescope", "onstep", started, alpacacore::test::onstep_responder(mount), onstep_telescope_over));
 }
 
 // A focuser move that never ends (:F1T# keeps answering 'M'), then the controller answers garbage with the socket open.
@@ -6380,6 +6540,11 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
 #else
 #define CT3_GPHOTO(X)
 #endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+#define CT3_RAINBOWASTRO(X) X(rainbowastro_telescope, OK)
+#else
+#define CT3_RAINBOWASTRO(X)
+#endif
 #define CONTRACT_SWEEP_TIER3_HOSTS(X) \
     CT3_CELESTRON(X) \
     CT3_SYNSCAN(X) \
@@ -6398,7 +6563,8 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
     CT3_ALTAIR(X) \
     CT3_SVBONY(X) \
     CT3_PLAYERONE(X) \
-    CT3_GPHOTO(X)
+    CT3_GPHOTO(X) \
+    CT3_RAINBOWASTRO(X)
 // clang-format on
 
 }  // namespace
@@ -6491,6 +6657,7 @@ const std::vector<std::string>& name_brands_of(const std::string& vendor) {
         {"playerone", {"Player One"}},
         {"primalucelab", {"PrimaLuceLab"}},
         {"qhy", {"QHY"}},
+        {"rainbowastro", {"Rainbow Astro"}},
         // Disconnected, "Remote Alpaca ObservingConditions" or "Remote Alpaca SafetyMonitor"; connected, "Remote
         // Alpaca" and the upstream's Name.
         {"remotealpaca", {"Remote Alpaca"}},
@@ -6536,6 +6703,18 @@ TEST_CASE("Contract sweep - every Name is brand and model while disconnected", "
         check_brand_and_model(e.vendor, d->get_name());
     }
     INFO("entries in this build: " << seen);  // vendors-off sweeps none; "registry is not vacuous" guards the rest
+}
+
+// ASCOM: "The description length must be a maximum of 64 characters", on every device interface (issue #3922).
+TEST_CASE("Contract sweep - every Description fits in 64 characters while disconnected", "[contract][tier1][name]") {
+    for (const auto& e : alpacacore::test::contract::contract_entries()) {
+        auto d = e.make(0);
+        REQUIRE(d != nullptr);
+        const std::string description = d->get_description();
+        INFO(e.id << " Description \"" << description << "\"");
+        CHECK_FALSE(description.empty());
+        CHECK(description.size() <= 64);
+    }
 }
 
 TEST_CASE("Contract sweep - filter wheels - names and offsets while disconnected", "[contract][tier1][filterwheel]") {
@@ -6593,7 +6772,7 @@ TEST_CASE("Contract sweep - filter wheels - names and offsets while disconnected
 #define CS2_IMAGE_PRB(id)
 #define CS2_IMAGE_NPR(id)
 // LastExposure* before any image: cameras only. Every camera id is named here, so a new camera host fails to
-// compile until it says whether it takes the case. The #1397 hold still applies to ToupTek/Altair cooler work.
+// compile until it says whether it takes the case.
 #define CS2_LASTEXP(id, kind) CS2_LASTEXP_##kind(id)
 #define CS2_LASTEXP_TEL(id)
 #define CS2_LASTEXP_PRB(id)
@@ -6617,6 +6796,18 @@ TEST_CASE("Contract sweep - filter wheels - names and offsets while disconnected
 #define CS2_KEEPIMAGE_TEL(id)
 #define CS2_KEEPIMAGE_PRB(id)
 #define CS2_KEEPIMAGE_NPR(id)
+// SensorName is the sensor's part or empty (#3911): cameras only.
+#define CS2_SENSORNAME(id, kind) CS2_SENSORNAME_##kind(id)
+#define CS2_SENSORNAME_CAM(id) CS2_CASE(id, "SensorName is not the camera model", case_t2_sensor_name_is_not_the_model)
+#define CS2_SENSORNAME_TEL(id)
+#define CS2_SENSORNAME_PRB(id)
+#define CS2_SENSORNAME_NPR(id)
+#define CS2_PULSEGUIDING(id, kind) CS2_PULSEGUIDING_##kind(id)
+#define CS2_PULSEGUIDING_CAM(id) \
+    CS2_CASE(id, "IsPulseGuiding follows CanPulseGuide", case_t2_is_pulse_guiding_follows_can)
+#define CS2_PULSEGUIDING_TEL(id)
+#define CS2_PULSEGUIDING_PRB(id)
+#define CS2_PULSEGUIDING_NPR(id)
 
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_CONNECTING)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_TARGETS)
@@ -6627,6 +6818,8 @@ CONTRACT_SWEEP_TIER2_HOSTS(CS2_IMAGE)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_EXPOSING)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_LASTEXP)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_KEEPIMAGE)
+CONTRACT_SWEEP_TIER2_HOSTS(CS2_SENSORNAME)
+CONTRACT_SWEEP_TIER2_HOSTS(CS2_PULSEGUIDING)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_HOOKS)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_DISCONNECT)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_INITIATORS)
@@ -6720,6 +6913,72 @@ TEST_CASE("Contract sweep tier 2 - filter wheels - slot data while connected", "
     INFO("tier-2 filter wheel hosts in this build: " << seen);  // ZWO, QHY CFW3, Player One, Wanderer when all on
 }
 
+// SensorDescription while disconnected (#3922): one rule over every ObservingConditions host. Connected, each sensor
+// has its description or is PropertyNotImplemented. Before the first Connect the answer is the same, or NotConnected
+// from a driver that learns its sensors from the device. After a Disconnect a description stays, and any other sensor
+// is PropertyNotImplemented or NotConnected.
+[[maybe_unused]] void case_t2_sensor_description(const Tier2Host& h) {
+    INFO(h.id << " over " << h.fake_header);
+    Hosted hosted = h.connectable(false);
+    auto& o = dynamic_cast<alpacacore::ObservingConditionsDriver&>(*hosted.driver);
+    struct Answer {
+        int code = 0;
+        std::string text;
+        bool operator==(const Answer&) const = default;
+    };
+    constexpr std::array<const char*, 13> kSensors{
+        "CloudCover",     "DewPoint", "Humidity",    "Pressure",      "RainRate", "SkyBrightness", "SkyQuality",
+        "SkyTemperature", "StarFWHM", "Temperature", "WindDirection", "WindGust", "WindSpeed"};
+    const auto read_all = [&] {
+        std::vector<Answer> answers;
+        for (const char* sensor : kSensors) {
+            Answer a;
+            a.code = error_code_of([&] { a.text = o.get_sensor_description(sensor); });
+            answers.push_back(a);
+        }
+        return answers;
+    };
+    REQUIRE_FALSE(o.get_connected());
+    const auto before = read_all();
+    o.set_connected(true);
+    REQUIRE(o.get_connected());
+    const auto connected = read_all();
+    o.set_connected(false);
+    REQUIRE_FALSE(o.get_connected());
+    const auto after = read_all();
+    int described = 0;
+    for (std::size_t i = 0; i < kSensors.size(); ++i) {
+        INFO(kSensors[i]);
+        CAPTURE(before[i].code, connected[i].code, after[i].code);
+        CHECK((connected[i].code == 0 || connected[i].code == err::PropertyNotImplemented));
+        CHECK((before[i] == connected[i] || before[i].code == err::NotConnected));
+        if (connected[i].code == 0) {
+            ++described;
+            CHECK_FALSE(connected[i].text.empty());
+            CHECK(after[i] == connected[i]);
+        } else {
+            CHECK((after[i].code == err::PropertyNotImplemented || after[i].code == err::NotConnected));
+        }
+    }
+    CHECK(described > 0);
+}
+
+TEST_CASE("Contract sweep tier 2 - weather devices - SensorDescription while disconnected",
+          "[contract][tier2][observingconditions]") {
+    int seen = 0;
+#define CS2_SENSORDESC(id, kind)                         \
+    {                                                    \
+        const Tier2Host h = tier2_host_##id();           \
+        if (h.type == DeviceType::ObservingConditions) { \
+            case_t2_sensor_description(h);               \
+            ++seen;                                      \
+        }                                                \
+    }
+    CONTRACT_SWEEP_TIER2_HOSTS(CS2_SENSORDESC)
+#undef CS2_SENSORDESC
+    INFO("tier-2 weather hosts in this build: " << seen);
+}
+
 #define CT3_CASE_TAGS_OK "[contract][tier3]"
 #define CT3_CASE_TAGS_DEFECT "[contract][tier3][!shouldfail]"
 // Generated from CONTRACT_SWEEP_TIER3_HOSTS rows, like the tier-1 and tier-2 cases; each recipe names its mutation.
@@ -6791,6 +7050,9 @@ TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contra
 #endif
 #ifdef ALPACACORE_ENABLE_ONSTEP
     CS2_ENABLED("onstep")
+#endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+    CS2_ENABLED("rainbowastro")
 #endif
 #ifdef ALPACACORE_ENABLE_SKYWATCHER
     CS2_ENABLED("skywatcher")
@@ -7162,6 +7424,9 @@ TEST_CASE("Contract sweep - registry is not vacuous", "[contract][contract-sweep
 #ifdef ALPACACORE_ENABLE_GPHOTO
     CS_EXPECT_VENDOR("GPHOTO", "gphoto");
 #endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+    CS_EXPECT_VENDOR("RAINBOWASTRO", "rainbowastro");
+#endif
 #undef CS_EXPECT_VENDOR
     // Entries under a second macro: the vendor check above passes without them, so pin the entry itself.
 #if defined(ALPACACORE_ENABLE_IOPTRON) && defined(ALPACACORE_IOPTRON_POWERBOX)
@@ -7518,40 +7783,20 @@ std::unique_ptr<SnapshotRig> snapshot_rig_ioptron_telescope() {
 #endif
 
 #ifdef ALPACACORE_ENABLE_ONSTEP
-// The idle OnStepX of test_onstep_telescope_snapshot.cpp (SnapshotMount): tracking, no GOTO, not parked.
-std::string snapshot_onstep_reply(const std::atomic<bool>& mute, const std::string& chunk) {
-    if (mute.load()) return "";
-    if (chunk.rfind(":GVP", 0) == 0) return "OnStep#";
-    if (chunk.rfind(":GVN", 0) == 0) return "10.23a#";
-    if (chunk.rfind(":GXEE", 0) == 0) return "1";
-    if (chunk.rfind(":GU", 0) == 0) return "NpEW180#";
-    if (chunk.rfind(":GRa", 0) == 0) return "12:00:00.0000#";
-    if (chunk.rfind(":GDe", 0) == 0) return "+45*00:00.000#";
-    if (chunk.rfind(":GA", 0) == 0) return "+45*00:00#";
-    if (chunk.rfind(":GZ", 0) == 0) return "180*00:00#";
-    if (chunk.rfind(":GL", 0) == 0) return "10:20:30#";
-    if (chunk.rfind(":GC", 0) == 0) return "10/28/26#";
-    if (chunk.rfind(":GG", 0) == 0) return "+00:00#";
-    if (chunk.rfind(":R", 0) == 0) return "";
-    if (chunk.rfind(":S", 0) == 0) return "1";
-    return "0#";
-}
-
-// Recipe of test_onstep_telescope_snapshot.cpp (Rig): paused poll, one direct tick for the loss.
+// Recipe of onstep_telescope_rig.h (Rig): paused poll, one direct tick for the loss.
 std::unique_ptr<SnapshotRig> snapshot_rig_onstep_telescope() {
     namespace ons = alpacacore::vendor::onstep;
     auto rig_owner = std::make_unique<SnapshotRig>();
     SnapshotRig& rig = *rig_owner;
-    auto mute = std::make_shared<std::atomic<bool>>(false);
-    auto server = std::make_shared<alpacacore::test::FakeMountServer>(
-        [mute](const std::string& c) { return snapshot_onstep_reply(*mute, c); });
+    auto mount = sweep_onstepx("NpEW180#");  // tracking, no GOTO, not parked
+    auto server = std::make_shared<alpacacore::test::FakeMountServer>(alpacacore::test::onstep_responder(mount));
     REQUIRE(server->ok());
     ons::ConnectionInfo info;
     info.type = ons::ConnectionType::Network;
     info.host = "127.0.0.1";
     info.tcp_port = server->port();
     info.response_timeout_ms = 300;
-    rig.fake = std::make_shared<std::pair<decltype(mute), decltype(server)>>(mute, server);
+    rig.fake = server;
     rig.driver = ons::create_onstep_telescope_with_site(0, info, -33.856784, 151.215297, 42.0, false, *rig.clock);
     rig.driver->set_connected(true);
     rig.await_poll();
@@ -7559,8 +7804,8 @@ std::unique_ptr<SnapshotRig> snapshot_rig_onstep_telescope() {
     rig.hold_frame = [driver] {
         ons::set_status_poll_paused_for_testing(static_cast<alpacacore::TelescopeDriver&>(*driver), true);
     };
-    rig.lose_link = [driver, mute] {
-        mute->store(true);
+    rig.lose_link = [driver, mount] {
+        mount->mute = true;
         ons::set_status_poll_paused_for_testing(static_cast<alpacacore::TelescopeDriver&>(*driver), false);
     };
     rig.tick = [driver] { ons::poll_status_now_for_testing(static_cast<alpacacore::TelescopeDriver&>(*driver)); };
@@ -8160,6 +8405,32 @@ std::unique_ptr<SnapshotRig> snapshot_rig_zwo_telescope() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+// The Rainbow Astro mount over FakeRainbowAstroMount on its own loopback listener, its motion on the rig's clock: the
+// paused poll holds the frame (1 s period, frame max_age 3 s); the loss case darkens the mount (the socket stays open
+// and nothing answers) and resumes the poll, so the fault latches after three silent polls and the link is lost once
+// the latched fault has stood for util::kLinkStalenessBound. The holder keeps the clock alive until the mount, whose
+// handler threads read it, has stopped.
+std::unique_ptr<SnapshotRig> snapshot_rig_rainbowastro_telescope() {
+    namespace ra = alpacacore::vendor::rainbowastro;
+    auto rig_owner = std::make_unique<SnapshotRig>();
+    SnapshotRig& rig = *rig_owner;
+    auto mount = std::make_shared<alpacacore::test::FakeRainbowAstroMount>(*rig.clock);
+    REQUIRE(mount->ok());
+    rig.fake = std::make_shared<std::pair<std::shared_ptr<FakeTaskClock>, decltype(mount)>>(rig.clock, mount);
+    rig.driver = ra::create_rainbowastro_telescope(0, mount->connection_info(100), {}, *rig.clock);
+    rig.driver->set_connected(true);
+    rig.await_poll();
+    auto* driver = static_cast<alpacacore::TelescopeDriver*>(rig.driver.get());
+    rig.hold_frame = [driver] { ra::set_status_poll_paused_for_testing(*driver, true); };
+    rig.lose_link = [driver, mount] {
+        mount->set_dark(true);
+        ra::set_status_poll_paused_for_testing(*driver, false);
+    };
+    return rig_owner;
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_JACKERY
 // The Jackery drivers over the tier-2 unit on the rig's clock: the paused poll holds the frame (5 s period, frame
 // max_age 8 s); the loss case silences the unit and resumes the poll, so the frame ages past the bound with every
@@ -8268,9 +8539,14 @@ std::unique_ptr<SnapshotRig> snapshot_rig_jackery_switch() {
 #else
 #define CS3_PRIMALUCELAB(X)
 #endif
+#ifdef ALPACACORE_ENABLE_RAINBOWASTRO
+#define CS3_RAINBOWASTRO(X) X(rainbowastro_telescope, snapshot_telescope_getters(true))
+#else
+#define CS3_RAINBOWASTRO(X)
+#endif
 #define CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(X) \
     CS3_ZWO(X) CS3_SKYWATCHER(X) CS3_CELESTRON(X) CS3_BISQUE(X) CS3_SYNSCAN(X) CS3_IOPTRON(X) CS3_ONSTEP(X) CS3_GEMINI(X) CS3_QHY(X) \
-        CS3_ASTROASIS(X) CS3_REMOTEALPACA(X) CS3_DEEPSKYDAD(X) CS3_PRIMALUCELAB(X) CS3_JACKERY(X)
+        CS3_ASTROASIS(X) CS3_REMOTEALPACA(X) CS3_DEEPSKYDAD(X) CS3_PRIMALUCELAB(X) CS3_JACKERY(X) CS3_RAINBOWASTRO(X)
 // clang-format on
 
 // Every getter must answer on the live link first: a getter that throws here is a setup defect of the hook,

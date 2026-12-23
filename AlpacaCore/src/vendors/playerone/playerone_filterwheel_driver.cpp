@@ -120,8 +120,9 @@ public:
         if (!connected && record_disconnect_if_connect_in_flight(link_.is_open())) {
             return;
         }
+        // The Disconnect wins and runs below: of a lost link it still drops the reason (issue #3922).
         if (connected && consume_pending_disconnect(link_.is_open())) {
-            return;
+            connected = false;
         }
         // A Disconnect of a lost link (Connected already reads false) still runs: it drops the kept loss reason
         // (decision 0009 rule 5).
@@ -182,9 +183,7 @@ public:
         // The session this read belongs to: a staleness loss below drops only this one, never a link a Connect
         // opened since.
         const auto captured = link_.load();
-        if (after_connected_check_for_testing_) {
-            after_connected_check_for_testing_();
-        }
+        seams_.after_connected_check();
         const int handle = handle_value();
         Status status;
         try {
@@ -220,9 +219,7 @@ public:
             throw AlpacaException("Filter position out of range", AlpacaError::InvalidValue);
         }
         ensure_connected();
-        if (after_connected_check_for_testing_) {
-            after_connected_check_for_testing_();
-        }
+        seams_.after_connected_check();
         const auto captured = link_.load();
         int handle = -1;
         {
@@ -288,9 +285,8 @@ public:
         return link_.consume_lost_at();
     }
 
-    void set_after_connected_check_for_testing(std::function<void()> hook) {
-        after_connected_check_for_testing_ = std::move(hook);
-    }
+    // The test seams, for seams_for_testing().
+    PlayerOneFilterWheelSeams& seams() { return seams_; }
 
 private:
     void ensure_connected() const {
@@ -464,8 +460,8 @@ private:
 
     PlayerOnePWSDK& sdk_;
     util::TaskClock& clock_;
-    std::function<void()> after_connected_check_for_testing_;  // set before any call; see the free function
     int device_number_;
+    PlayerOneFilterWheelSeams seams_;  // test seams; empty in production
     int wheel_index_;
     // Under mutex_; mutable: a staleness loss found by the const Position getter closes the wheel.
     mutable int handle_;
@@ -500,8 +496,8 @@ std::optional<util::TaskClock::clock::time_point> consume_link_lost_at_for_testi
     return dynamic_cast<PlayerOnePWFilterWheelDriver&>(driver).consume_link_lost_at_for_testing();
 }
 
-void set_after_connected_check_for_testing(FilterWheelDriver& driver, std::function<void()> hook) {
-    dynamic_cast<PlayerOnePWFilterWheelDriver&>(driver).set_after_connected_check_for_testing(std::move(hook));
+PlayerOneFilterWheelSeams& seams_for_testing(FilterWheelDriver& driver) {
+    return dynamic_cast<PlayerOnePWFilterWheelDriver&>(driver).seams();
 }
 
 }  // namespace alpacacore::vendor::playerone

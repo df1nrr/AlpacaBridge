@@ -14,6 +14,7 @@
 #include <alpacacore/async_connectable.h>
 #include <alpacacore/util/async_operation.h>
 #include <alpacacore/util/auto_detect.h>
+#include <alpacacore/util/device_description.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/link_health.h>
 #include <alpacacore/util/logging.h>
@@ -294,6 +295,7 @@ public:
           resolver_(std::move(resolver)),
           clock_(clock),
           poll_op_("SV241 poll", poll_generation_, clock) {
+        seams_.poll_spawn.bind(poll_op_);
         for (std::size_t i = 0; i < kSwitches.size(); ++i) switch_names_[i] = kSwitches[i].name;
     }
 
@@ -322,7 +324,15 @@ public:
     std::string get_description() const override {
         std::lock_guard<std::mutex> lock(data_mutex_);
         if (port_.empty()) return "SVBONY SV241 Pro power box (USB serial, 115200 baud)";
-        return "SVBONY SV241 Pro power box on " + port_ + (firmware_.empty() ? "" : ", firmware " + firmware_);
+        return util::describe_device("SVBONY SV241 Pro power box",
+                                     {" on " + std::string(util::short_port_name(port_))});
+    }
+
+    // The banner of the last restart this driver saw; the box answers no version query. Web UI only.
+    std::optional<std::string> get_device_firmware() const override {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (!connected_.load() || firmware_.empty()) return std::nullopt;
+        return firmware_;
     }
 
     std::string get_driver_info() const override { return "AlpacaCore SVBONY SV241 Switch Driver"; }
@@ -439,9 +449,8 @@ public:
         return link_lost_at_.consume();
     }
 
-    void set_poll_spawn_for_testing(std::function<std::thread(std::function<void()>)> spawn) {
-        poll_op_.set_spawn_for_testing(std::move(spawn));
-    }
+    // The test seams, for seams_for_testing().
+    Sv241SwitchSeams& seams() { return seams_; }
 
 private:
     static const SwitchInfo& info(int id) {
@@ -719,7 +728,7 @@ private:
         int raw = 0;
         if (id < kSv241SwitchedPorts) {
             channel = static_cast<std::uint8_t>(id);
-            raw = value > 0.0 ? 0xFF : 0x00;
+            raw = std::lround(value) != 0 ? 0xFF : 0x00;  // the nearest of the two states
         } else if (id == kAdjustable) {
             channel = kSv241AdjustableChannel;
             raw = sv241_adjustable_raw(value);
@@ -965,6 +974,7 @@ private:
     }
 
     int device_number_;
+    Sv241SwitchSeams seams_;        // test seams, bound in the constructor; empty in production
     Sv241ConnectionConfig config_;  // under transition_mutex_
     util::ConnectionResolver<Sv241ConnectionConfig> resolver_;
     bool resolved_ = false;  // under transition_mutex_
@@ -1028,8 +1038,6 @@ std::optional<util::TaskClock::clock::time_point> consume_sv241_link_lost_at_for
     return dynamic_cast<Sv241SwitchDriver&>(driver).consume_link_lost_at_for_testing();
 }
 
-void set_sv241_poll_spawn_for_testing(SwitchDriver& driver, std::function<std::thread(std::function<void()>)> spawn) {
-    dynamic_cast<Sv241SwitchDriver&>(driver).set_poll_spawn_for_testing(std::move(spawn));
-}
+Sv241SwitchSeams& seams_for_testing(SwitchDriver& driver) { return dynamic_cast<Sv241SwitchDriver&>(driver).seams(); }
 
 }  // namespace alpacacore::vendor::svbony
