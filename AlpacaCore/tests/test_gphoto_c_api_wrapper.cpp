@@ -24,6 +24,8 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
@@ -70,6 +72,68 @@ TEST_CASE("FakeGPhotoCApi enumerates devices and injects a list allocation failu
     CHECK(std::string_view(second_port) == "usb:001,003");
     CHECK(gp_list_get_name(list, 2, &second_model) == GP_ERROR_BAD_PARAMETERS);
     CHECK(fixture::resources().detection_lists == 1);
+}
+
+// #4247: libgphoto2 identifies one camera by bus and device number, both zero-padded decimal.
+TEST_CASE("GPhoto SDK wrapper - an idle pull or unseen replug belongs to the opened USB address",
+          "[gphoto][c-api][issue4247]") {
+    using alpacacore::vendor::gphoto::make_usb_loss_check;
+    namespace fs = std::filesystem;
+    auto path = (fs::temp_directory_path() / "gphoto-usb-XXXXXX").string();
+    REQUIRE(mkdtemp(path.data()) != nullptr);
+    struct RemoveTree {
+        fs::path root;
+        ~RemoveTree() {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } tree{path};
+    const auto devices = tree.root / "bus" / "usb" / "devices";
+    const auto plug = [&](const char* name, int bus, int device) {
+        const auto dir = devices / name;
+        fs::create_directories(dir);
+        std::ofstream(dir / "busnum") << bus << '\n';
+        std::ofstream(dir / "devnum") << device << '\n';
+    };
+    CHECK_FALSE(GPhotoSDKWrapper::instance().make_usb_loss_check("usb:"));
+    const std::string port = "usb:008,019";
+    CHECK_FALSE(make_usb_loss_check(port, tree.root));  // no sysfs
+    plug("8-1", 8, 20);
+    plug("9-1", 9, 19);
+    CHECK_FALSE(make_usb_loss_check(port, tree.root));  // neither address matches
+    plug("8-2", 8, 19);
+    for (const auto* invalid : {"ptp:008,019", "usb:", "usb:008", "usb:008,019x", "usb:008,x19"}) {
+        CAPTURE(invalid);
+        CHECK_FALSE(make_usb_loss_check(invalid, tree.root));
+    }
+    const auto lost = make_usb_loss_check(port, tree.root);
+    REQUIRE(lost);
+    fs::remove_all(devices / "8-1");
+    fs::remove_all(devices / "9-1");
+    CHECK_FALSE(lost());
+    SECTION("idle pull or auto power-off") {
+        fs::remove_all(devices / "8-2");
+        CHECK(lost());
+    }
+    SECTION("the camera reappears before the first check after the pull") {
+        plug("8-2", 8, 21);
+        CHECK(lost());
+        const auto reconnected = make_usb_loss_check("usb:008,021", tree.root);
+        REQUIRE(reconnected);
+        CHECK_FALSE(reconnected());
+    }
+    SECTION("losing access to the entire tree is no evidence of a pull") {
+        fs::remove_all(devices);
+        CHECK_FALSE(lost());
+    }
+    SECTION("an unreadable attribute is no evidence of a pull") {
+        const auto devnum = devices / "8-2" / "devnum";
+        fs::remove(devnum);
+        CHECK_FALSE(lost());                   // the device directory remains
+        fs::create_symlink("devnum", devnum);  // ELOOP even as root
+        CHECK_FALSE(lost());
+        CHECK_FALSE(make_usb_loss_check(port, tree.root));
+    }
 }
 
 TEST_CASE("GPhoto SDK wrapper detects cameras and releases failed initialization stages", "[gphoto][c-api]") {
@@ -280,6 +344,22 @@ TEST_CASE("GPhoto SDK wrapper bounds event timeouts and preserves the hold after
     CHECK(device.last_timeout_ms <= std::chrono::duration_cast<std::chrono::milliseconds>(1h).count());
     CHECK(device.last_timeout_ms >= std::chrono::duration_cast<std::chrono::milliseconds>(1h - 5s).count());
     CHECK(fixture::sleep_calls() == 1);
+}
+
+// #4174: the EOS 70D answered every event poll of a bulb hold with GP_ERROR_IO_USB_FIND after its cable was pulled.
+TEST_CASE("GPhoto SDK wrapper reports a camera gone from the USB bus from the event poll of a hold",
+          "[gphoto][c-api]") {
+    using namespace std::chrono_literals;
+    fixture::reset({{"Fake Nikon", "usb:001,002", "Nikon summary"}});
+    auto& device = fixture::device("usb:001,002");
+    auto& wrapper = GPhotoSDKWrapper::instance();
+    const int handle = wrapper.open_camera("Fake Nikon", "usb:001,002");
+    const CloseCamera close_at_exit{wrapper, handle};
+
+    fixture::intercept_sleep();
+    device.events.push_back({GP_EVENT_UNKNOWN, true, GP_ERROR_IO_USB_FIND});
+    CHECK_THROWS_AS(wrapper.drain_events(handle, 1h), alpacacore::vendor::gphoto::GPhotoDeviceGoneException);
+    CHECK(fixture::sleep_calls() == 0);
 }
 
 TEST_CASE("GPhoto SDK wrapper retries context creation and releases live cameras at process exit", "[gphoto][c-api]") {

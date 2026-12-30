@@ -38,10 +38,11 @@
 //   protocol has no refusal reply).
 // - One position pair answers both the equatorial (e/E) and the Alt-Az (z/Z) reads, and a landed Alt-Az GOTO (b/B)
 //   moves that same pair. The handset keeps two frames related by the site and the time.
-// - The position does not track the sky: it changes only on a landed GOTO, a miss_gotos landing or set_position().
+// - The position does not track the sky: it changes only on a landed GOTO, a miss_gotos landing, set_position() or
+//   with sky_drift_arcsec_per_s.
 //   A Sync (s/S) is acknowledged and changes nothing; on the handset it re-labels the position.
 // - A GOTO enables tracking on the handset if it was stopped (protocol v3.3, "GOTO Commands" note); here the tracking
-//   mode changes only on a T write or an RA variable-rate move.
+//   mode changes only on a T write or an RA variable-rate move, unless sky_drift_arcsec_per_s is set.
 // - Fixed-rate moves (P chr(2) ... 36/37) and Dec variable-rate moves are acknowledged and move nothing; an RA
 //   variable-rate move replaces tracking (mode 0) but does not end a GOTO in flight, which only M does.
 // - The pointing state (p) is a knob (pointing_state), not derived from the position and the meridian.
@@ -181,6 +182,9 @@ public:
     /// The same for Dec: each `e` read moves it this many counts (the RA stays put unless drift_counts is set).
     std::atomic<int> drift_dec_counts{0};
     std::atomic<int> drift_reads{0};
+    /// Non-zero: an Alt-Az mount that tracks. A GOTO starts tracking, and from its end until the next `T` write the
+    /// azimuth (z, Z) moves by this rate.
+    std::atomic<double> sky_drift_arcsec_per_s{0.0};
     /// The next N precise GOTOs land kMissCounts RA counts past their aim.
     std::atomic<int> miss_gotos{0};
     /// A GOTO that lands ends this fraction of the way from the held position to its aim: a limit stopped it (#2763).
@@ -260,13 +264,18 @@ public:
     std::function<void(const std::string&)> before_reply;
     std::vector<std::string> commands;
 
+    /// The log readers below first wait until the fake has taken every command the driver sent: a driver call that
+    /// ends on a command it does not wait for (a `T` cut short by a Disconnect, a blind stop) returns while the bytes
+    /// are still on their way, and a count read then missed that command.
     int command_count(char prefix) {
+        source_.wait_received();
         std::lock_guard<std::mutex> lock(command_mutex);
         return static_cast<int>(std::count_if(commands.begin(), commands.end(), [prefix](const std::string& command) {
             return !command.empty() && command[0] == prefix;
         }));
     }
     std::vector<std::string> command_snapshot() {
+        source_.wait_received();
         std::lock_guard<std::mutex> lock(command_mutex);
         return commands;
     }
@@ -330,6 +339,19 @@ private:
         return {};
     }
 
+    // The position with what sky_drift_arcsec_per_s added since the GOTO ended. mutex_ held.
+    std::string drifted_position() const {
+        const double rate = sky_drift_arcsec_per_s.load();
+        if (rate == 0.0 || tracking_mode.load() == 0) return position_;
+        const auto landed = Clock::time_point(Clock::duration(goto_started_.load())) + kGotoDuration;
+        const double seconds = std::max(0.0, std::chrono::duration<double>(clock_.now() - landed).count());
+        const auto counts = static_cast<std::uint32_t>(std::lround(rate * seconds / 1296000.0 * 4294967296.0));
+        char azimuth[9];
+        std::snprintf(azimuth, sizeof azimuth, "%08X",
+                      static_cast<unsigned>(std::stoul(position_.substr(0, 8), nullptr, 16)) + counts);
+        return azimuth + position_.substr(8);
+    }
+
     void land(const std::string& chunk) {
         std::string aim = aim_of(chunk);
         if (aim.empty()) return;
@@ -358,6 +380,7 @@ private:
     }
 
     std::string answer(const std::string& chunk) {
+        source_.note();
         requests.fetch_add(1);
         received(chunk[0]).fetch_add(1);
         {
@@ -366,10 +389,15 @@ private:
                 std::lock_guard<std::mutex> lock(before_reply_mutex);
                 hook = before_reply;
             }
-            if (hook) hook(chunk);
+            // A hook may hold the reply on purpose: a reader of the log does not wait for it.
+            if (hook) {
+                FakeMountServer::note_taken();
+                hook(chunk);
+            }
         }
         if (silent.load() || chunk.empty()) return "";
         record(chunk);
+        FakeMountServer::note_taken();  // logged: a gate below that holds the reply does not hold a reader of the log
         // Before the reply is chosen, so both modes hold.
         if (chunk[0] == 'w' && w_hold.load()) w_latch.block();
         if (chunk[0] == 'p' && p_hold.exchange(false)) p_latch.block();
@@ -411,7 +439,7 @@ private:
                     return moving;
                 }
                 std::lock_guard<std::mutex> lock(mutex_);
-                return position_;
+                return chunk[0] == 'z' || chunk[0] == 'Z' ? drifted_position() : position_;
             }
             case 'r':
             case 'R':
@@ -433,6 +461,7 @@ private:
                     }
                 }
                 goto_started_.store(clock_.now().time_since_epoch().count());
+                if (sky_drift_arcsec_per_s.load() != 0.0) tracking_mode.store(1);
                 goto_seen.store(true);
                 goto_count.fetch_add(1);
                 return "#";
@@ -473,7 +502,12 @@ private:
                     return "";
                 }
                 if (hold_tracking_write.exchange(false)) park_tracking_write();
-                if (chunk.size() > 1) tracking_mode.store(static_cast<unsigned char>(chunk[1]));
+                if (chunk.size() > 1) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    position_ = drifted_position();
+                    tracking_mode.store(static_cast<unsigned char>(chunk[1]));
+                    goto_started_.store((clock_.now() - kGotoDuration).time_since_epoch().count());
+                }
                 if (motion_ && chunk.size() > 1) {
                     // A tracking mode takes the RA motor over from a
                     // variable-rate move: it ends a pulse on its own (measured,
@@ -614,6 +648,7 @@ private:
     std::atomic<std::int64_t> clock_offset_s_{0};   // handset clock less the model's, set by H
     std::atomic<bool> ra_variable_move_{false};     // ConformU mode: the RA motor runs a variable-rate move
     std::atomic<Clock::rep> goto_started_{0};
+    FakeMountServer::Source source_;  // the server of the last command, for the log readers
     std::array<std::atomic<int>, 256> received_{};
     std::mutex mutex_;  // position_, gotos_
     std::string position_;

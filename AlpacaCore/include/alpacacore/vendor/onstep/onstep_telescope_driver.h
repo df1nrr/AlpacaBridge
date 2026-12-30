@@ -91,16 +91,21 @@ struct OnStepTelescopeSeams {
     /// did not verify) and before it takes the state lock to keep it, with no driver lock held (#2885): a case lands a
     /// newer command there.
     util::TestHook<void()> move_axis_cap_before_outcome;
-    /// In the AbortSlew stop check, with no driver lock held (#2698). The argument names the point: "before_start" (the
-    /// request is taken, the body not yet started), "body_start" (first on the body's own thread, #2960: a case can
-    /// wait for that thread to park on the clock) or "read_status" (before each status read of the body).
+    /// In the AbortSlew stop check, with neither the operation lock nor the state lock held (#2698). The argument names
+    /// the point: "before_start" (the request is taken, the body not yet started; the start mutex is held, so a case
+    /// calls AbortSlew there from another thread, #4057), "body_start" (first on the body's own thread, #2960: a case
+    /// can wait for that thread to park on the clock), "read_status" (before each status read of the body) or
+    /// "verified" (the stop is verified and that is not noted yet).
     util::TestHook<void(const char*)> abort_verify;
     /// At the start of each host clock re-sync body, with no driver lock held (#2419), so a case can land a client
     /// command between the host clock change and the re-sync's write.
     util::TestHook<void()> clock_resync_before_lock;
-    /// In set_connected(), between its pre-lock link check and the operation lock, with only the transition lock held,
-    /// so a case can land a link loss the pre-lock check missed.
+    /// In set_connected(), before it waits for the operation lock, with only the transition lock held, so a case can
+    /// land a link loss there.
     util::TestHook<void()> connect_before_state_lock;
+    /// As the poll's loss is about to be declared to the held link, on the poll thread with no driver lock held (or in
+    /// the relink): a case holds the poll there while a Connect runs (#3921).
+    util::TestHook<void()> poll_loss_before_declare;
     /// As set_connected() returns, just before it releases the transition lock, which it still holds (#2419): a case
     /// lands a host clock change there, from another thread. Runs in a destructor, so what it throws is dropped.
     util::TestHook<void()> connected_before_transition_unlock;

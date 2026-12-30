@@ -45,9 +45,12 @@ vendor-agnostic; do them in the driver from the start.
   fails a driver without it); `set_connected` gates with
   `record_disconnect_if_connect_in_flight(...)` / `consume_pending_disconnect()`
   after taking the driver mutex, before the idempotency early-return. A Connect that
-  consumes a Disconnect becomes that Disconnect (`connected = false`), not a return: of a
-  lost link it still drops the reason (issue #3922; adopted by the ToupTek, Altair, Player
-  One and QHY camera drivers and their ToupTek and Player One accessories). A driver
+  `consume_pending_disconnect()` answers with true returns at once, in every driver: the
+  connect task's tail then runs `set_connected(false)`, which drops the loss reason and closes
+  what a lost link left open (issue #4020). Do not tear down there. A driver whose link can be
+  lost passes its link-aware value to `consume_pending_disconnect()`, or drops the lost session
+  before that call: with the raw flag the Connect tries the lost device first. The lost link cases
+  of `test_contract_sweep.cpp` run every fake-backed host. A driver
   with an extra sync-connect window the base can't see (e.g. the AFW's
   mutex-released homing poll) records it itself via
   `record_pending_disconnect()`. **A driver whose `set_connected(true)` is itself slow
@@ -71,7 +74,7 @@ vendor-agnostic; do them in the driver from the start.
   CGX, iOptron, OnStep, Rainbow Astro, SynScan, ZWO) and the OnStep focuser, rotator and switch pass it.
 - **Operation task threads: use the slot where a driver has adopted it.** The Celestron
   (NexStar and CGX), SynScan, Sky-Watcher and iOptron telescope drivers, the Bisque telescope's pulse guide, the OnStep
-  telescope's MoveAxis re-send (#1378), Park/FindHome tail (#1430), status poll (#1783; its slot is `util::PolledState`'s since #2495) and pulse-end tick (`pulse_measurement_`, a one-shot measurement slot that publishes through the module), the ZWO telescope's GOTO setup, pulse drain, disconnect teardown, telemetry poll (#1918) and host clock re-sync (#2419), the OnStep, Celestron NexStar and SynScan host clock re-syncs (#2419), the Rainbow Astro telescope's motion, pulse-end, stop-verify and host clock re-sync bodies, the ZWO camera's pulse-guide turn-off (#1667), the QHY camera's temperature, telemetry, cooler-off and pulse-guide bodies (#1736), the SVBONY camera's pulse drain (#2735), and the Gemini focuser and flat panel run their operation bodies (async slew,
+  telescope's MoveAxis re-send (#1378), Park/FindHome tail (#1430), status poll (#1783; its slot is `util::PolledState`'s since #2495) and pulse-end tick (`pulse_measurement_`, a one-shot measurement slot that publishes through the module), the ZWO telescope's GOTO setup, pulse drain, disconnect teardown, telemetry poll (#1918) and host clock re-sync (#2419), the OnStep, Celestron NexStar and SynScan host clock re-syncs (#2419), the Rainbow Astro telescope's motion, pulse-end, stop-verify and host clock re-sync bodies, the ZWO camera's pulse-guide turn-off (#1667), the QHY camera's temperature, telemetry, cooler-off and pulse-guide bodies (#1736) and its uncooled USB check (#3897), the SVBONY camera's pulse drain (#2735), and the Gemini focuser and flat panel run their operation bodies (async slew,
   park, home, pulse-guide timer, slew-completion tail, move re-send) in a `util::AsyncOperation` slot
   (`AlpacaCore/include/alpacacore/util/async_operation.h`, [decision 0006](../../docs/decisions/0006-async-operation-ownership.md)).
   The slot owns thread start, reaping of replaced bodies, cancelled-vs-superseded stop
@@ -481,6 +484,23 @@ lock (caller must already hold `mutex_`), and a public `disconnect()` that locks
 and delegates. `connect()` calls `disconnect_locked()`; external callers call
 `disconnect()`. All protocol wrappers follow this (gemini/ioptron/synscan/
 celestron/bisque/zwo-mount).
+
+### A driver owns its link: no shared wrapper object (#3906)
+
+A mount driver owns its protocol wrapper as a member and never reaches one through `instance()`. Its destructor joins
+every thread that uses the wrapper before the members are destroyed. While the iOptron, Celestron NexStar and SynScan mounts shared one wrapper per
+process, a second configured entry closed the port, sent stops and commands to the mount, and cleared the loss of the
+entry in use.
+
+- A vendor that allows one mount per bridge keeps which wrapper has the link in a `util::SingleLink`
+  (`util/single_link.h`). `connect()` holds its `connect_mutex()` before the wrapper's own lock and throws when another
+  wrapper is the holder; `disconnect_locked()` releases it after the port closes, on a lost link too. A refused Connect
+  changes nothing on the mount in use.
+- An owed stop (`util::RelinkMotionStop`: after a lost link, or a stop that no check has verified, #4029) belongs to its
+  own driver. A refused Connect and a Disconnect keep it, the entry's next successful Connect sends it, and it never goes to another entry's mount. It ends with the
+  driver when the entry is removed; the loss is in the log.
+- Bisque still shares its wrapper and checks a session number on connect, close and `link_alive()`.
+- Tests: the `#3906` scenarios in `mount_scenarios.h` and `test_single_link.cpp`.
 
 ### Arduino-class serial devices reset when the port opens (QHYCFW3)
 

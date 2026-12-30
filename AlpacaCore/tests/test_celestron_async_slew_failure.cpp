@@ -29,11 +29,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -238,6 +240,62 @@ TEST_CASE("Celestron async - a GOTO the hand controller never acknowledges surfa
     driver->set_connected(false);
 }
 
+// #4050: while an async slew or its landing check owns the mount, SyncToCoordinates must be refused with
+// InvalidOperation so it cannot shift coordinates out from under await_landing() and cause a false far miss.
+TEST_CASE("Celestron async - SyncToCoordinates is refused while a slew is in progress (#4050)",
+          "[celestron][telescope][async][slewfailure]") {
+    auto st = make_handset();
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver =
+        alpacacore::vendor::celestron::create_celestron_telescope(0, endpoint(server.port(), kUnansweredTimeoutMs));
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+
+    st->goto_never_ends.store(true);
+    REQUIRE_NOTHROW(driver->slew_to_coordinates_async(no_flip_ra_hours(), 20.0));
+    REQUIRE(wait_until([&] { return st->goto_count.load() > 0; }, 5s));
+    REQUIRE(read_slewing(*driver) == SlewingRead::True);
+    const int syncs_before = st->received('s').load() + st->received('S').load();
+    require_alpaca_error([&] { driver->sync_to_coordinates(std::fmod(no_flip_ra_hours() + 0.5, 24.0), 20.0); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    CHECK(st->received('s').load() + st->received('S').load() == syncs_before);
+    st->goto_never_ends.store(false);
+    driver->set_connected(false);
+}
+
+// #4050: the same for the blocking SlewToCoordinates, which runs on its caller's thread and holds no slew slot: a Sync
+// from another client is refused until the call returns, and accepted after it.
+TEST_CASE("Celestron async - SyncToCoordinates is refused while a blocking slew runs (#4050)",
+          "[celestron][telescope][async][slewfailure]") {
+    auto st = make_handset();
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver =
+        alpacacore::vendor::celestron::create_celestron_telescope(0, endpoint(server.port(), kUnansweredTimeoutMs));
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+
+    const auto syncs = [&] { return st->received('s').load() + st->received('S').load(); };
+    const double ra = no_flip_ra_hours();
+    st->goto_never_ends.store(true);
+    std::optional<std::string> slew_error;
+    std::thread slewer([&] { slew_error = thrown_by([&] { driver->slew_to_coordinates(ra, 20.0); }); });
+    const bool dispatched = wait_until([&] { return st->goto_count.load() > 0; }, 5s);
+    const int syncs_before = syncs();
+    const auto refused = alpacacore::test::error_code_of([&] { driver->sync_to_coordinates(ra, 20.0); });
+    const int syncs_after = syncs();
+    st->goto_never_ends.store(false);
+    slewer.join();
+    REQUIRE(dispatched);
+    CHECK(refused == alpacacore::AlpacaError::InvalidOperation);
+    CHECK(syncs_after == syncs_before);
+    CHECK(slew_error.value_or("") == "");
+
+    CHECK(read_slewing(*driver) == SlewingRead::False);
+    CHECK_NOTHROW(driver->sync_to_coordinates(ra, 20.0));
+    CHECK(syncs() == syncs_before + 1);
+    driver->set_connected(false);
+}
+
 TEST_CASE("Celestron MoveAxis - failed dispatch preserves a stored slew error",
           "[celestron][telescope][async][slewfailure]") {
     auto st = make_handset();
@@ -282,7 +340,8 @@ TEST_CASE("Celestron MoveAxis - successful dispatch clears a stored slew error",
     REQUIRE_NOTHROW(driver->move_axis(0, 0.5));
     CHECK(driver->get_slewing());
     REQUIRE_NOTHROW(driver->move_axis(0, 0.0));
-    CHECK_FALSE(driver->get_slewing());
+    // The GOTO can have reached the mount, so this stop is for both axes and Slewing waits for its check (#4014).
+    CHECK(wait_until([&] { return !driver->get_slewing(); }, 10s));
     driver->set_connected(false);
 }
 
@@ -318,6 +377,118 @@ TEST_CASE("Celestron MoveAxis - Slewing reads the moving axis while a superseded
     release.set_value();
     REQUIRE_NOTHROW(driver->move_axis(0, 0.0));
     alpacacore::vendor::celestron::nexstar_seams_for_testing(*driver).slew_body.set(nullptr);
+    driver->set_connected(false);
+}
+
+// #3921: the landing's tracking restore must not write the old mode after a client's Tracking=false. The handset holds
+// its answer to the client's T 0 while the landing reaches its restore, so the restore meets that write on the wire.
+TEST_CASE("Celestron Tracking - Tracking=false during a slew's landing is not undone by the slew's restore (#3921)",
+          "[celestron][telescope][async]") {
+    alpacacore::test::Latch tracking_off;
+    alpacacore::test::Latch landed;
+    std::atomic<bool> restore_queued{false};
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    alpacacore::test::FakeMountServer server([answer = st->responder(), &tracking_off](const std::string& chunk) {
+        if (chunk.size() > 1 && chunk[0] == 'T' && chunk[1] == 0) tracking_off.block();
+        return answer(chunk);
+    });
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock, 6000);  // longer than the hold
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    alpacacore::vendor::celestron::set_status_poll_paused_for_testing(*driver, true);
+
+    auto& seams = alpacacore::vendor::celestron::nexstar_seams_for_testing(*driver);
+    const alpacacore::vendor::celestron::SlewBodyHook hold = [&landed](const auto&) { landed.block(); };
+    seams.slew_body.set([hold](alpacacore::vendor::celestron::SlewBodyStep step) {
+        return step == alpacacore::vendor::celestron::SlewBodyStep::Landed
+                   ? hold
+                   : alpacacore::vendor::celestron::SlewBodyHook{};
+    });
+    seams.send_queued.set([&restore_queued] { restore_queued.store(true); });
+    driver->slew_to_coordinates_async(no_flip_ra_hours(), 20.0);
+    REQUIRE(advance_until(clock, [&] { return landed.wait_entered(0ms); }));
+
+    auto off = std::async(std::launch::async, [&] { driver->set_tracking(false); });
+    REQUIRE(tracking_off.wait_entered(5s));
+    landed.release();
+    // Lets the restore reach the send gate behind the held T 0. A driver that sends T 0 around the gate never queues
+    // the restore there, and the bound gives that restore the time to read the old mode.
+    static_cast<void>(wait_until([&] { return restore_queued.load(); }, 500ms));
+    tracking_off.release();
+    REQUIRE_NOTHROW(off.get());
+    REQUIRE(advance_until(clock, [&] { return !driver->get_slewing(); }));
+
+    std::vector<int> modes;
+    {
+        std::lock_guard<std::mutex> lock(st->command_mutex);
+        for (const auto& command : st->commands) {
+            if (command.size() > 1 && command[0] == 'T') modes.push_back(static_cast<unsigned char>(command[1]));
+        }
+    }
+    CHECK(modes == std::vector<int>{0});
+    driver->set_connected(false);
+}
+
+// #3921: a blocking slew that a later alignment query could still refuse had already ended the jog's cap by then, with
+// no stop sent. The handset answers the first J of the slew and no later one.
+TEST_CASE("Celestron SlewToCoordinates - no alignment query can fail a blocking slew that took the mount (#3921)",
+          "[celestron][telescope][async][slewfailure]") {
+    std::atomic<bool> slewing{false};
+    std::atomic<int> alignment_queries{0};
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    alpacacore::test::FakeMountServer server(
+        [answer = st->responder(), &slewing, &alignment_queries](const std::string& chunk) {
+            if (slewing.load() && !chunk.empty() && chunk[0] == 'J' && alignment_queries.fetch_add(1) > 0) {
+                return std::string();
+            }
+            return answer(chunk);
+        });
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock, kUnansweredTimeoutMs);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    alpacacore::vendor::celestron::set_status_poll_paused_for_testing(*driver, true);
+
+    driver->move_axis(0, 0.5);
+    slewing.store(true);
+    const auto refused = thrown_by([&] {
+        run_virtual(
+            clock, [&] { driver->slew_to_coordinates(no_flip_ra_hours(), 20.0); },
+            [&] { return alignment_queries.load() > 0; });
+    });
+    CHECK(refused.value_or("") == "");
+    CHECK(st->goto_count.load() == 1);
+    CHECK(alignment_queries.load() == 1);
+    driver->set_connected(false);
+}
+
+// #3921: AtHome says the mount stands at home. Tracking and a guide pulse move it away; Tracking off and a pulse too
+// short for one 10 ms guide step do not.
+TEST_CASE("Celestron AtHome - Tracking=true or a guide pulse ends it (#3921)", "[celestron][telescope][pulseguide]") {
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    alpacacore::vendor::celestron::set_status_poll_paused_for_testing(*driver, true);
+    driver->find_home();
+    REQUIRE(alpacacore::vendor::celestron::poll_status_now_for_testing(*driver));  // MC_LEVEL_DONE answers done
+    REQUIRE(driver->get_at_home());
+
+    SECTION("Tracking=true") {
+        driver->set_tracking(false);
+        REQUIRE(driver->get_at_home());
+        driver->set_tracking(true);
+    }
+    SECTION("PulseGuide") {
+        REQUIRE(driver->get_tracking());  // a FindHome can end with the mount tracking; off, the pulse is refused
+        driver->pulse_guide(0, 0);
+        REQUIRE(driver->get_at_home());
+        driver->pulse_guide(0, 100);
+    }
+    CHECK_FALSE(driver->get_at_home());
     driver->set_connected(false);
 }
 
@@ -492,11 +663,19 @@ TEST_CASE("Celestron sync slew - three status-poll failures abort the wait",
         CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
         CHECK(std::string(ex.what()).find("invalid response") != std::string::npos);
     }
+    CHECK(st->slew_status_polls.load() - polls_before == 3);
     std::string stored;
     if (takeover) {
         CHECK(read_slewing(*driver, &stored) == SlewingRead::True);
-        driver->move_axis(0, 0.0);
-        CHECK(read_slewing(*driver) == SlewingRead::False);
+        if (stop_answered) {  // answered is not stopped, so this stop is for both axes and is checked (#4014)
+            st->malformed_slew_status.store(0);
+            driver->move_axis(0, 0.0);
+            CHECK(advance_until(
+                clock, [&] { return read_slewing(*driver) == SlewingRead::False; }, std::chrono::milliseconds(250)));
+        } else {  // no stop reached the GOTO, so it still drives Dec (#4014)
+            require_alpaca_error([&] { driver->move_axis(0, 0.0); }, alpacacore::AlpacaError::DriverException);
+            CHECK(read_slewing(*driver) == SlewingRead::Threw);
+        }
     } else {
         REQUIRE(read_slewing(*driver, &stored) == SlewingRead::Threw);
         CHECK(stored.find("3 consecutive failures") != std::string::npos);
@@ -504,7 +683,6 @@ TEST_CASE("Celestron sync slew - three status-poll failures abort the wait",
     }
     CHECK(st->command_count('M') > 0);
     CHECK((st->cancel_goto_count.load() > 0) == stop_answered);
-    CHECK(st->slew_status_polls.load() - polls_before == 3);
     driver->set_connected(false);
 }
 
@@ -842,10 +1020,219 @@ void refused_start_keeps_move_axis(const std::function<void(alpacacore::Telescop
     CHECK(st->command_count('M') == cancels_before);  // nothing in the slot: nothing to cancel
     CHECK(st->command_count('P') == passthrough_before);
     CHECK(read_slewing(*driver) == SlewingRead::True);  // axis 0 is still driven
+    // The jog keeps its 60 s limit, which stops it (#4014).
+    CHECK(alpacacore::test::step_until(clock, [&] { return st->command_count('P') > passthrough_before; },
+                                       {.step = 500ms, .limit = 62s}));
     driver->set_connected(false);
 }
 
 }  // namespace
+
+namespace {
+
+// A handset whose motions never end by themselves and whose GOTO reply can be lost, so only a stop ends the motion.
+struct LostStopRig {
+    alpacacore::test::FakeTaskClock clock;
+    std::shared_ptr<FakeCelestronHandset> st = make_handset(clock);
+    std::atomic<bool> lose_goto_reply{false};
+    std::atomic<bool> refuse_goto{false};  // with the state's reject_goto: not the plain '#' of a taken GOTO
+    std::atomic<int> lost_stops{0};        // the GOTO cancels that got no answer
+    alpacacore::test::FakeMountServer server;
+    std::unique_ptr<alpacacore::TelescopeDriver> driver;
+
+    LostStopRig()
+        : server([this, answer = st->responder()](const std::string& chunk) {
+              if (chunk == "M" && st->reject_stop.load()) lost_stops.fetch_add(1);
+              std::string reply = answer(chunk);
+              const bool go_to = !chunk.empty() && (chunk[0] == 'R' || chunk[0] == 'r');
+              if (go_to && lose_goto_reply.load()) return std::string();
+              return go_to && refuse_goto.load() ? std::string("1#") : reply;
+          }) {
+        st->goto_never_ends.store(true);
+        st->hold_home.store(true);
+        REQUIRE(server.ok());
+        driver = make_driver(server.port(), clock, kUnansweredTimeoutMs);
+        REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    }
+    ~LostStopRig() { driver->set_connected(false); }
+
+    void start_goto() {
+        driver->slew_to_coordinates_async(no_flip_ra_hours(), 20.0);
+        REQUIRE(wait_until([&] { return st->goto_count.load() == 1; }, 5s));
+    }
+    void start_park() {
+        driver->park();
+        REQUIRE(wait_until([&] { return st->goto_count.load() == 1; }, 5s));
+    }
+    // The stops are lost during `fn` only, which must throw.
+    void with_stops_lost(const std::function<void()>& fn) {
+        st->reject_stop.store(true);
+        const auto error = thrown_by(fn);
+        st->reject_stop.store(false);
+        REQUIRE(error);
+    }
+    // As with_stops_lost, for a failure that Slewing raises instead of the call.
+    void until_failed_stop_is_stored() {
+        REQUIRE(wait_until(
+            [&] {
+                std::string text;
+                return read_slewing(*driver, &text) == SlewingRead::Threw &&
+                       text.find("the mount may still be moving") != std::string::npos;
+            },
+            5s));
+        st->reject_stop.store(false);
+    }
+};
+
+}  // namespace
+
+// #3921: a stop that fails has already ended the body, and with it the deadline, that would have stopped the mount.
+// The link still works, so the driver sends the stops again by itself. 310 s is past every bound it has for a motion.
+TEST_CASE("Celestron NexStar - a motion whose stop was lost gets another stop with no new command (#3921)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    auto& driver = *rig.driver;
+    SECTION("AbortSlew of a GOTO") {
+        rig.start_goto();
+        rig.with_stops_lost([&] { driver.abort_slew(); });
+    }
+    SECTION("a second AbortSlew that fails too") {
+        rig.start_goto();
+        rig.with_stops_lost([&] { driver.abort_slew(); });
+        rig.with_stops_lost([&] { driver.abort_slew(); });
+    }
+    SECTION("AbortSlew of a Park") {
+        rig.start_park();
+        rig.with_stops_lost([&] { driver.abort_slew(); });
+    }
+    SECTION("AbortSlew of a FindHome") {
+        driver.find_home();
+        rig.with_stops_lost([&] { driver.abort_slew(); });
+    }
+    SECTION("MoveAxis(axis, 0) of a GOTO") {
+        rig.start_goto();
+        rig.with_stops_lost([&] { driver.move_axis(0, 0.0); });
+    }
+    SECTION("Unpark during a Park") {
+        rig.start_park();
+        rig.with_stops_lost([&] { driver.unpark(); });
+    }
+    SECTION("a slew start refused by the system over a GOTO") {
+        rig.start_goto();
+        refuse_slot_threads(driver);
+        rig.with_stops_lost([&] { driver.slew_to_coordinates_async(no_flip_ra_hours(), 25.0); });
+    }
+    SECTION("an async slew whose GOTO reply was lost") {
+        rig.lose_goto_reply.store(true);
+        rig.st->reject_stop.store(true);
+        rig.start_goto();
+        rig.until_failed_stop_is_stored();
+    }
+    SECTION("a blocking slew whose GOTO reply was lost") {
+        rig.lose_goto_reply.store(true);
+        rig.with_stops_lost([&] { driver.slew_to_coordinates(no_flip_ra_hours(), 20.0); });
+    }
+    SECTION("a Park whose GOTO reply was lost") {
+        rig.lose_goto_reply.store(true);
+        rig.st->reject_stop.store(true);
+        rig.start_park();
+        rig.until_failed_stop_is_stored();
+    }
+    SECTION("a FindHome whose start was not answered") {
+        rig.st->reject_level_start.store(true);
+        rig.with_stops_lost([&] { driver.find_home(); });
+    }
+    SECTION("a FindHome whose completion reads fail") {
+        driver.find_home();
+        rig.st->reject_stop.store(true);
+        rig.st->invalid_home_status.store(true);
+        // Slewing raises the link fault of the failed reads first (#4146), so the lost stop shows on the wire only.
+        REQUIRE(advance_until(rig.clock, [&] { return read_slewing(driver) == SlewingRead::Threw; }));
+        REQUIRE(wait_until([&] { return rig.lost_stops.load() >= 1; }, 5s));
+        rig.st->reject_stop.store(false);
+        rig.st->invalid_home_status.store(false);
+    }
+    REQUIRE(rig.st->cancel_goto_count.load() == 0);
+    CHECK(read_slewing(driver) != SlewingRead::False);  // nothing stopped the mount yet
+
+    alpacacore::test::advance_polling(rig.clock, 310s);
+    CHECK(rig.st->cancel_goto_count.load() >= 1);
+}
+
+// #3921: the failure stays readable after the resent stop worked, and the next AbortSlew clears it.
+TEST_CASE("Celestron AbortSlew - a failed stop is still reported after the resent one stopped the mount (#3921)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    const bool home = GENERATE(false, true);
+    CAPTURE(home);
+    if (home) {
+        rig.driver->find_home();
+    } else {
+        rig.start_goto();
+    }
+    rig.with_stops_lost([&] { rig.driver->abort_slew(); });
+    REQUIRE(advance_until(rig.clock, [&] { return rig.st->cancel_goto_count.load() >= 1; }));
+    rig.st->goto_never_ends.store(false);  // that stop ended it
+    const auto stopped_at = rig.clock.now();
+    REQUIRE(advance_until(rig.clock, [&] { return rig.clock.now() - stopped_at >= 10s; }));
+    std::string message;
+    CHECK(read_slewing(*rig.driver, &message) == SlewingRead::Threw);
+    CHECK(message.find("AbortSlew stop failed") != std::string::npos);
+    CHECK(message.find(alpacacore::util::kStopNotVerifiedText) == std::string::npos);
+    CHECK(rig.st->cancel_goto_count.load() == 1);  // verified after one: no more stops
+    REQUIRE_NOTHROW(rig.driver->abort_slew());
+    CHECK(read_slewing(*rig.driver) == SlewingRead::False);
+}
+
+// #3921: three lost stops prove nothing about the mount, even one that reads still.
+TEST_CASE("Celestron AbortSlew - three lost stops are reported as not verified (#3921)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    rig.start_goto();
+    rig.st->reject_stop.store(true);
+    REQUIRE_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException);
+    rig.st->goto_never_ends.store(false);
+    std::string message;
+    REQUIRE(advance_until(rig.clock, [&] {
+        return read_slewing(*rig.driver, &message) == SlewingRead::Threw &&
+               message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
+    }));
+    CHECK(message.find("AbortSlew stop failed") != std::string::npos);
+    CHECK(rig.st->command_count('M') == 3);
+}
+
+// #3921: the resent stop ends the jog in the lease book too (#2856). An expired lease would otherwise send a
+// MoveAxis(axis, 0), which clears the failure Slewing has to report.
+TEST_CASE("Celestron AbortSlew - the resent stop of a MoveAxis ends it in the lease book (#3921)",
+          "[celestron][telescope][async][goto-safety][move-axis-lease]") {
+    LostStopRig rig;
+    auto& book = rig.driver->move_axis_leases();
+    for (const int axis : {0, 1}) {
+        rig.driver->move_axis(axis, 1.0);
+        book.note_move_axis("client-1", axis, 1.0, Clock::now(), book.generation());  // as the moveaxis route notes it
+    }
+    rig.with_stops_lost([&] { rig.driver->abort_slew(); });
+    REQUIRE(book.move_axis_running());
+    REQUIRE(advance_until(rig.clock, [&] { return rig.st->cancel_goto_count.load() >= 1; }));
+    const auto stopped_at = rig.clock.now();
+    REQUIRE(advance_until(rig.clock, [&] { return rig.clock.now() - stopped_at >= 10s; }));
+    REQUIRE(read_slewing(*rig.driver) == SlewingRead::Threw);
+    CHECK_FALSE(book.move_axis_running());
+}
+
+// #3921: a new motion command after the failed stop owns the mount, so no resent stop may cut it short.
+TEST_CASE("Celestron AbortSlew - a new command ends the resends of a failed stop (#3921)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    rig.start_goto();
+    rig.with_stops_lost([&] { rig.driver->abort_slew(); });
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(no_flip_ra_hours(), 25.0));
+    REQUIRE(wait_until([&] { return rig.st->goto_count.load() == 2; }, 5s));
+    const int stops = rig.st->command_count('M');
+    alpacacore::test::advance_polling(rig.clock, 20s);
+    CHECK(rig.st->command_count('M') == stops);
+    CHECK(read_slewing(*rig.driver) == SlewingRead::True);
+}
 
 TEST_CASE("Celestron slot - a refused goto start keeps a MoveAxis in motion reported",
           "[celestron][telescope][async][slot]") {
@@ -1251,6 +1638,14 @@ TEST_CASE("Celestron commanded state refuses a latched fault while safety stops 
         }
     }
     CHECK(st->requests.load() == requests);
+    // A Sync reads the position from the mount: its failed read reports the latched fault, not the timeout.
+    try {
+        driver->sync_to_coordinates(5.0, 20.0);
+        CHECK(false);
+    } catch (const alpacacore::AlpacaException& e) {
+        CHECK(e.error_code() == alpacacore::AlpacaError::DriverException);
+        CHECK(std::string(e.what()) == "Celestron mount communications compromised: " + driver->get_link_fault());
+    }
     CHECK(driver->get_connected());
     CHECK(driver->get_can_pulse_guide());
     CHECK_FALSE(driver->get_name().empty());
@@ -1889,7 +2284,8 @@ TEST_CASE("Celestron MoveAxis - a cap stop the mount ignores is sent 3 times and
             if (step != cel::FailureStopStep::AxisCapPublish) return;
             st->goto_never_ends = true;
             driver->slew_to_coordinates_async(no_flip_ra_hours(), 20.0);
-            claimed = true;
+            // The jog is the cap's until its stop is answered, which comes before the GOTO (#4014).
+            claimed = wait_until([&] { return st->goto_count.load() == 1; }, 5s);
         });
     }
     start_cap(clock, [&] { REQUIRE_NOTHROW(driver->move_axis(0, 1.0)); });  // RA: the fake handset drifts RA only
@@ -1897,7 +2293,8 @@ TEST_CASE("Celestron MoveAxis - a cap stop the mount ignores is sent 3 times and
     step_virtual(clock, std::chrono::seconds(59));
     st->unsettled.store(true);  // the mount keeps moving through every stop
     step_virtual_fine(clock, std::chrono::seconds(8));
-    CHECK(axis_stop_count(*st, 0) == stops_before + 3 * 2);
+    // The cap's stops, and the one a slew sends before its GOTO because the axis may still turn (#4014).
+    const int stops = stops_before + (3 + (takeover ? 1 : 0)) * 2;
     if (takeover) {
         REQUIRE(wait_until([&] { return claimed.load(); }, 5s));
         CHECK(read_slewing(*driver) == SlewingRead::True);
@@ -1909,8 +2306,9 @@ TEST_CASE("Celestron MoveAxis - a cap stop the mount ignores is sent 3 times and
         CHECK(message.find("ran 60 s, the longest allowed; the stop failed: ") != std::string::npos);
         CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
     }
+    CHECK(axis_stop_count(*st, 0) == stops);
     step_virtual_fine(clock, std::chrono::seconds(10));
-    CHECK(axis_stop_count(*st, 0) == stops_before + 3 * 2);  // no retry from the cap
+    CHECK(axis_stop_count(*st, 0) == stops);  // no retry from the cap
     st->unsettled.store(false);
     driver->set_connected(false);
 }
@@ -2295,7 +2693,7 @@ TEST_CASE("Celestron hold window - a failed pier read keeps the polled Slewing o
     driver->set_connected(false);
 }
 
-// A blocking SlewToCoordinates that takes over a MoveAxis or a FindHome keeps its flag until its GOTO is out. When
+// A blocking SlewToCoordinates that takes over a FindHome keeps its flag until its GOTO is out. When
 // the GOTO's reply is lost and the stops after it are answered, the mount is stopped: the MoveAxis or FindHome is
 // over with it, so Slewing reads false at once, not until a later MoveAxis(axis, 0) or AbortSlew.
 TEST_CASE("Celestron hold window - a failed blocking GOTO send ends a superseded MoveAxis or FindHome",
@@ -2329,7 +2727,8 @@ TEST_CASE("Celestron hold window - a failed blocking GOTO send ends a superseded
         CHECK_THROWS_AS(driver->slew_to_coordinates(no_flip_ra_hours(), 20.0), alpacacore::AlpacaException);
         lose_goto_reply.store(false);
         REQUIRE(st->goto_requests.load() == 1);      // the GOTO went out
-        REQUIRE(st->cancel_goto_count.load() == 1);  // and the stop after it was answered
+        // The stop after it was answered, and the one that ended the MoveAxis before the GOTO (#4014).
+        REQUIRE(st->cancel_goto_count.load() == (homing ? 1 : 2));
         CHECK(read_slewing(*driver) == SlewingRead::False);
         driver->set_connected(false);
     }
@@ -2776,6 +3175,41 @@ TEST_CASE("Celestron GOTO - a GOTO that comes to rest far from its target fails 
     driver->set_connected(false);
 }
 
+// #4147: the landing is judged by its distance on the sky. 60 arcsec of it at Dec 89 is 3438 arcsec of RA angle.
+// Falsified by: util::landing_miss_arcsec() returning axis_movement_arcsec().
+TEST_CASE("Celestron GOTO - a landing 60 arcsec off on the sky is a landing near the pole too (#4147)",
+          "[celestron][telescope][async][goto-safety]") {
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    const double dec = GENERATE(45.0, 89.0);
+    const double miss_arcsec = GENERATE(60.0, 700.0);
+    CAPTURE(dec, miss_arcsec);
+    const double ra = no_flip_ra_hours();
+    const double landed_ra =
+        std::fmod(ra + miss_arcsec / 3600.0 / 15.0 / std::cos(dec * std::numbers::pi / 180.0), 24.0);
+    char at[32];
+    std::snprintf(at, sizeof(at), "%06X00,%06X00#", static_cast<unsigned>(std::lround(landed_ra / 24.0 * 16777216.0)),
+                  static_cast<unsigned>(std::lround(dec / 360.0 * 16777216.0)));
+    st->set_position(at);
+    std::string message;
+    REQUIRE_NOTHROW(driver->slew_to_coordinates_async(ra, dec));
+    REQUIRE(wait_until([&] { return st->goto_count.load() > 0; }, 5s));
+    SlewingRead last = SlewingRead::True;
+    REQUIRE(advance_until(clock, [&] { return (last = read_slewing(*driver, &message)) != SlewingRead::True; }));
+    CAPTURE(message);
+    if (miss_arcsec > alpacacore::util::kLandingFarMissArcsec) {
+        CHECK(last == SlewingRead::Threw);
+        CHECK(message.find("from the target") != std::string::npos);
+    } else {
+        CHECK(last == SlewingRead::False);
+    }
+    driver->set_connected(false);
+}
+
 // #2409: a GOTO the hand controller lands on target is not failed by the gate.
 TEST_CASE("Celestron GOTO - a GOTO that comes to rest on its target completes",
           "[celestron][telescope][async][goto-safety]") {
@@ -2872,7 +3306,7 @@ TEST_CASE("Celestron AbortSlew - a stop the mount ignores is sent three times an
     std::string message;
     REQUIRE(advance_until(clock, [&] { return read_slewing(*driver, &message) != SlewingRead::True; }));
     CHECK(read_slewing(*driver, &message) == SlewingRead::Threw);
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message == std::string(alpacacore::util::kStopNotVerifiedText) + "; tracking may be off");
     CHECK(st->command_count('M') == 3);
     CHECK(st->cancel_goto_count.load() == (retries_answered ? 3 : 1));
     CHECK(failed_retries.load() == (retries_answered ? 0 : 2));
@@ -2942,7 +3376,7 @@ TEST_CASE("Celestron AbortSlew - a stop whose status reads stopped while the pos
     std::string message;
     REQUIRE(advance_until(clock, [&] { return read_slewing(*driver, &message) != SlewingRead::True; }));
     CHECK(read_slewing(*driver, &message) == SlewingRead::Threw);
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message == std::string(alpacacore::util::kStopNotVerifiedText) + "; tracking may be off");
     CHECK(st->cancel_goto_count.load() == 3);
     driver->set_connected(false);
 }
@@ -3088,7 +3522,7 @@ TEST_CASE("Celestron MoveAxis - a stop during a GOTO the mount ignores is sent t
     stop_sibling_after_held_goto(clock, *st, *driver, false, 1000);
     std::string message;
     CHECK(read_slewing(*driver, &message) == SlewingRead::Threw);
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message == std::string(alpacacore::util::kStopNotVerifiedText) + "; tracking may be off");
     CHECK(st->cancel_goto_count.load() == 3);
     driver->set_connected(false);
 }
@@ -3118,7 +3552,7 @@ TEST_CASE("Celestron Unpark - a stop of a Park the mount ignores is sent three t
     stop_sibling_after_held_goto(clock, *st, *driver, true, 1000);
     std::string message;
     CHECK(read_slewing(*driver, &message) == SlewingRead::Threw);
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message == std::string(alpacacore::util::kStopNotVerifiedText) + "; tracking may be off");
     CHECK(st->cancel_goto_count.load() == 3);
     CHECK_FALSE(driver->get_at_park());
     driver->set_connected(false);
@@ -3245,7 +3679,7 @@ TEST_CASE("Celestron GOTO - a mount that never comes to rest after its GOTO fail
 
 // #2699: the 120 s slew deadline's stop is verified (start_stop_check(), util::run_verified_stop()). A cancel the
 // hand controller answers while the GOTO runs on is sent again, three stops in all, and Slewing then raises
-// util::kStopNotVerifiedText instead of the timeout of a mount reported stopped.
+// util::kStopNotVerifiedText behind the timeout.
 TEST_CASE("Celestron async - a slew deadline stop the mount ignores raises the not-verified text",
           "[celestron][telescope][async][goto-safety]") {
     alpacacore::test::FakeTaskClock clock;
@@ -3264,12 +3698,175 @@ TEST_CASE("Celestron async - a slew deadline stop the mount ignores raises the n
     std::string message;
     CHECK(advance_until(clock, [&] {
         return read_slewing(*driver, &message) == SlewingRead::Threw &&
-               message == alpacacore::util::kStopNotVerifiedText;
+               message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
     }));
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message.find("Slew timed out after 120s") == 0);  // the failure stays first
     CHECK(st->cancel_goto_count.load() == 3);  // the guard's three stops, no endless retry
     st->ignore_cancels.store(0);
     driver->set_connected(false);
+}
+
+// #4122: a guide pulse is short and ends by itself. AbortSlew stops it and checks the stop, but the next Connect sends
+// no stop for it: that could end a slew that another client started since. Any motion with the pulse still owes it.
+TEST_CASE("Celestron AbortSlew - the next Connect sends no stop for a guide pulse alone (#4122)",
+          "[celestron][telescope][async][pulseguiding][goto-safety]") {
+    enum class With : std::uint8_t { Nothing, SecondAbort, Jog, OtherClientsGoto, MotionPastCheck };
+    const auto with =
+        GENERATE(With::Nothing, With::SecondAbort, With::Jog, With::OtherClientsGoto, With::MotionPastCheck);
+    CAPTURE(with);
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->goto_never_ends.store(true);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    if (with == With::OtherClientsGoto) {
+        st->goto_seen.store(true);  // sent by the hand controller: only the status poll shows it
+        REQUIRE(advance_until(
+            clock, [&] { return read_slewing(*driver) == SlewingRead::True; }, std::chrono::milliseconds(250)));
+    }
+    REQUIRE_NOTHROW(driver->pulse_guide(2, 6000));
+    REQUIRE(driver->get_is_pulse_guiding());
+    if (with == With::Jog) REQUIRE_NOTHROW(driver->move_axis(1, 1.0));
+    if (with == With::MotionPastCheck) {
+        st->goto_seen.store(true);
+        st->ignore_cancels.store(100);
+    }
+    const int before = st->cancel_goto_count.load();
+    REQUIRE_NOTHROW(driver->abort_slew());
+    CHECK(st->cancel_goto_count.load() == before + 1);
+    CHECK(driver->get_slewing());  // the stop is checked, also when only a pulse ran
+    if (with == With::SecondAbort) {
+        REQUIRE_NOTHROW(driver->abort_slew());
+        CHECK(driver->get_slewing());
+    }
+    if (with == With::MotionPastCheck) {
+        REQUIRE(advance_until(
+            clock, [&] { return read_slewing(*driver) == SlewingRead::Threw; }, std::chrono::milliseconds(250)));
+    }
+    driver->set_connected(false);
+    st->ignore_cancels.store(0);
+    const int stops = st->cancel_goto_count.load();
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    const bool owed = with == With::Jog || with == With::OtherClientsGoto || with == With::MotionPastCheck;
+    CHECK(st->cancel_goto_count.load() == stops + (owed ? 1 : 0));
+    driver->set_connected(false);
+}
+
+// #4029: a client that disconnects while the stop of a deadline is still on the wire ends the body before its check.
+TEST_CASE("Celestron async - a Disconnect during the stop of a deadline leaves the stop to the next Connect",
+          "[celestron][telescope][async][goto-safety]") {
+    const bool park = GENERATE(false, true);
+    CAPTURE(park);
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->goto_never_ends.store(true);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver = make_driver(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    if (park) {
+        select_current_park_side(*driver, *st);
+        REQUIRE_NOTHROW(driver->park());
+    } else {
+        REQUIRE_NOTHROW(driver->slew_to_coordinates_async(no_flip_ra_hours(), 20.0));
+    }
+    REQUIRE(wait_until([&] { return st->goto_count.load() > 0; }, 5s));
+    st->ignore_cancels.store(1);
+    st->stop_gate_ms.store(800);  // under the 1 s reply timeout: the stop is answered, late
+    REQUIRE(advance_until(clock, [&] { return st->stop_gate_entered.load() != 0; }));
+    driver->set_connected(false);
+    st->stop_gate_ms.store(0);
+    const int stops = st->cancel_goto_count.load();
+    REQUIRE(stops == 1);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    CHECK(st->cancel_goto_count.load() == stops + 1);
+    driver->set_connected(false);
+}
+
+// #4029: the time limit of one axis verifies that axis only. The lost AbortSlew was for both.
+TEST_CASE("Celestron async - a verified time limit of one axis keeps the lost stop of both axes owed (#4029)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    rig.driver->set_move_axis_time_limit(10s);
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 1.0));
+    rig.driver->set_move_axis_time_limit(300s);
+    REQUIRE_NOTHROW(rig.driver->move_axis(1, 1.0));
+    rig.st->reject_stop.store(true);
+    REQUIRE(thrown_by([&] { rig.driver->abort_slew(); }));
+    std::string message;
+    REQUIRE(advance_until(rig.clock, [&] {
+        return read_slewing(*rig.driver, &message) == SlewingRead::Threw &&
+               message.find("the driver stopped it") != std::string::npos;
+    }));
+    rig.driver->set_connected(false);
+    rig.st->reject_stop.store(false);
+    REQUIRE(rig.st->cancel_goto_count.load() == 0);
+    REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, 10s));
+    CHECK(rig.st->cancel_goto_count.load() == 1);
+}
+
+// #4029: the mount took the GOTO, and lost its reply and the driver's stop. The Disconnect comes during that stop.
+TEST_CASE(
+    "Celestron async - a Disconnect during a failure stop that is lost leaves the stop to the next Connect (#4029)",
+    "[celestron][telescope][async][goto-safety]") {
+    const bool park = GENERATE(false, true);
+    CAPTURE(park);
+    LostStopRig rig;
+    rig.lose_goto_reply = true;
+    rig.st->reject_stop.store(true);
+    if (park) {
+        rig.start_park();
+    } else {
+        rig.start_goto();
+    }
+    REQUIRE(wait_until([&] { return rig.lost_stops.load() > 0; }, 5s));
+    rig.driver->set_connected(false);
+    rig.lose_goto_reply = false;
+    rig.st->reject_stop.store(false);
+    REQUIRE(rig.st->cancel_goto_count.load() == 0);
+    REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, 10s));
+    CHECK(rig.st->cancel_goto_count.load() == 1);
+}
+
+// #4029: the mount may have taken a GOTO whose reply was lost, so the stop from before it is not for that GOTO. The
+// Disconnect takes the mount from the body, which then sends no stop of its own.
+TEST_CASE("Celestron async - a GOTO whose reply was lost gets no older stop from the next Connect (#4029)",
+          "[celestron][telescope][async][goto-safety]") {
+    LostStopRig rig;
+    rig.start_goto();
+    REQUIRE_NOTHROW(rig.driver->abort_slew());  // no check verifies it: the clock stands
+    rig.lose_goto_reply = true;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(no_flip_ra_hours(), 30.0));
+    REQUIRE(wait_until([&] { return rig.st->goto_count.load() == 2; }, 5s));
+    rig.driver->set_connected(false);
+    if (rig.st->cancel_goto_count.load() != 1) return;  // a slow host: the body gave up first and sent its own stop
+    REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, 10s));
+    CHECK(rig.st->cancel_goto_count.load() == 1);
+}
+
+// #4029: a refused GOTO ends the check of the AbortSlew before it with no verdict. The mount is at rest all the same.
+TEST_CASE("Celestron async - polls after a refused GOTO end the stop that the mount obeyed (#4029)",
+          "[celestron][telescope][async][goto-safety]") {
+    const bool first_stop_lost = GENERATE(false, true);  // then the answered stops after it set the time of the record
+    CAPTURE(first_stop_lost);
+    LostStopRig rig;
+    rig.start_goto();
+    if (first_stop_lost) {
+        rig.with_stops_lost([&] { rig.driver->abort_slew(); });
+    } else {
+        REQUIRE_NOTHROW(rig.driver->abort_slew());  // no check verifies it: the clock stands
+    }
+    rig.st->reject_goto.store(true);
+    rig.refuse_goto = true;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(no_flip_ra_hours(), 30.0));
+    REQUIRE(wait_until([&] { return read_slewing(*rig.driver) == SlewingRead::Threw; }, 5s));
+    (void)advance_until(rig.clock, [] { return false; }, 10s);
+    const int stops = rig.st->cancel_goto_count.load();
+    rig.driver->set_connected(false);
+    REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, 10s));
+    CHECK(rig.st->cancel_goto_count.load() == stops);
 }
 
 TEST_CASE("Celestron sync slew - a 120 s deadline stop the mount ignores raises the not-verified text",
@@ -3294,16 +3891,17 @@ TEST_CASE("Celestron sync slew - a 120 s deadline stop the mount ignores raises 
     std::string message;
     CHECK(advance_until(clock, [&] {
         return read_slewing(*driver, &message) == SlewingRead::Threw &&
-               message == alpacacore::util::kStopNotVerifiedText;
+               message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
     }));
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message.find("Slew timed out after 120s") == 0);  // the failure stays first
     CHECK(st->cancel_goto_count.load() == 3);  // the guard's three stops, no endless retry
     st->ignore_cancels.store(0);
     driver->set_connected(false);
 }
 
 // #2699: the landing gate's "did not come to rest within 120s" is the same deadline, so its stop is verified too: a
-// mount that keeps moving through the answered cancel gets three stops, and Slewing raises util::kStopNotVerifiedText.
+// mount that keeps moving through the answered cancel gets three stops, and Slewing raises util::kStopNotVerifiedText
+// too.
 TEST_CASE("Celestron async - a mount that never comes to rest gets a verified stop",
           "[celestron][telescope][async][goto-safety]") {
     alpacacore::test::FakeTaskClock clock;
@@ -3318,9 +3916,9 @@ TEST_CASE("Celestron async - a mount that never comes to rest gets a verified st
     std::string message;
     CHECK(advance_until(clock, [&] {
         return read_slewing(*driver, &message) == SlewingRead::Threw &&
-               message == alpacacore::util::kStopNotVerifiedText;
+               message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
     }));
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message.find("Slew did not come to rest within 120s") == 0);  // the failure stays first
     CHECK(st->cancel_goto_count.load() == 3);  // the guard's three stops, no endless retry
     st->unsettled.store(false);
     driver->set_connected(false);
@@ -3347,9 +3945,9 @@ TEST_CASE("Celestron sync slew - a mount that never comes to rest gets a verifie
     std::string message;
     CHECK(advance_until(clock, [&] {
         return read_slewing(*driver, &message) == SlewingRead::Threw &&
-               message == alpacacore::util::kStopNotVerifiedText;
+               message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
     }));
-    CHECK(message == alpacacore::util::kStopNotVerifiedText);
+    CHECK(message.find("Slew did not come to rest within 120s") == 0);  // the failure stays first
     CHECK(st->cancel_goto_count.load() == 3);  // the guard's three stops, no endless retry
     st->unsettled.store(false);
     driver->set_connected(false);
@@ -3755,8 +4353,16 @@ TEST_CASE("Celestron NexStar CGX and CGX-L use the handset GoTo and verify its l
     REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
     const double ra = std::fmod(no_flip_ra_hours() + 4.0, 24.0);  // HA -3 h
     REQUIRE(driver->get_destination_side_of_pier(ra, 85.0) == 1);
-    alpacacore::test::require_alpaca_error([&] { driver->slew_to_coordinates_async(ra, -85.0); },
-                                           alpacacore::AlpacaError::InvalidValue);
+    // Below the horizon: a valid target past a limit is InvalidOperation, on every slew member. Nothing is sent.
+    namespace AlpacaError = alpacacore::AlpacaError;
+    using alpacacore::test::error_code_of;
+    CHECK(error_code_of([&] { driver->slew_to_coordinates_async(ra, -85.0); }) == AlpacaError::InvalidOperation);
+    CHECK(error_code_of([&] { driver->slew_to_coordinates(ra, -85.0); }) == AlpacaError::InvalidOperation);
+    driver->set_target_right_ascension(ra);
+    driver->set_target_declination(-85.0);
+    CHECK(error_code_of([&] { driver->slew_to_target_async(); }) == AlpacaError::InvalidOperation);
+    CHECK(error_code_of([&] { driver->slew_to_target(); }) == AlpacaError::InvalidOperation);
+    CHECK(error_code_of([&] { driver->slew_to_coordinates_async(ra, -90.1); }) == AlpacaError::InvalidValue);
     CHECK(handset->goto_requests.load() == 0);
 
     std::string failure;
@@ -3780,6 +4386,7 @@ TEST_CASE("Celestron NexStar CGX and CGX-L use the handset GoTo and verify its l
         CHECK(read_slewing(*driver) == SlewingRead::Threw);
     }
     driver->set_connected(false);
+    CHECK(error_code_of([&] { driver->slew_to_coordinates_async(ra, -85.0); }) == AlpacaError::NotConnected);
 }
 
 TEST_CASE("Celestron NexStar CGX and CGX-L refuse cross-pier GoTos at southern and equatorial sites",

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -166,8 +167,8 @@ TEST_CASE("OnStep Telescope Driver - Device-specific behavior", "[onstep][telesc
     auto driver = make_driver(0);
 
     // Target coordinates are stored without a live connection, but reading them back needs one: NotConnected
-    // precedes ValueNotSet (#2075). The sweep's target-flags case checks ValueNotSet, independence and the round trip
-    // on a connected driver.
+    // precedes InvalidOperation (#2075). The sweep's target-flags case checks InvalidOperation, independence and the
+    // round trip on a connected driver.
     driver->set_target_right_ascension(12.5);
     driver->set_target_declination(-30.0);
     require_alpaca_error([&]() { (void)driver->get_target_right_ascension(); }, alpacacore::AlpacaError::NotConnected);
@@ -244,14 +245,14 @@ TEST_CASE("OnStep Telescope Driver - Unsupported methods", "[onstep][telescope][
 
 // open-astro#346, the shape #304 fixed on the Sky-Watcher driver: ASCOM treats
 // TargetRightAscension and TargetDeclination as independent properties, each
-// throwing ValueNotSet until that property itself has been written. One shared
+// throwing InvalidOperation until that property itself has been written. One shared
 // flag let a write to either unlock both, so a client reading the target it
 // did not set got a default 0 rather than an error -- which ConformU reports as
 // "Read before write should generate an error and didn't".
 TEST_CASE("OnStep Telescope Driver - the two target properties are independent", "[onstep][telescope][unit]") {
     auto driver = make_driver(0);
 
-    // Disconnected, a read answers NotConnected before it can answer ValueNotSet (#2075), so the getters'
+    // Disconnected, a read answers NotConnected before it can answer InvalidOperation (#2075), so the getters'
     // independence is checked on a connected driver below.
     driver->set_target_right_ascension(7.25);
 
@@ -267,26 +268,29 @@ TEST_CASE("OnStep Telescope Driver - the two target properties are independent",
     ConnectedRig mount;
     auto& connected = *mount.driver;
     // Neither written yet: both refuse.
-    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // RA alone unlocks RA alone. This is the assertion that fails on one
     // shared flag: Dec used to read back 0.0 here.
     connected.set_target_right_ascension(7.25);
     CHECK(connected.get_target_right_ascension() == 7.25);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // Dec alone is no target either. Falsified by: onstep_telescope_driver.cpp target_or_throw_locked drop the
     // "!target_ra_set_" half (the mount is sent to RA 0, which no client asked for).
     ConnectedRig dec_only;
     dec_only.driver->set_target_declination(-30.25);
-    require_alpaca_error([&]() { dec_only.driver->slew_to_target_async(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { dec_only.driver->slew_to_target_async(); }, alpacacore::AlpacaError::InvalidOperation);
 
     // SlewToTarget, SlewToTargetAsync and SyncToTarget still need BOTH halves: a half-set pair must refuse
     // rather than slew to a default Dec.
-    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
 
     // Once Dec is written too, both read back.
     connected.set_target_declination(-30.25);
@@ -323,7 +327,7 @@ TEST_CASE("OnStep Telescope Driver - a far-off client UTCDate is logged once per
             }
         });
 
-    // :SL, :SC and :SG are the three writes set_time() makes; the wrapper
+    // :SG, :SL and :SC are the three writes set_time() makes; the wrapper
     // wants a bare "1" for the time and the offset and anything non-empty
     // for the date. The canned "0#" default would make the mount reject the
     // time and the driver throw before it ever cached the instant.
@@ -474,7 +478,7 @@ TEST_CASE("OnStep Telescope Driver - UTCDate throws InvalidOperation when the mo
             return std::string("+085*30#");
         }
         if (chunk.rfind(":S", 0) == 0) {
-            return std::string("1");  // bare-digit set acks (:SL/:SC/:SG)
+            return std::string("1");  // bare-digit set acks (:SG/:SL/:SC)
         }
         return std::string("0#");
     });
@@ -577,17 +581,21 @@ TEST_CASE("OnStep Telescope Driver - UTCDate throws InvalidOperation when the mo
 
 TEST_CASE("OnStep Telescope Driver - SiteElevation throws InvalidOperation until it is set",
           "[onstep][telescope][unit]") {
-    alpacacore::vendor::onstep::ConnectionInfo conn;
-    conn.type = alpacacore::vendor::onstep::ConnectionType::Network;
-    conn.host = "127.0.0.1";
-    conn.tcp_port = 1;
-    auto unset = alpacacore::vendor::onstep::create_onstep_telescope(0, conn);
+    ConnectedRig rig;  // the read needs a connection (#3921)
+    auto& unset = rig.driver;
     require_alpaca_error([&] { (void)unset->get_site_elevation(); }, alpacacore::AlpacaError::InvalidOperation);
     unset->set_site_elevation(250.0);
     CHECK(unset->get_site_elevation() == 250.0);
+    unset->set_connected(false);
 
+    alpacacore::vendor::onstep::ConnectionInfo conn;
+    conn.type = alpacacore::vendor::onstep::ConnectionType::Network;
+    conn.host = "127.0.0.1";
+    conn.tcp_port = rig.server.port();
+    conn.response_timeout_ms = 50;
     auto configured = alpacacore::vendor::onstep::create_onstep_telescope_with_site(0, conn, std::nullopt, std::nullopt,
                                                                                     0.0, std::nullopt);
+    REQUIRE(alpacacore::test::settle_connected(*configured, true, std::chrono::seconds(5)));
     CHECK(configured->get_site_elevation() == 0.0);  // a configured 0 m is a real place
 }
 
@@ -628,7 +636,7 @@ TEST_CASE("OnStep Telescope Driver - DestinationSideOfPier and PulseGuide check 
 TEST_CASE("OnStep Telescope Driver - a slow mount ack does not turn an accurate client clock into a warning",
           "[onstep][telescope][unit]") {
     // The offset is sampled BEFORE the mount write (review round 2 on #471):
-    // set_time() is three serial round trips (:SL, :SC, :SG) against a 2 s
+    // set_time() is three serial round trips (:SG, :SL, :SC) against a 2 s
     // threshold, so a mount slow to ack them would otherwise make a
     // perfectly set client clock read as seconds out. With the offset
     // sampled after the write, this case logs a line; sampled before, nothing.
@@ -639,7 +647,7 @@ TEST_CASE("OnStep Telescope Driver - a slow mount ack does not turn an accurate 
     // under the wrapper's internal per-ack timeout (OnStepProtocolWrapper's
     // kSetAckTimeoutMs, 1000 ms -- private to the .cpp, so not reachable
     // from here, and NOT retried on expiry: it throws straight away). set_time()
-    // always sends exactly three commands (:SL, :SC, :SG), and the driver
+    // always sends exactly three commands (:SG, :SL, :SC), and the driver
     // sends nothing else during set_utc_date(), so there is no fourth leg to
     // spread the load across -- a first attempt at this (950 ms/ack) widened
     // the threshold margin from 250 ms to 850 ms but crushed the per-ack
@@ -729,7 +737,7 @@ TEST_CASE("OnStep Telescope Driver - non-finite input is rejected", "[onstep][te
         require_alpaca_error([&]() { mount.driver->set_target_declination(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_declination(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("TargetRightAscension") {
         require_alpaca_error([&]() { driver->set_target_right_ascension(nan); }, alpacacore::AlpacaError::InvalidValue);
@@ -737,7 +745,7 @@ TEST_CASE("OnStep Telescope Driver - non-finite input is rejected", "[onstep][te
         require_alpaca_error([&]() { mount.driver->set_target_right_ascension(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_right_ascension(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("SiteElevation") {
         require_alpaca_error([&]() { driver->set_site_elevation(nan); }, alpacacore::AlpacaError::InvalidValue);
@@ -809,18 +817,24 @@ TEST_CASE("OnStep Telescope Driver - non-finite slew and sync coordinates are re
 // (#2220), so the next stop cannot be sent either.
 TEST_CASE("OnStep Telescope Driver - MoveAxis at rate 0 reports a stop it could not send",
           "[onstep][telescope][unit]") {
-    alpacacore::test::FakeMountServer server([](const std::string& chunk) {
-        if (chunk.rfind(":SL", 0) == 0 || chunk.rfind(":SC", 0) == 0 || chunk.rfind(":SG", 0) == 0) {
-            return std::string("1");
-        }
-        // Status: not tracking, not slewing, not parked. The canned "0#"
-        // lacks the 'N' and so reads as a GOTO in progress, which would make
-        // Slewing true whatever MoveAxis did.
-        if (chunk.rfind(":GU", 0) == 0) {
-            return std::string("nNp#");
-        }
-        return std::string("0#");
-    });
+    alpacacore::test::FakeMountServer server(
+        alpacacore::test::FakeMountServer::hash_terminated([](const std::string& chunk) {
+            if (chunk.rfind(":SL", 0) == 0 || chunk.rfind(":SC", 0) == 0 || chunk.rfind(":SG", 0) == 0) {
+                return std::string("1");
+            }
+            // Status: not tracking, not slewing, not parked. The canned "0#"
+            // lacks the 'N' and so reads as a GOTO in progress, which would make
+            // Slewing true whatever MoveAxis did.
+            if (chunk.rfind(":GU", 0) == 0) {
+                return std::string("nNp#");
+            }
+            // No reply to the blind rate, move and stop commands: it would answer the next read, which a busy host can
+            // hand to the server in one chunk with them.
+            if (chunk.rfind(":R", 0) == 0 || chunk.rfind(":M", 0) == 0 || chunk.rfind(":Q", 0) == 0) {
+                return std::string();
+            }
+            return std::string("0#");
+        }));
     REQUIRE(server.ok());
     alpacacore::vendor::onstep::ConnectionInfo conn;
     conn.type = alpacacore::vendor::onstep::ConnectionType::Network;
@@ -851,6 +865,11 @@ TEST_CASE("OnStep Telescope Driver - MoveAxis at rate 0 reports a stop it could 
 
 namespace {
 
+// A FakeMountServer whose responder gets one command per call, also when the server reads two commands in one chunk.
+struct FramedServer : alpacacore::test::FakeMountServer {
+    explicit FramedServer(Responder respond) : FakeMountServer(hash_terminated(std::move(respond))) {}
+};
+
 // #1378: a fake OnStepX for the MoveAxis re-send. Counts every :Me# sent and
 // answers :GU# with or without 'g' (a guide-style move is running).
 struct MoveAxisFake {
@@ -869,16 +888,19 @@ struct MoveAxisFake {
     std::shared_ptr<std::atomic<bool>> late_ra_reply = std::make_shared<std::atomic<bool>>(false);
     // #2885: the :GU# mount-type letter (none by default; "A" an alt-az mount). Set before the connect.
     std::shared_ptr<std::string> type_letter = std::make_shared<std::string>();
+    // A 1.5 deg/s base slew rate (:GX93# 166.667 us per step, :GXE4# 4000 steps per degree) when set before the
+    // connect.
+    std::shared_ptr<std::atomic<bool>> slow_base = std::make_shared<std::atomic<bool>>(false);
     // Every driver timer runs on this (decision 0005): the re-send interval,
     // the poll tick. Declared before `server` and the driver, so it
     // outlives both.
     alpacacore::test::FakeTaskClock clock;
-    alpacacore::test::FakeMountServer server;
+    FramedServer server;
 
     explicit MoveAxisFake(bool firmware_sends_g)
         : server([m = mutex, sent = sent, g = guide_active, pg = pulse_guide, alt = altitude_tenths, hz = horizon,
                   oh = overhead, ga = garble_altitude, gu = silent_status, late = late_ra_reply, type = type_letter,
-                  firmware_sends_g](const std::string& chunk) {
+                  slow = slow_base, firmware_sends_g](const std::string& chunk) {
               {
                   std::lock_guard<std::mutex> lock(*m);
                   *sent += chunk;
@@ -900,6 +922,12 @@ struct MoveAxisFake {
               }
               if (chunk.rfind(":GZ", 0) == 0) {
                   return std::string("180*00:00#");
+              }
+              if (slow->load() && chunk.rfind(":GX93", 0) == 0) {
+                  return std::string("166.667#");
+              }
+              if (slow->load() && chunk.rfind(":GXE4", 0) == 0) {
+                  return std::string("4000#");
               }
               if (chunk.rfind(":Gh", 0) == 0) {
                   char reply[16];
@@ -930,7 +958,9 @@ struct MoveAxisFake {
               return std::string("0#");
           }) {}
 
+    // First waits until the fake has every command the driver sent, as ScriptedOnStep::count() does.
     std::size_t count(const std::string& needle) const {
+        static_cast<void>(server.wait_received());
         std::lock_guard<std::mutex> lock(*mutex);
         std::size_t n = 0;
         for (auto pos = sent->find(needle); pos != std::string::npos; pos = sent->find(needle, pos + 1)) {
@@ -1610,7 +1640,7 @@ TEST_CASE("OnStep Telescope Driver - a MoveAxis that meets a hangup ends the oth
 TEST_CASE("OnStep Telescope Driver - AbortSlew reports a stop it could not send", "[onstep][telescope][unit]") {
     auto log = std::make_shared<std::vector<std::string>>();
     auto log_mutex = std::make_shared<std::mutex>();
-    alpacacore::test::FakeMountServer server([log, log_mutex](const std::string& chunk) {
+    FramedServer server([log, log_mutex](const std::string& chunk) {
         {
             std::lock_guard<std::mutex> lock(*log_mutex);
             log->push_back(chunk);
@@ -1636,12 +1666,15 @@ TEST_CASE("OnStep Telescope Driver - AbortSlew reports a stop it could not send"
     REQUIRE(driver->get_slewing());
 
     SECTION("success clears Slewing and sends the abort and all four stops") {
+        REQUIRE(server.wait_received());  // the MoveAxis commands have no reply
         {
             std::lock_guard<std::mutex> lock(*log_mutex);
             log->clear();
         }
         REQUIRE_NOTHROW(driver->abort_slew());
-        CHECK_FALSE(driver->get_slewing());
+        // #3907: true until a :GU# read since the stops shows no motion.
+        CHECK(alpacacore::test::wait_until([&] { return !driver->get_slewing(); }, std::chrono::seconds(10)));
+        REQUIRE(server.wait_received());
         std::lock_guard<std::mutex> lock(*log_mutex);
         const auto count = [&](const char* needle) {
             return std::count_if(log->begin(), log->end(),
@@ -1681,7 +1714,7 @@ TEST_CASE("OnStep Telescope Driver - AbortSlew over TCP keeps its stops and the 
     const alpacacore::test::ProductionOnStepReadSlice production_slice;  // the case times the 200 ms TCP slice
     auto log = std::make_shared<std::vector<std::string>>();
     auto log_mutex = std::make_shared<std::mutex>();
-    alpacacore::test::FakeMountServer server([log, log_mutex](const std::string& chunk) {
+    FramedServer server([log, log_mutex](const std::string& chunk) {
         {
             std::lock_guard<std::mutex> lock(*log_mutex);
             log->push_back(chunk);
@@ -1710,6 +1743,7 @@ TEST_CASE("OnStep Telescope Driver - AbortSlew over TCP keeps its stops and the 
     REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(5)));
     driver->move_axis(0, 1.0);
     REQUIRE(driver->get_slewing());
+    REQUIRE(server.wait_received());  // the MoveAxis commands have no reply
     {
         std::lock_guard<std::mutex> lock(*log_mutex);
         log->clear();
@@ -1994,7 +2028,7 @@ TEST_CASE("OnStep protocol wrapper - the pier-side settings parse strictly", "[o
     CHECK(wrapper.goto_current_position_on_side('e') == "0");
     answer(":MNw#", "6");
     CHECK(wrapper.goto_current_position_on_side('w') == "6");
-    answer(":MNe#", "");  // no reply: empty, which the driver treats as refused
+    answer(":MNe#", "");  // no reply: empty here; the driver fails a flip with no reply as a timeout (DriverException)
     CHECK(wrapper.goto_current_position_on_side('e').empty());
 }
 
@@ -2166,6 +2200,10 @@ struct ParkHomeFake {
     std::vector<alpacacore::util::TaskClock::clock::time_point> park_tries;
     // Set by track_bodies(): settle() and run_clock() step on the body itself.
     std::shared_ptr<ParkHomeBodies> bodies;
+    alpacacore::test::FakeMountServer::Source source;
+    // One command per answer(), also when the server reads two commands in one chunk.
+    const alpacacore::test::FakeMountServer::Responder framed =
+        alpacacore::test::FakeMountServer::hash_terminated([this](const std::string& c) { return answer(c); });
 
     void settle_locked() {
         if (stopping && clock.now() - stop_at >= std::chrono::milliseconds(brake_ms)) {
@@ -2181,13 +2219,16 @@ struct ParkHomeFake {
         settle_locked();
         return guide_active;
     }
+    // count() and first() first wait until the fake has every command the driver sent, as ScriptedOnStep::count() does.
     std::size_t count(const std::string& needle) {
+        source.wait_received();
         std::lock_guard<std::mutex> lock(mutex);
         return static_cast<std::size_t>(std::count_if(
             log.begin(), log.end(), [&](const std::string& c) { return c.find(needle) != std::string::npos; }));
     }
     // Index of the first logged command containing `needle`, or log size.
     std::size_t first(const std::string& needle) {
+        source.wait_received();
         std::lock_guard<std::mutex> lock(mutex);
         for (std::size_t i = 0; i < log.size(); ++i) {
             if (log[i].find(needle) != std::string::npos) return i;
@@ -2205,6 +2246,10 @@ struct ParkHomeFake {
         return refuse_code;
     }
     std::string reply(const std::string& chunk) {
+        source.note();
+        return framed(chunk);
+    }
+    std::string answer(const std::string& chunk) {
         std::lock_guard<std::mutex> lock(mutex);
         log.push_back(chunk);
         if (silent) return "";
@@ -2576,9 +2621,12 @@ TEST_CASE("OnStep Telescope Driver - Park while parking and FindHome while homin
         mount->parking = false;
         mount->homing = true;
     }
-    REQUIRE_NOTHROW(on_clock(*mount, *driver, [&] { driver->find_home(); }));
+    // A home already running is not started again; Slewing follows its 'h' (a handset's home has no watch), so no
+    // settle loop: that mount homes for ever.
+    REQUIRE_NOTHROW(driver->find_home());
     CHECK(mount->count(":hC#") == 0);
     CHECK(mount->count(":Q") == 0);
+    CHECK(driver->get_slewing());
 
     driver->set_connected(false);
 }
@@ -2599,6 +2647,34 @@ TEST_CASE("OnStep Telescope Driver - Park during a GOTO stops the GOTO and parks
     CHECK(mount->first(":Q#") < mount->first(":hP#"));
     CHECK(mount->count(":hP#") >= 1);
 
+    driver->set_connected(false);
+}
+
+// The mount comes to rest between two status reads of the Park body and would take a :hQ#: it would then park where it
+// stopped, and the stored park position would be lost.
+TEST_CASE("OnStep Telescope Driver - SetPark while a Park still stops the mount is refused (#3921)",
+          "[onstep][telescope][unit]") {
+    auto mount = std::make_shared<ParkHomeFake>();
+    alpacacore::test::FakeMountServer server([mount](const std::string& chunk) { return mount->reply(chunk); });
+    REQUIRE(server.ok());
+    auto driver = connect_park_home_fake(server, *mount);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(5)));
+    {
+        std::lock_guard<std::mutex> lock(mount->mutex);
+        mount->goto_active = true;
+    }
+    const auto waits_before = mount->clock.wait_count();
+    REQUIRE_NOTHROW(driver->park());
+    REQUIRE(
+        mount->clock.wait_for_wait_count(waits_before + 1, std::chrono::seconds(5)));  // the body waits for the stop
+    {
+        std::lock_guard<std::mutex> lock(mount->mutex);
+        mount->goto_active = false;
+    }
+    CHECK(alpacacore::test::error_code_of([&] { driver->set_park(); }) == alpacacore::AlpacaError::InvalidOperation);
+    CHECK(mount->count(":hQ#") == 0);
+    CHECK_NOTHROW(settle(*mount, *driver, waits_before));
+    CHECK(mount->count(":hP#") >= 1);
     driver->set_connected(false);
 }
 
@@ -3777,7 +3853,7 @@ TEST_CASE("OnStep Telescope Driver - Park refused by firmware without :GE# is re
 }
 
 TEST_CASE("OnStep Telescope Driver - FindHome and Park never restart tracking", "[onstep][telescope][unit]") {
-    alpacacore::test::FakeTaskClock clock;  // every driver timer (decision 0005); outlives the driver
+    alpacacore::test::FakeTaskClock clock;   // every driver timer (decision 0005); outlives the driver
     auto mount = onstep4_mount("NpEW180#");  // tracking, not at home or parked
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
     REQUIRE(server.ok());
@@ -3837,7 +3913,7 @@ TEST_CASE("OnStep Telescope Driver - FindHome and Park never restart tracking", 
 
 TEST_CASE("OnStep Telescope Driver - a coordinate slew restores tracking only if the mount lost it",
           "[onstep][telescope][unit]") {
-    alpacacore::test::FakeTaskClock clock;  // every driver timer (decision 0005); outlives the driver
+    alpacacore::test::FakeTaskClock clock;   // every driver timer (decision 0005); outlives the driver
     auto mount = onstep4_mount("NpEW180#");  // tracking before the slew
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
     REQUIRE(server.ok());
@@ -4135,7 +4211,7 @@ TEST_CASE("OnStep Telescope Driver - DoesRefraction follows the OnStepX coordina
 }
 
 TEST_CASE("OnStep Telescope Driver - the tracking restore never outlives its slew", "[onstep][telescope][unit]") {
-    alpacacore::test::FakeTaskClock clock;  // every driver timer (decision 0005); outlives the driver
+    alpacacore::test::FakeTaskClock clock;   // every driver timer (decision 0005); outlives the driver
     auto mount = onstep4_mount("NpEW180#");  // tracking, not slewing
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
     REQUIRE(server.ok());
@@ -4373,7 +4449,7 @@ TEST_CASE("OnStep Telescope Driver - an Alt/Az slew is refused while Tracking is
 // refuses the new slew first, so the running GOTO, park or home keeps going.
 TEST_CASE("OnStep Telescope Driver - a slew while a GOTO runs is refused and the GOTO keeps going",
           "[onstep][telescope][unit]") {
-    alpacacore::test::FakeTaskClock clock;  // the slew grace and the poll (decision 0005); outlives the driver
+    alpacacore::test::FakeTaskClock clock;   // the slew grace and the poll (decision 0005); outlives the driver
     auto mount = onstep4_mount("NpEW180#");  // tracking, not slewing
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
     REQUIRE(server.ok());
@@ -4615,7 +4691,7 @@ TEST_CASE("OnStep Telescope Driver - FindHome during a park's GOTO stops the par
 // the :GE# reason; a '0' that :GE# then calls no error is taken (as for :hP#).
 TEST_CASE("OnStep Telescope Driver - a Tracking write SetPark Unpark or Sync the mount refuses throws",
           "[onstep][telescope][unit]") {
-    alpacacore::test::FakeTaskClock clock;  // the poll (decision 0005); outlives the driver
+    alpacacore::test::FakeTaskClock clock;   // the poll (decision 0005); outlives the driver
     auto mount = onstep4_mount("NpEW180#");  // tracking, not slewing, not parked
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
     REQUIRE(server.ok());
@@ -4798,8 +4874,8 @@ TEST_CASE("OnStep Telescope Driver - Connected answers while a connect is in fli
 
 // #1762 B4: members no case called while connected. These four read no mount
 // reply when called: GuideRate serves what the connect read from :GX90# (this
-// fake answers "0", which is no answer, so the informational half-sidereal rate
-// stays; CanSetGuideRates is false), and the optics are the device config's
+// fake answers "0", which is no answer, so the rate is unknown;
+// CanSetGuideRates is false), and the optics are the device config's
 // values, so each case also checks that nothing reached the mount.
 namespace {
 std::unique_ptr<alpacacore::TelescopeDriver> connect_scripted(alpacacore::test::FakeMountServer& server) {
@@ -4814,7 +4890,7 @@ std::unique_ptr<alpacacore::TelescopeDriver> connect_scripted(alpacacore::test::
 }
 }  // namespace
 
-TEST_CASE("OnStep Telescope Driver - GuideRate reads half sidereal on both axes and cannot be written",
+TEST_CASE("OnStep Telescope Driver - an unknown GuideRate raises, and no GuideRate can be written",
           "[onstep][telescope][unit]") {
     auto mount = onstep4_mount("nNpEW180#");
     alpacacore::test::FakeMountServer server(alpacacore::test::onstep_responder(mount));
@@ -4822,13 +4898,14 @@ TEST_CASE("OnStep Telescope Driver - GuideRate reads half sidereal on both axes 
     auto driver = connect_scripted(server);
     mount->clear_log();
 
-    // OnStep guides at 0.5x sidereal by default; ASCOM GuideRate* are in deg/s.
-    const double half_sidereal = 0.5 * 15.0411 / 3600.0;
-    const auto rate = driver->get_guide_rate();
-    CHECK(std::fabs(rate.ra - half_sidereal) < 1e-12);
-    CHECK(std::fabs(rate.dec - half_sidereal) < 1e-12);
+    require_alpaca_error([&]() { (void)driver->get_guide_rate(); }, alpacacore::AlpacaError::DriverException);
     CHECK_FALSE(driver->get_can_set_guide_rates());
-    require_alpaca_error([&]() { driver->set_guide_rate({half_sidereal, half_sidereal}); },
+    // The one-axis writes too: they read no rate first, so an unknown one does not change their answer (#3921).
+    require_alpaca_error([&]() { driver->set_guide_rate({0.002, 0.002}); },
+                         alpacacore::AlpacaError::PropertyNotImplemented);
+    require_alpaca_error([&]() { driver->set_guide_rate_right_ascension(0.002); },
+                         alpacacore::AlpacaError::PropertyNotImplemented);
+    require_alpaca_error([&]() { driver->set_guide_rate_declination(0.002); },
                          alpacacore::AlpacaError::PropertyNotImplemented);
     CHECK(mount->count(":") == 0);
     driver->set_connected(false);
@@ -4905,7 +4982,7 @@ struct BoundedOnStep {
     // the case's next poll tick, Slewing read or Disconnect, which no wait in the case can bound. The case then fails
     // in 60 s, not at Mull's timeout (#3274); a passing case ends long before.
     alpacacore::test::CaseWatchdog watchdog{std::chrono::seconds(60)};
-    alpacacore::test::FakeTaskClock clock;  // outlives the driver (decision 0005)
+    alpacacore::test::FakeTaskClock clock;                              // outlives the driver (decision 0005)
     std::shared_ptr<ScriptedOnStep> mount = onstep4_mount("NpEW180#");  // tracking, not slewing
     alpacacore::test::FakeMountServer server{alpacacore::test::onstep_responder(mount)};
     // #2960: the thread of each stop-check body, in start order (the "body_start" seam), and the case's own hook.
@@ -4915,8 +4992,11 @@ struct BoundedOnStep {
     std::function<void(const char*)> case_hook;
     std::unique_ptr<alpacacore::TelescopeDriver> driver;
 
-    BoundedOnStep() {
+    // `gx93`/`gxe4`: the base slew rate replies the connect reads (empty: the default mount's, which do not read).
+    explicit BoundedOnStep(const char* gx93 = "", const char* gxe4 = "") {
         REQUIRE(server.ok());
+        mount->gx93 = gx93;
+        mount->gxe4 = gxe4;
         alpacacore::vendor::onstep::ConnectionInfo conn;
         conn.type = alpacacore::vendor::onstep::ConnectionType::Network;
         conn.host = "127.0.0.1";
@@ -5161,40 +5241,73 @@ TEST_CASE("OnStep Telescope Driver - an AbortSlew re-send that fails is logged a
     CHECK(errors.load() >= 1);
 }
 
-// A stop check that cannot start (its slot refused, or anything else thrown at its start) is logged, and the AbortSlew
-// that asked for it still returns: its stops went out.
-TEST_CASE("OnStep Telescope Driver - an AbortSlew whose stop check cannot start logs it",
+// #4146: a stop check that cannot start (its slot refused, or anything else thrown at its start) verified nothing. The
+// AbortSlew that asked for it returns, for its stops went out; Slewing raises why until the next command or a
+// reconnect, and the next Connect sends the stop first.
+TEST_CASE("OnStep Telescope Driver - an AbortSlew whose stop check cannot start leaves Slewing raising it (#4146)",
           "[onstep][telescope][unit][goto-safety]") {
     BoundedOnStep rig;
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
     rig.mount->set_status("pEW180#");
     observe_slewing(*rig.driver, *rig.mount, rig.clock);
-    std::string expected;
-    SECTION("a std::exception") {
-        rig.set_case_hook([](const char* where) {
-            if (std::string(where) == "before_start") throw std::runtime_error("no thread");
-        });
-        expected = "The AbortSlew stop check did not start: no thread";
-    }
-    SECTION("anything else") {
-        rig.set_case_hook([](const char* where) {
-            if (std::string(where) == "before_start") throw 7;
-        });
-        expected = "The AbortSlew stop check did not start: unknown exception";
-    }
-    std::atomic<int> logged{0};
-    {
-        const alpacacore::test::CaseLogSink sink(
-            alpacacore::logging::LogLevel::Warn,
-            [&logged, &expected](alpacacore::logging::LogLevel, std::string_view message) {
-                if (message == expected) logged.fetch_add(1);
-            });
-        REQUIRE_NOTHROW(rig.driver->abort_slew());
-    }
-    rig.set_case_hook({});
-    CHECK(logged.load() == 1);
+    const bool standard = GENERATE(true, false);
+    rig.set_case_hook([standard](const char* where) {
+        if (std::string(where) != "before_start") return;
+        if (standard) throw std::runtime_error("no thread");
+        throw 7;
+    });
+    REQUIRE_NOTHROW(rig.driver->abort_slew());
+    const std::string expected = std::string("The stop is not verified, the stop check did not start: ") +
+                                 (standard ? "no thread" : "unknown exception");
+    const auto slewing_error = [&] {
+        std::string message;
+        CHECK(alpacacore::test::error_code_of([&] { (void)rig.driver->get_slewing(); }, &message) ==
+              alpacacore::AlpacaError::DriverException);
+        return message;
+    };
+    CHECK(slewing_error() == expected);
+    rig.poll_after(std::chrono::seconds(1));
+    CHECK(slewing_error() == expected);
     CHECK(rig.mount->count(":Q#") == 1);
     CHECK(rig.checks_started() == 0);
+    SECTION("the next Connect sends the stop") {
+        rig.driver->set_connected(false);
+        rig.set_case_hook({});
+        REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, std::chrono::seconds(5)));
+        CHECK(rig.mount->count(":Q#") == 2);
+    }
+    SECTION("the next AbortSlew clears it") {
+        rig.set_case_hook({});
+        rig.mount->set_status("NpEW180#");
+        REQUIRE_NOTHROW(rig.driver->abort_slew());
+        CHECK(alpacacore::test::error_code_of([&] { (void)rig.driver->get_slewing(); }) == 0);
+    }
+}
+
+// #4146: a Disconnect ends the check of an older stop, so a check that then cannot start reports nothing.
+// Falsified by: onstep_telescope_driver.cpp fail_abort_verify_start() without the `!connected_` test (Mull, #4190).
+TEST_CASE("OnStep Telescope Driver - a stop check that cannot start after a Disconnect reports nothing (#4190)",
+          "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+    rig.mount->set_status("pEW180#");
+    observe_slewing(*rig.driver, *rig.mount, rig.clock);
+    bool disconnected = false;
+    rig.set_case_hook([&](const char* where) {
+        if (std::string(where) != "before_start") return;
+        rig.driver->set_connected(false);
+        disconnected = true;
+        throw std::runtime_error("no thread");
+    });
+    std::atomic<int> errors{0};
+    const alpacacore::test::CaseLogSink sink(
+        alpacacore::logging::LogLevel::Warn, [&errors](alpacacore::logging::LogLevel, std::string_view message) {
+            if (message.find("the stop check did not start") != std::string_view::npos) errors.fetch_add(1);
+        });
+    REQUIRE_NOTHROW(rig.driver->abort_slew());
+    REQUIRE(disconnected);
+    CHECK_FALSE(rig.driver->get_connected());
+    CHECK(errors.load() == 0);
 }
 
 // #2698: AbortSlew runs util::run_verified_stop(): a :GU# that reads "no motion" while the position still moves is not
@@ -5221,6 +5334,129 @@ TEST_CASE("OnStep Telescope Driver - an AbortSlew whose status reads stopped whi
         message = ex.what();
     }
     CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+}
+
+// A slow mount's AbortSlew: the stop check's budget is the slowest stop at the base slew rate read at connect plus 2 s
+// (OnStepX brakes over SLEW_ACCELERATION_DIST, 5 degrees by default, at every slew-speed preset down to 0.5x: 2 x 5 /
+// (0.5 x 1.5) = 13.3 s at 1.5 deg/s, so the budget is 15.33 s). The stops stay at 0, 1 and 2 s and the check watches
+// on. A mount that reads moving until 14 s after the stop is verified after those three stops, where the fixed 3 s
+// failed it with "still reports motion after 3 stops"; one that never stops fails at 15.33 s. A 0.00025 deg/s base
+// would ask hours: the budget stops at 25 s; a 200 deg/s base asks 2.1 s, and the 3 s floor applies. Falsified by:
+// seed_motion_bounds_locked() not setting stop_budget_ms_, or run_abort_verify() not passing stop_budget() (the 1.5
+// deg/s sections fail at 3 s), or the
+// + kStopSpare dropped (the first section fails at 13.3 s), or the std::min(..., kStopBudgetCap) dropped (the third
+// section is not yet failed at 25.25 s), or the std::max(..., util::kStopVerifyBudget) dropped (the 200 deg/s section
+// fails at 2.1 s), or the budget not reset on a relink (the last section is not yet failed at 3.25 s).
+TEST_CASE("OnStep Telescope Driver - an AbortSlew's stop check waits for a slow mount, up to 25 s",
+          "[onstep][telescope][unit][goto-safety]") {
+    SECTION("1.5 deg/s: moving until 14 s after the stop is verified") {
+        BoundedOnStep rig("166.667", "4000");
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+        rig.mount->set_status("pEW180#");
+        observe_slewing(*rig.driver, *rig.mount, rig.clock);
+        REQUIRE(rig.start_and_wait_parked([&] { rig.driver->abort_slew(); }));
+        for (int step = 1; step <= 60; ++step) {
+            if (step == 57) rig.mount->set_status("NpEW180#");  // the axis stops 14 s after the first stop
+            rig.poll_after(std::chrono::milliseconds(250));
+            if (step == 3) CHECK(rig.mount->count(":Q#") == 1);   // 0.75 s: only the first stop
+            if (step == 5) CHECK(rig.mount->count(":Q#") == 2);   // 1.25 s: resent at 1 s
+            if (step == 9) CHECK(rig.mount->count(":Q#") == 3);   // 2.25 s: resent at 2 s
+            if (step == 40) CHECK(rig.mount->count(":Q#") == 3);  // 10 s: no stop after the third
+        }
+        CHECK(rig.mount->count(":Q#") == 3);  // the first stop and the resends at 1 s and 2 s, none after
+        CHECK_NOTHROW((void)rig.driver->get_slewing());
+    }
+    SECTION("1.5 deg/s: a mount that never stops fails at 15.33 s (seen at 15.75 s), not before") {
+        BoundedOnStep rig("166.667", "4000");
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+        rig.mount->set_status("pEW180#");
+        observe_slewing(*rig.driver, *rig.mount, rig.clock);
+        REQUIRE(rig.start_and_wait_parked([&] { rig.driver->abort_slew(); }));
+        for (int step = 1; step <= 61; ++step) {  // 15.25 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        CHECK_NOTHROW((void)rig.driver->get_slewing());
+        for (int step = 1; step <= 2; ++step) {  // 15.75 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        std::string message;
+        try {
+            (void)rig.driver->get_slewing();
+        } catch (const alpacacore::AlpacaException& ex) {
+            message = ex.what();
+        }
+        CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+        CHECK(rig.mount->count(":Q#") == 3);
+    }
+    SECTION("0.00025 deg/s: a mount that never stops fails at 25 s, not before") {
+        BoundedOnStep rig("1000000.000", "4000");
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+        rig.mount->set_status("pEW180#");
+        observe_slewing(*rig.driver, *rig.mount, rig.clock);
+        REQUIRE(rig.start_and_wait_parked([&] { rig.driver->abort_slew(); }));
+        for (int step = 1; step <= 99; ++step) {  // 24.75 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        CHECK_NOTHROW((void)rig.driver->get_slewing());
+        for (int step = 1; step <= 2; ++step) {  // 25.25 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        std::string message;
+        try {
+            (void)rig.driver->get_slewing();
+        } catch (const alpacacore::AlpacaException& ex) {
+            message = ex.what();
+        }
+        CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+        CHECK(rig.mount->count(":Q#") == 3);
+    }
+    SECTION("200 deg/s: the raw budget is 2.1 s, and a mount that never stops still gets the 3 s floor") {
+        BoundedOnStep rig("1.250", "4000");
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+        rig.mount->set_status("pEW180#");
+        observe_slewing(*rig.driver, *rig.mount, rig.clock);
+        REQUIRE(rig.start_and_wait_parked([&] { rig.driver->abort_slew(); }));
+        for (int step = 1; step <= 11; ++step) {  // 2.75 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        CHECK_NOTHROW((void)rig.driver->get_slewing());
+        for (int step = 1; step <= 2; ++step) {  // 3.25 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        std::string message;
+        try {
+            (void)rig.driver->get_slewing();
+        } catch (const alpacacore::AlpacaException& ex) {
+            message = ex.what();
+        }
+        CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+    }
+    SECTION("a relink to a mount whose rate no longer reads goes back to the 3 s check") {
+        BoundedOnStep rig("166.667", "4000");  // 1.5 deg/s: 15.33 s
+        rig.mount->gx93 = "";
+        rig.mount->gxe4 = "";
+        rig.driver->set_connected(false);
+        rig.driver->set_connected(true);
+        REQUIRE(alpacacore::test::settle_connected(*rig.driver, true, std::chrono::seconds(5)));
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+        rig.mount->set_status("pEW180#");
+        observe_slewing(*rig.driver, *rig.mount, rig.clock);
+        REQUIRE(rig.start_and_wait_parked([&] { rig.driver->abort_slew(); }));
+        for (int step = 1; step <= 11; ++step) {  // 2.75 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        CHECK_NOTHROW((void)rig.driver->get_slewing());
+        for (int step = 1; step <= 2; ++step) {  // 3.25 s
+            rig.poll_after(std::chrono::milliseconds(250));
+        }
+        std::string message;
+        try {
+            (void)rig.driver->get_slewing();
+        } catch (const alpacacore::AlpacaException& ex) {
+            message = ex.what();
+        }
+        CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+    }
 }
 
 // #2698 review: a second AbortSlew lands while the first stop check waits to read. Its own check must run: the first
@@ -5284,6 +5520,54 @@ TEST_CASE("OnStep Telescope Driver - a GOTO started in the stop check's start ga
     CHECK_NOTHROW((void)rig.driver->get_slewing());
 }
 
+// #4057: the status poll stops a GOTO past its bound and starts that stop's check. A client's AbortSlew lands after the
+// poll took its request and before the check's body starts. The poll's older check must not replace AbortSlew's: only
+// the newer one sends AbortSlew's stops again to a mount that ignored them, and reports that the mount still moves.
+TEST_CASE("OnStep Telescope Driver - an AbortSlew in the start gap of the status poll's stop check keeps its own check",
+          "[onstep][telescope][unit][goto-safety][issue4057]") {
+    BoundedOnStep rig;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(12.0, 45.0));
+    rig.mount->set_status("pEW180#");  // the GOTO never ends, and the mount ignores every stop
+    observe_slewing(*rig.driver, *rig.mount, rig.clock);
+
+    std::atomic<bool> fired{false};
+    std::atomic<bool> abort_sent{false};
+    std::atomic<bool> abort_returned{false};
+    std::atomic<int> abort_code{-1};
+    std::jthread client;  // after the rig: joined before the driver goes
+    rig.set_case_hook([&](const char* where) {
+        if (std::string(where) != "before_start" || fired.exchange(true)) return;
+        client = std::jthread([&] {
+            abort_code = alpacacore::test::worker_code_of([&] { rig.driver->abort_slew(); });
+            abort_returned = true;
+        });
+        abort_sent =
+            alpacacore::test::wait_until([&] { return rig.mount->count(":Q#") == 2; }, std::chrono::seconds(5));
+        // Returns once AbortSlew has started its check, when nothing orders the starts; a correct driver holds that
+        // start until this hook is done, so the wait then runs out.
+        static_cast<void>(alpacacore::test::wait_until([&] { return abort_returned.load(); }, std::chrono::seconds(2)));
+    });
+    rig.poll_after(std::chrono::seconds(120));  // past the bound: the poll sends its stop and starts the check
+    REQUIRE(fired.load());
+    REQUIRE(abort_sent.load());  // AbortSlew's stops went out inside the gap
+    REQUIRE(alpacacore::test::wait_until([&] { return abort_returned.load(); }, std::chrono::seconds(5)));
+    CHECK(abort_code == 0);
+    // The two bodies can reach their first wait in either order, and a replaced one ends without another wait. So this
+    // waits until each body that lives is parked, not for one of them by its place.
+    REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));
+    rig.run_stop_check();
+    rig.set_case_hook({});
+
+    CHECK(rig.mount->count(":Q#") == 4);  // the bound's stop, AbortSlew's, then its check's two resends
+    std::string message;
+    try {
+        (void)rig.driver->get_slewing();
+    } catch (const alpacacore::AlpacaException& ex) {
+        message = ex.what();
+    }
+    CHECK(message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos);
+}
+
 TEST_CASE("OnStep Telescope Driver - a MoveAxis past its cap is stopped and Slewing raises",
           "[onstep][telescope][unit][goto-safety]") {
     MoveAxisFake fake(true);
@@ -5339,6 +5623,45 @@ TEST_CASE("OnStep Telescope Driver - a configured 20 s cap stops a MoveAxis at 2
         message = e.what();
     }
     CHECK(message.find("MoveAxis on axis 0 ran 20 s, the longest allowed") != std::string::npos);
+    driver->set_connected(false);
+}
+
+// A mount that brakes slowly: OnStepX brakes over SLEW_ACCELERATION_DIST (5 degrees by default) at every slew-speed
+// preset down to 0.5x, 13.3 s at 1.5 deg/s. The verified stop's budget is that plus 2 s, 15.33 s, so the cap's stop of
+// a MoveAxis whose axis still brakes 13 s after it is verified, not failed (a DIY OnStepX controller logged "the stop
+// failed" at 3 s). Falsified by: seed_motion_bounds_locked() not setting stop_budget_ms_ (the stop fails at 3 s: "the
+// stop failed" in the kept text), or start_move_axis_cap() not setting body.stop_budget (the same), or the + kStopSpare
+// dropped (the stop fails at 13.3 s).
+TEST_CASE("OnStep Telescope Driver - a MoveAxis cap's stop of a slowly braking axis is verified within the budget",
+          "[onstep][telescope][unit][goto-safety][motion-limits]") {
+    MoveAxisFake fake(true);
+    REQUIRE(fake.server.ok());
+    fake.slow_base->store(true);
+    auto driver = fake.connect();
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(5)));
+    driver->set_move_axis_time_limit(std::chrono::seconds(20));
+    fake.guide_active->store(true);
+    fake.start_move(*driver, 0, 1.0);
+    fake.advance(std::chrono::seconds(7));
+    fake.advance(std::chrono::seconds(7));
+    fake.advance(std::chrono::seconds(7));  // past 20 s: the cap's stop went out
+    CHECK(fake.count(":Qe#") >= 1);
+    for (int i = 0; i < 52; ++i) {  // the axis keeps braking until 13 s after the stop
+        fake.advance(std::chrono::milliseconds(250));
+    }
+    CHECK(fake.count(":Qe#") == 3);  // 0, 1 and 2 s after the cap, none while the axis keeps braking
+    fake.guide_active->store(false);
+    for (int i = 0; i < 20; ++i) {
+        fake.advance(std::chrono::milliseconds(250));
+    }
+    std::string message;
+    try {
+        (void)driver->get_slewing();
+    } catch (const alpacacore::AlpacaException& e) {
+        message = e.what();
+    }
+    CHECK(message.find("MoveAxis on axis 0 ran 20 s, the longest allowed; the driver stopped it") != std::string::npos);
+    CHECK(message.find("the stop failed") == std::string::npos);
     driver->set_connected(false);
 }
 
@@ -5683,6 +6006,298 @@ TEST_CASE("OnStep Telescope Driver - an async GOTO that ends far from its target
     require_alpaca_error([&] { (void)rig.driver->get_slewing(); }, alpacacore::AlpacaError::DriverException);
 }
 
+namespace {
+// Fails the write of each stop command that starts with `prefix` while `on`, with the link left up (a send timeout),
+// and counts them.
+struct OnStepStopFault {
+    std::atomic<bool> on{false};
+    std::atomic<int> failed{0};
+    explicit OnStepStopFault(const std::string& prefix = ":Q") {
+        alpacacore::vendor::onstep::detail::set_send_fault_for_testing([this, prefix](const std::string& command) {
+            if (!on.load() || command.rfind(prefix, 0) != 0) return 0;
+            ++failed;
+            return EHOSTUNREACH;
+        });
+    }
+    ~OnStepStopFault() { alpacacore::vendor::onstep::detail::set_send_fault_for_testing({}); }
+    OnStepStopFault(const OnStepStopFault&) = delete;
+    OnStepStopFault& operator=(const OnStepStopFault&) = delete;
+};
+}  // namespace
+
+// #3905: the mount reads still here (no GOTO, one position), which proves nothing while no stop went out: a slow motion
+// reads the same. The stop check sends the stops again, and Slewing does not say that the driver stopped the mount.
+TEST_CASE("OnStep Telescope Driver - a GOTO stop that could not be sent is sent again although the mount reads still",
+          "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    OnStepStopFault fault;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(2.0, 20.0));
+    rig.mount->set_status("pEW180#");  // the GOTO runs
+    observe_slewing(*rig.driver, *rig.mount, rig.clock);
+    rig.mount->set_status("NpEW180#");  // it ended, still at 12h +45: a far miss
+    fault.on = true;
+    REQUIRE(rig.start_and_wait_parked([&] { rig.poll_after(std::chrono::seconds(1)); }));
+    CHECK(fault.failed.load() == 5);  // :Q# and the four axis stops
+    const bool recovers = GENERATE(true, false);
+    INFO((recovers ? "the next stops go out" : "no stop goes out"));
+    fault.on = !recovers;
+    rig.run_stop_check();
+    CHECK(rig.mount->count(":Q#") == (recovers ? 1 : 0));
+    CHECK(fault.failed.load() == (recovers ? 5 : 15));
+    std::string message;
+    CHECK(alpacacore::test::error_code_of([&] { (void)rig.driver->get_slewing(); }, &message) ==
+          alpacacore::AlpacaError::DriverException);
+    CHECK(message.find("arcsec from its target; stopping it failed: ") != std::string::npos);
+    CHECK((message.find(alpacacore::util::kStopNotVerifiedText) == std::string::npos) == recovers);
+}
+
+// #3905: the same for the stops a reconnect owes the motion that a lost link left running (#3348).
+TEST_CASE("OnStep Telescope Driver - a relink stop that could not be sent is sent again although the mount reads still",
+          "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    OnStepStopFault fault;
+    REQUIRE(rig.server.drop_connections());
+    REQUIRE(alpacacore::test::wait_until([&] { return !rig.driver->get_connected(); }));
+    fault.on = true;
+    REQUIRE(rig.start_and_wait_parked([&] { rig.driver->set_connected(true); }));
+    REQUIRE(rig.driver->get_connected());
+    CHECK(fault.failed.load() == 5);
+    CHECK(rig.mount->count(":Q#") == 0);
+    fault.on = false;
+    rig.run_stop_check();
+    CHECK(rig.mount->count(":Q#") == 1);
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// #4029: neither do the polls that read the mount as still end the record of stops that never went out.
+TEST_CASE("OnStep Telescope Driver - stops that could not be sent are sent by the next Connect (#4029)",
+          "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    OnStepStopFault fault;
+    rig.mount->set_status("pEW180#");  // another client's GOTO
+    rig.poll_after(std::chrono::seconds(1));
+    fault.on = true;
+    require_alpaca_error([&] { rig.driver->abort_slew(); }, alpacacore::AlpacaError::DriverException);
+    rig.mount->set_status("NpEW180#");
+    for (int n = 0; n < 4; ++n) rig.poll_after(std::chrono::seconds(1));
+    rig.driver->set_connected(false);
+    fault.on = false;
+    REQUIRE(rig.mount->count(":Q#") == 0);
+    rig.driver->set_connected(true);
+    CHECK(rig.mount->count(":Q#") == 1);
+}
+
+// #4029: a motion command ends the check of the stop before it. When its send fails, the stop is still owed.
+TEST_CASE(
+    "OnStep Telescope Driver - a GOTO that fails after a lost AbortSlew leaves the stop to the next Connect (#4029)",
+    "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    {
+        OnStepStopFault fault;
+        rig.mount->set_status("pEW180#");  // another client's GOTO
+        rig.poll_after(std::chrono::seconds(1));
+        fault.on = true;
+        require_alpaca_error([&] { rig.driver->abort_slew(); }, alpacacore::AlpacaError::DriverException);
+        rig.mount->set_status("NpEW180#");
+    }
+    rig.mount->overlong_goto = true;
+    REQUIRE_THROWS_AS(rig.driver->slew_to_coordinates_async(12.0, 45.0), alpacacore::AlpacaException);
+    REQUIRE(rig.mount->count(":MS#") == 1);
+    rig.driver->set_connected(false);
+    REQUIRE(rig.mount->count(":Q#") == 0);
+    rig.driver->set_connected(true);
+    CHECK(rig.mount->count(":Q#") == 1);
+}
+
+// #3904, #4029: the Disconnect stops a MoveAxis with the axis stops, and a :Q# is owed for those that do not go out.
+TEST_CASE(
+    "OnStep Telescope Driver - a MoveAxis whose stops the Disconnect could not send is stopped by the next Connect",
+    "[onstep][telescope][unit][goto-safety]") {
+    BoundedOnStep rig;
+    OnStepStopFault fault;
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 1.0));
+    fault.on = true;
+    rig.driver->set_connected(false);
+    fault.on = false;
+    REQUIRE(fault.failed.load() > 0);
+    REQUIRE(rig.mount->count(":Q#") == 0);
+    rig.driver->set_connected(true);
+    CHECK(rig.mount->count(":Q#") == 1);
+}
+
+// #1289 item 5, #4029: the next Connect repeats a stop that no check verified, but only the stop of a Park ends a Park.
+TEST_CASE("OnStep Telescope Driver - a stop owed for another motion leaves a Park running (#4029)",
+          "[onstep][telescope][unit][goto-safety]") {
+    enum class Stopped : std::uint8_t {
+        Jog,             // by the Disconnect
+        Goto,            // by an AbortSlew
+        GotoBeforePark,  // by the client's own Park, whose reply is lost with the link
+        VerifiedPark,    // the check verified the stop, and the link is lost after that
+        GotoAfterPark,   // the check verified the stop of a Park, and a later AbortSlew stops a GOTO
+        Park,
+        ParkTwice,  // two AbortSlews, and nothing has read the mount between them
+        ForeignPark
+    };
+    const auto stopped = GENERATE(Stopped::Jog, Stopped::Goto, Stopped::GotoBeforePark, Stopped::VerifiedPark,
+                                  Stopped::GotoAfterPark, Stopped::Park, Stopped::ParkTwice, Stopped::ForeignPark);
+    CAPTURE(stopped);
+    const bool repeats = stopped == Stopped::Park || stopped == Stopped::ParkTwice || stopped == Stopped::ForeignPark;
+    BoundedOnStep rig;
+    auto& driver = *rig.driver;
+    if (stopped == Stopped::Jog) {
+        OnStepStopFault fault;
+        REQUIRE_NOTHROW(driver.move_axis(0, 1.0));
+        fault.on = true;
+        driver.set_connected(false);
+    } else {
+        if (stopped == Stopped::Goto || stopped == Stopped::GotoBeforePark || stopped == Stopped::ForeignPark) {
+            rig.mount->set_status(stopped == Stopped::ForeignPark ? "nIEW180#" : "pEW180#");
+            rig.poll_after(std::chrono::seconds(1));
+        } else {
+            REQUIRE_NOTHROW(driver.park());
+        }
+        if (stopped == Stopped::GotoBeforePark) {
+            rig.server.hang_up_on(":hP");
+            (void)alpacacore::test::error_code_of([&] { driver.park(); });
+        } else if (stopped == Stopped::VerifiedPark || stopped == Stopped::GotoAfterPark) {
+            REQUIRE(rig.start_and_wait_parked([&] { driver.abort_slew(); }));
+            rig.run_stop_check();
+            REQUIRE_FALSE(driver.get_slewing());
+            if (stopped == Stopped::GotoAfterPark) {
+                rig.mount->set_status("pEW180#");
+                rig.poll_after(std::chrono::seconds(1));
+                REQUIRE_NOTHROW(driver.abort_slew());
+            } else {
+                REQUIRE(rig.server.drop_connections());
+                REQUIRE(alpacacore::test::wait_until([&] { return !driver.get_connected(); }));
+            }
+        } else {
+            REQUIRE_NOTHROW(driver.abort_slew());
+            if (stopped == Stopped::ParkTwice) REQUIRE_NOTHROW(driver.abort_slew());
+        }
+        driver.set_connected(false);
+    }
+    rig.mount->set_status("nIEW180#");  // parking: the client's own Park, or another client's
+    const auto stops = rig.mount->count(":Q#");
+    driver.set_connected(true);
+    CHECK(rig.mount->count(":Q#") == stops + (repeats ? 1 : 0));
+    if (repeats) return;
+    driver.set_connected(false);
+    rig.mount->set_status("nEW180#");  // a GOTO of another client
+    driver.set_connected(true);
+    CHECK(rig.mount->count(":Q#") == stops);  // the stop is not owed any more
+}
+
+// #4029: the client starts a MoveAxis and aborts it while the check of the stop before is about to note its verdict.
+TEST_CASE("OnStep Telescope Driver - a verified stop leaves the stop of a newer AbortSlew owed (#4029)",
+          "[onstep][telescope][unit][goto-safety]") {
+    OnStepStopFault fault(":Q#");
+    BoundedOnStep rig;
+    auto& driver = *rig.driver;
+    rig.mount->set_status("pEW180#");  // a GOTO
+    rig.poll_after(std::chrono::seconds(1));
+    std::atomic<bool> aborted{false};
+    rig.set_case_hook([&](const char* where) {
+        if (std::string(where) != "verified" || aborted.load()) return;
+        const int moved = alpacacore::test::error_code_of([&] { driver.move_axis(0, 1.0); });
+        fault.on = true;
+        aborted = moved == 0 && alpacacore::test::error_code_of([&] { driver.abort_slew(); }) != 0;
+    });
+    REQUIRE(rig.start_and_wait_parked([&] { driver.abort_slew(); }));
+    rig.mount->set_status("NpEW180#");
+    rig.run_stop_check();
+    REQUIRE(aborted.load());
+    driver.set_connected(false);
+    rig.set_case_hook({});
+    fault.on = false;
+    REQUIRE(rig.mount->count(":Q#") == 1);
+    driver.set_connected(true);
+    CHECK(rig.mount->count(":Q#") == 2);
+}
+
+// #1289 item 5, #4029: the stop of the client's Park was verified, so a stop owed later is not for a Park.
+TEST_CASE("OnStep Telescope Driver - a verified AbortSlew of a Park lets the Park of another client run (#4029)",
+          "[onstep][telescope][unit][goto-safety]") {
+    enum class Later : std::uint8_t { JogStopFails, GotoUnanswered, RelinkStop };
+    const auto later = GENERATE(Later::JogStopFails, Later::GotoUnanswered, Later::RelinkStop);
+    CAPTURE(later);
+    BoundedOnStep rig;
+    auto& driver = *rig.driver;
+    REQUIRE_NOTHROW(driver.park());
+    REQUIRE(rig.start_and_wait_parked([&] { driver.abort_slew(); }));
+    rig.run_stop_check();
+    REQUIRE_FALSE(driver.get_slewing());
+    rig.mount->set_status("NpEW180#");
+    driver.set_connected(false);
+    driver.set_connected(true);
+    REQUIRE(rig.mount->count(":Q#") == 1);  // that stop is not owed
+
+    OnStepStopFault fault;
+    if (later == Later::JogStopFails) {
+        REQUIRE_NOTHROW(driver.move_axis(0, 1.0));
+        fault.on = true;
+    } else if (later == Later::GotoUnanswered) {
+        rig.mount->set_on_command([&rig](const std::string& received) {
+            if (received.rfind(":MS", 0) == 0) rig.mount->mute = true;
+        });
+        REQUIRE_THROWS_AS(driver.slew_to_coordinates_async(2.0, 20.0), alpacacore::AlpacaException);
+        REQUIRE(rig.mount->count(":Q#") == 2);  // the driver's own stop
+    } else {
+        rig.mount->set_status("pEW180#");  // a GOTO
+        rig.poll_after(std::chrono::seconds(1));
+        REQUIRE(rig.server.drop_connections());
+        REQUIRE(alpacacore::test::wait_until([&] { return !driver.get_connected(); }));
+        driver.set_connected(true);
+        REQUIRE(rig.mount->count(":Q#") == 2);  // not verified: the clock stands
+    }
+    driver.set_connected(false);
+    fault.on = false;
+    rig.mount->mute = false;
+    rig.mount->set_on_command({});
+    rig.mount->set_status("nIEW180#");  // the Park of another client
+    const auto stops = rig.mount->count(":Q#");
+    driver.set_connected(true);
+    CHECK(rig.mount->count(":Q#") == stops);
+}
+
+// #4029: the mount took the Park or FindHome and gave no answer to it. The stop of the Park before is not for that one.
+TEST_CASE(
+    "OnStep Telescope Driver - a Park or FindHome with no answer gets no older stop from the next Connect (#4029)",
+    "[onstep][telescope][unit][goto-safety]") {
+    const bool home = GENERATE(false, true);
+    enum class After : std::uint8_t { Silent, TooLong, LinkLost, Refused };
+    const auto after = GENERATE(After::Silent, After::TooLong, After::LinkLost, After::Refused);
+    if (home && after == After::LinkLost) return;  // a lost link stops a FindHome in any case
+    if (home && after == After::TooLong) return;   // nothing reads a reply of :hC#
+    CAPTURE(home, after);
+    BoundedOnStep rig;
+    auto& driver = *rig.driver;
+    REQUIRE_NOTHROW(driver.park());
+    REQUIRE_NOTHROW(driver.abort_slew());
+    REQUIRE(rig.mount->count(":Q#") == 1);
+    const std::string command = home ? ":hC" : ":hP";
+    if (after == After::Silent) {
+        rig.mount->set_on_command([&rig, command](const std::string& received) {
+            if (received.rfind(command, 0) == 0) rig.mount->mute = true;
+        });
+    } else if (after == After::LinkLost) {
+        rig.server.hang_up_on(command);
+    } else if (after == After::TooLong) {
+        rig.mount->script(command, std::string(2000, 'x'));
+    } else {
+        const std::lock_guard<std::mutex> lock(rig.mount->mutex);
+        rig.mount->scripted[command] = {home ? "" : "0", "11#"};
+    }
+    REQUIRE(alpacacore::test::error_code_of([&] { home ? driver.find_home() : driver.park(); }) != 0);
+    driver.set_connected(false);
+    rig.mount->mute = false;
+    rig.mount->set_on_command({});
+    rig.mount->set_status(home ? "NhEW180#" : "nIEW180#");
+    const auto stops = rig.mount->count(":Q#");
+    driver.set_connected(true);
+    CHECK(rig.mount->count(":Q#") == stops + (after == After::Refused ? 1 : 0));
+}
+
 TEST_CASE("OnStep Telescope Driver - a synchronous GOTO that ends far from its target fails",
           "[onstep][telescope][unit][goto-safety]") {
     std::atomic<int> goto_reads_left{0};  // before the rig: its hook runs until the rig's teardown ends
@@ -5833,8 +6448,12 @@ TEST_CASE("OnStep Telescope Driver - an AbortSlew during a home search is checke
     }
 }
 
-// OnStep's FindHome is :hC#, a slew to the stored home; the driver cannot see optional OnStepX home sensors.
-TEST_CASE("OnStep Telescope Driver - findhomeissensorsearch is false", "[onstep][telescope][unit][findhome-sensor]") {
+// OnStep's FindHome is :hC#. The driver cannot read whether OnStepX was built with home switches, so until a status
+// shows a switch home it reports a slew to the stored home (the cases that see one are in
+// test_onstep_telescope_park_home_watch.cpp). Falsified by: onstep_telescope_driver.cpp action() answering
+// `sensor_search` true (the action reads a sensor search before any home).
+TEST_CASE("OnStep Telescope Driver - findhomeissensorsearch is false before a switch home is seen",
+          "[onstep][telescope][unit][findhome-sensor]") {
     auto mount = std::make_shared<ParkHomeFake>();
     alpacacore::test::FakeMountServer server([mount](const std::string& chunk) { return mount->reply(chunk); });
     REQUIRE(server.ok());
@@ -6191,7 +6810,9 @@ TEST_CASE("OnStep Telescope Driver - a Park whose body cannot start fails and gi
             throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
         });
     CHECK(alpacacore::test::error_code_of([&] { driver->park(); }) != 0);
-    CHECK_FALSE(driver->get_slewing());
+    // True until a status read after the stops of the MoveAxis shows the mount at rest (#4029).
+    CHECK(driver->get_slewing());
+    CHECK(alpacacore::test::step_until(mount->clock, [&] { return !driver->get_slewing(); }));
     CHECK(mount->count(":hP#") == 0);
     driver->set_connected(false);
 }

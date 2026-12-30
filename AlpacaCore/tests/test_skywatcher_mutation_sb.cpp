@@ -145,6 +145,7 @@ TEST_CASE("Sky-Watcher telescope - each spawn seam runs the bodies its slot star
         WatchedBody dec;
         sw::seams_for_testing(*rig.driver).pulse_ra_spawn.set(ra.spawn());
         sw::seams_for_testing(*rig.driver).pulse_dec_spawn.set(dec.spawn());
+        call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
         rig.driver->pulse_guide(kEast, 5000);
         rig.driver->pulse_guide(kNorth, 5000);
         CHECK(ra.started->load() == 1);
@@ -284,9 +285,11 @@ TEST_CASE("Sky-Watcher telescope - a disconnect cancels every slot body before i
         park_away(rig);
     } else if (slot == "ra pulse") {
         sw::seams_for_testing(*rig.driver).pulse_ra_spawn.set(body.spawn(1s));
+        call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
         rig.driver->pulse_guide(kEast, 60000);
     } else if (slot == "dec pulse") {
         sw::seams_for_testing(*rig.driver).pulse_dec_spawn.set(body.spawn(1s));
+        call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
         rig.driver->pulse_guide(kNorth, 60000);
     } else if (slot == "ra stop" || slot == "dec stop") {
         const int axis = slot == "ra stop" ? 0 : 1;
@@ -360,6 +363,7 @@ TEST_CASE("Sky-Watcher telescope - AbortSlew cancels both pulse bodies before it
         });
     });
     sw::seams_for_testing(*rig.driver).pulse_dec_spawn.set(dec.spawn(1s));
+    call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
     rig.driver->pulse_guide(kEast, 60000);
     rig.driver->pulse_guide(kNorth, 60000);
     REQUIRE_FALSE(ra_returned->load());
@@ -465,6 +469,7 @@ TEST_CASE("Sky-Watcher telescope - a jog ends the MoveAxis stop body still polli
 TEST_CASE("Sky-Watcher telescope - a Park that supersedes a pulse clears the pulse's hold window",
           "[skywatcher][mutation]") {
     Rig rig;
+    call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
     rig.driver->pulse_guide(kEast, 60000);
     REQUIRE(sw::pulse_hold_active_for_testing(*rig.driver, 1));
     park_away(rig);
@@ -574,9 +579,11 @@ TEST_CASE("Sky-Watcher telescope - a goto settles a Tracking=false stop that a l
     call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
     REQUIRE(rig.mount.axis_running(1));
     sw::set_status_poll_paused_for_testing(*rig.driver, true);
-    rig.mount.fail_status_replies(1, 1);
+    // Every read fails, not one: a read whose reply came after the wrapper's timeout is sent again.
+    rig.mount.fail_status_replies(1, 1000000);
     // The stop goes out, its stop-wait's status read fails: Tracking keeps reading true until a poll sees RA stopped.
     CHECK_THROWS(call_stepping(rig.clock, [&] { rig.driver->set_tracking(false); }));
+    rig.mount.fail_status_replies(1, 0);
     sw::set_status_poll_paused_for_testing(*rig.driver, false);
     REQUIRE_FALSE(rig.mount.axis_running(1));
     alpacacore::test::advance_polling(rig.clock, 600ms);  // a poll after the stop
@@ -660,8 +667,9 @@ TEST_CASE("Sky-Watcher telescope - an RA rate 1 % above the floor is duty-cycled
     call_stepping(rig.clock, [&] {
         rig.driver->set_right_ascension_rate((kSiderealDegPerSec - effective) / kRaRateSecondsToDegPerSec);
     });
-    CHECK(alpacacore::test::advance_verify_until(
-        rig.clock, [&] { return rig.mount.step_period(1) >= kFloorPeriodAtLeast; }, 2s));
+    // step_until() also waits for the duty body the write started to reach the clock.
+    CHECK(alpacacore::test::step_until(rig.clock, [&] { return rig.mount.step_period(1) >= kFloorPeriodAtLeast; },
+                                       {.limit = 2s}));
 }
 
 TEST_CASE("Sky-Watcher telescope - a Dec rate 1 % above the floor is duty-cycled, inside the floor's pad",
@@ -669,8 +677,9 @@ TEST_CASE("Sky-Watcher telescope - a Dec rate 1 % above the floor is duty-cycled
     Rig rig;
     call_stepping(rig.clock, [&] { rig.driver->set_tracking(true); });
     call_stepping(rig.clock, [&] { rig.driver->set_declination_rate(1.01 * kFloorDegPerSec * 3600.0); });
-    CHECK(alpacacore::test::advance_verify_until(
-        rig.clock, [&] { return rig.mount.step_period(2) >= kFloorPeriodAtLeast; }, 2s));
+    // step_until() also waits for the duty body the write started to reach the clock.
+    CHECK(alpacacore::test::step_until(rig.clock, [&] { return rig.mount.step_period(2) >= kFloorPeriodAtLeast; },
+                                       {.limit = 2s}));
 }
 
 // ── AutoHome command stream ───────────────────────────────────────────────────────────────────────────────────

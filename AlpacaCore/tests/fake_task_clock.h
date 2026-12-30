@@ -124,9 +124,16 @@ public:
 
     /// Off by default. On, a body util::AsyncOperation starts counts as woken until it first waits on this clock or
     /// returns, so wait_for_woken_settled() also waits for it: an advance() cannot run ahead of a body that is still
-    /// on its first exchanges, whose deadlines would then start late (the shared mount scenarios, #3555). A body that
-    /// first blocks on something other than this clock keeps wait_for_woken_settled() false until its bound.
+    /// on its first exchanges, whose deadlines would then start late (the shared mount scenarios, #3555). So does a
+    /// body whose wait another thread ends, until its next wait: a state poll held off the line is on its exchange
+    /// then, and a clock that runs past the staleness bound meanwhile loses a healthy link (#3909). A body that first
+    /// blocks on something other than this clock keeps wait_for_woken_settled() false until its bound.
     void set_track_task_starts(bool on) { track_task_starts_.store(on); }
+
+    /// Off by default. On, a thread whose wait_for() ended by a notify, not by an advance(), counts as woken too, until
+    /// its next wait here or its exit. For a driver whose poll waits on this clock for its turn at the link: without
+    /// it, a stepping test runs its mount-time budget out while the notified poll is still in its reads.
+    void set_track_notified_waits(bool on) { track_notified_waits_.store(on); }
 
     /// For a spawn seam that drops the body it is given (a held state poll): the thread runs nothing, and
     /// wait_for_quiescent() does not wait for it to reach this clock.
@@ -140,9 +147,12 @@ public:
     void task_started(std::thread::id thread) override {
         std::lock_guard<std::mutex> guard(mutex_);
         if (bodyless_.erase(thread) != 0) return;
+        task_starts_.push_back(thread);
+        count_cv_.notify_all();
         {
             std::lock_guard<std::mutex> tracked(tracker_->mutex);
             tracker_->started.insert(thread);
+            tracker_->bodies.insert(thread);
         }
         if (!track_task_starts_.load()) return;
         note_woken(thread);
@@ -151,10 +161,11 @@ public:
     void task_returned() override {
         // A body that never waited here is hooked now, so wait_for_quiescent() sees its thread until that exits.
         hook_exit();
+        std::lock_guard<std::mutex> guard(tracker_->mutex);
+        tracker_->bodies.erase(std::this_thread::get_id());
         // Untracked, a woken body settles only at its next wait or thread exit: a test's spawn hook may run more on
         // the thread after the body.
         if (!track_task_starts_.load()) return;
-        std::lock_guard<std::mutex> guard(tracker_->mutex);
         if (tracker_->woken.erase(std::this_thread::get_id()) != 0) tracker_->cv.notify_all();
     }
 
@@ -266,8 +277,12 @@ public:
             // touches the entry after this wait has returned.
             std::lock_guard<std::mutex> guard(mutex_);
             waiters_.erase(id);
+            if (track_notified_waits_.load()) note_woken(std::this_thread::get_id());
         }
-        return pred();
+        const bool met = pred();
+        // Woken by another thread, not by advance(): the body has work to do before the next step.
+        if (met && track_task_starts_.load()) note_body_woken(std::this_thread::get_id());
+        return met;
     }
 
     /// Blocks until the virtual time reaches now() + duration, on the fake's
@@ -413,6 +428,31 @@ public:
         });
     }
 
+    /// The number of util::AsyncOperation bodies started on this clock so far. A start is counted before start()
+    /// returns, so a snapshot taken before a command and wait_for_started_tasks() after it name the command's bodies.
+    std::size_t task_start_count() const {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return task_starts_.size();
+    }
+
+    /// Blocks the test thread until at least `count` bodies were started since the snapshot `since`
+    /// (task_start_count()) and each of those has a wait registered on this clock, or until `real_timeout` of real time
+    /// passes; returns whether they do. Unlike wait_count(), another thread's next wait does not count for a body that
+    /// has not run yet; unlike wait_for_quiescent(), a body started earlier may still be off the clock. A body that
+    /// returned keeps it false.
+    bool wait_for_started_tasks(std::size_t since, std::size_t count, std::chrono::milliseconds real_timeout) {
+        std::unique_lock<std::mutex> guard(mutex_);
+        return count_cv_.wait_for(guard, real_timeout, [this, since, count] {
+            if (task_starts_.size() < since + count) return false;
+            return std::all_of(task_starts_.begin() + static_cast<std::ptrdiff_t>(since), task_starts_.end(),
+                               [this](std::thread::id body) {
+                                   return std::any_of(waiters_.begin(), waiters_.end(), [body](const auto& waiter) {
+                                       return waiter.second.thread == body;
+                                   });
+                               });
+        });
+    }
+
     /// Blocks the test thread until a thread outside `others` has a wait registered on this clock, or until
     /// `real_timeout` of real time passes; returns whether one did. `others` is the threads that were parked before
     /// the operation started (waiter_threads()), such as a driver's status poll, so a stepping loop advances only
@@ -529,6 +569,7 @@ private:
         std::set<std::thread::id> woken;
         std::map<std::thread::id, std::uint64_t> first_waits;
         std::set<std::thread::id> started;  // AsyncOperation bodies that have not waited on this clock yet
+        std::set<std::thread::id> bodies;   // AsyncOperation bodies that have not returned
     };
 
     // Erases the thread from every live tracker it waited on when it exits.
@@ -545,6 +586,7 @@ private:
                     tracker->woken.erase(thread);
                     tracker->first_waits.erase(thread);
                     tracker->started.erase(thread);
+                    tracker->bodies.erase(thread);
                     tracker->cv.notify_all();
                 }
             }
@@ -583,6 +625,11 @@ private:
         tracker_->woken.insert(thread);
     }
 
+    void note_body_woken(std::thread::id thread) {
+        std::lock_guard<std::mutex> guard(tracker_->mutex);
+        if (tracker_->bodies.count(thread) != 0) tracker_->woken.insert(thread);
+    }
+
     // Caller holds mutex_. Clamps instead of overflowing on a huge timeout.
     clock::time_point saturating_deadline(std::chrono::nanoseconds timeout) const {
         const auto headroom = clock::time_point::max() - now_;
@@ -616,6 +663,7 @@ private:
     std::uint64_t next_id_ = 0;
     std::map<std::uint64_t, Entry> waiters_;
     std::shared_ptr<WokenTracker> tracker_ = std::make_shared<WokenTracker>();
+    std::vector<std::thread::id> task_starts_;  // every AsyncOperation body started, in order
     std::set<std::thread::id> bodyless_;  // spawn_without_body() threads whose task_started() is still to come
     std::shared_ptr<const BeforeBlock> before_block_;            // guarded by mutex_
     std::shared_ptr<const std::function<void()>> before_sleep_;  // guarded by mutex_
@@ -623,6 +671,7 @@ private:
     std::shared_ptr<const AfterWake> after_wake_;                // guarded by mutex_
     std::atomic<bool> sleeps_advance_{false};
     std::atomic<bool> track_task_starts_{false};
+    std::atomic<bool> track_notified_waits_{false};
 };
 
 // Run a hook on the test thread after sampling time. A hook can remove itself or call the driver

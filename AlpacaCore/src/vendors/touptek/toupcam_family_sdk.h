@@ -235,12 +235,12 @@ public:
             if (!arr[i].model) {
                 continue;
             }
-            // EnumV2 also lists standalone AFW filter wheels and AAF focusers,
-            // which are not cameras. Skip them (mirroring the flag guards in
-            // enumerate_filter_wheels/enumerate_focusers) so cameras[cameraIndex]
-            // — and the cameraIndex=0 default — never resolves to an accessory
-            // when a camera and an AFW/AAF are attached together.
-            if ((arr[i].model->flag & (Api::FLAG_FILTERWHEEL | Api::FLAG_AUTOFOCUSER)) != 0) {
+            // EnumV2 also lists standalone accessories (AFW filter wheels, AAF
+            // focusers, and ToupTek's CAA since SDK 62), which are not cameras.
+            // Skip them (mirroring the flag guards in enumerate_filter_wheels/
+            // enumerate_focusers) so cameras[cameraIndex] — and the cameraIndex=0
+            // default — never resolves to an accessory when both are attached.
+            if ((arr[i].model->flag & Api::kAccessoryFlags) != 0) {
                 continue;
             }
             ToupCameraInfo info;
@@ -632,12 +632,23 @@ public:
     // Camera metadata --------------------------------------------------------
     std::string get_serial_number(HToupcam handle) override {
         std::lock_guard<std::mutex> lock(mutex_);
+        // Read once per open: a second device looking for its camera (issue #4124) asks for the serial of a camera
+        // that may be exposing, where a control transfer can cost the frame.
+        if (const auto known = serials_.find(handle); known != serials_.end()) return known->second;
         // The SDK writes at most sn[32] and does not promise a terminator.
         char sn[32] = {};
         if (Api::get_SerialNumber(handle, sn) < 0) {
             return "";
         }
-        return util::sdk_text(sn);
+        return serials_[handle] = util::sdk_text(sn);
+    }
+
+    std::string get_open_camera_serial(const std::string& id) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto handle = refs_.find(id);
+        if (!handle) return {};
+        const auto known = serials_.find(*handle);
+        return known != serials_.end() ? known->second : std::string();
     }
 
     // The SDK writes at most fwver[16], hwver[16], fpgaver[16] and pdate[10] (the
@@ -890,6 +901,7 @@ private:
     // Open fires once (first opener); Close fires once (last closer). The count
     // itself lives in SharedOpenRefs, which the test fake shares.
     SharedOpenRefs<HToupcam> refs_;
+    std::map<HToupcam, std::string> serials_;  // of the open cameras, as read; an entry ends with its open
 
     // Reference-counted open/close shared by EVERY device type that opens by id
     // (camera, focuser, filter wheel). Keyed by the device's opaque id, so two
@@ -923,6 +935,7 @@ private:
         // value may have been recycled by a later open and closing it would kill
         // that innocent holder. Another holder still open: just drop our count.
         if (refs_.release(handle) == SharedOpenRefs<HToupcam>::Release::Last && handle) {
+            serials_.erase(handle);
             Api::Close(handle);
         }
     }

@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -138,6 +139,11 @@ public:
                         const auto code = error_code_of([&] { driver().pulse_guide(direction, 500); });
                         REQUIRE(code == AlpacaError::InvalidOperation);
                     } else {
+                        if (!driver().get_tracking()) {
+                            const auto code = error_code_of([&] { driver().pulse_guide(direction, 500); });
+                            REQUIRE(code == AlpacaError::InvalidOperation);
+                            call([this] { driver().set_tracking(true); });
+                        }
                         pulse_guide(direction);
                     }
                     break;
@@ -234,12 +240,33 @@ protected:
     virtual void lose_stops(bool /*on*/) { no_such_step("lose_stops"); }
     /// Each GOTO is lost on the way while on, as lose_stops() loses the stops.
     virtual void lose_go_tos(bool /*on*/) { no_such_step("lose_go_tos"); }
+    /// The status poll waits for its reply when this returns, and gets it a moment later (real time, inside
+    /// the reply timeout).
+    virtual void hold_wire() { no_such_step("hold_wire"); }
     /// The mount obeys the next MoveAxis start, and its reply is lost.
     virtual void lose_jog_reply() { no_such_step("lose_jog_reply"); }
     /// While on, the mount obeys its stops and answers no status read.
     virtual void lose_status_reads(bool /*on*/) { no_such_step("lose_status_reads"); }
+    /// The motion under way ends short of its target, as a hand controller's stop or a stalled axis ends it.
+    virtual void stop_by_itself() { no_such_step("stop_by_itself"); }
+    /// Another client starts a GOTO at the mount.
+    virtual void other_client_slews() { no_such_step("other_client_slews"); }
+    /// The mount answers the next Unpark a moment late. Returns whether it has got the command.
+    virtual std::function<bool()> hold_unpark_reply() {
+        no_such_step("hold_unpark_reply");
+        return {};
+    }
+    /// The same for the next GOTO, which the mount obeys at once.
+    virtual std::function<bool()> hold_go_to_reply() {
+        no_such_step("hold_go_to_reply");
+        return {};
+    }
+    /// The commands the mount's end of the link got since the last call. Empty from a mount that keeps no record.
+    virtual std::vector<std::string> take_commands() { return {}; }
     /// Runs a driver call that may wait on the mount's clock.
     virtual void call(const std::function<void()>& fn) { fn(); }
+    /// Starts a blocking driver call on its own thread and returns once it waits on the mount's clock.
+    virtual std::future<int> call_async(std::function<int()> fn) = 0;
     /// Lets the mount run until `done` holds, for at most `limit` of the mount's time.
     virtual bool until(const std::function<bool()>& done, std::chrono::seconds limit = std::chrono::seconds(15)) = 0;
     /// Lets the mount move and the driver's poll read it.
@@ -358,8 +385,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return delivered_;
     }
-    /// The mount never sees a command that holds one of `texts`; the driver still reads `reply`.
+    /// The mount never sees a command that holds one of `texts`; the driver still reads `reply`. As pass_only(), it
+    /// applies from the next command on: one that is still on its way meets the rule it was sent under.
     void swallow(std::vector<std::string> texts, std::string reply) {
+        static_cast<void>(server_.wait_received());
         std::lock_guard<std::mutex> lock(mutex_);
         swallowed_ = std::move(texts);
         swallow_reply_ = std::move(reply);
@@ -367,8 +396,15 @@ public:
     /// The mount sees only the commands that hold one of `texts`, and the driver reads no reply to any other. Empty
     /// lets every command through.
     void pass_only(std::vector<std::string> texts) {
+        static_cast<void>(server_.wait_received());
         std::lock_guard<std::mutex> lock(mutex_);
         passed_ = std::move(texts);
+    }
+    /// Every command that came in since the last call.
+    std::vector<std::string> take_commands() {
+        static_cast<void>(server_.wait_received());  // a command with no reply can still be on its way
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::exchange(commands_, {});
     }
 
 private:
@@ -382,6 +418,7 @@ private:
         std::optional<Armed> armed;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            commands_.push_back(command);
             const auto holds = [&](const std::string& text) { return command.find(text) != std::string::npos; };
             if (std::any_of(swallowed_.begin(), swallowed_.end(), holds)) return swallow_reply_;
             if (!passed_.empty() && std::none_of(passed_.begin(), passed_.end(), holds)) return {};
@@ -391,7 +428,10 @@ private:
         if (!armed) return reply;
         if (armed->fault == Fault::Lost) reply.clear();
         // Real time, as the reply deadline it has to miss (decision 0005 rule 6).
-        if (armed->fault == Fault::Late) std::this_thread::sleep_for(armed->late_by);
+        if (armed->fault == Fault::Late) {
+            FakeMountServer::note_taken();
+            std::this_thread::sleep_for(armed->late_by);
+        }
         if (armed->fault == Fault::Cut) reply.resize(reply.size() / 2);
         if (armed->fault == Fault::Repeated) reply += reply;
         std::lock_guard<std::mutex> lock(mutex_);
@@ -405,6 +445,7 @@ private:
     std::vector<std::string> swallowed_;
     std::string swallow_reply_;
     std::vector<std::string> passed_;
+    std::vector<std::string> commands_;
     bool delivered_ = false;
     FakeMountServer server_;  // last: its threads use the members above
 };
@@ -429,7 +470,8 @@ inline FakeMountMotionModel::Config wire_sequence_motion(FakeMountMotionModel::C
 /// sends it, with tracking off.
 inline MountSequence::State state_parked_at_pole(const FakeMountMotionModel& model) {
     auto state = model.state();
-    state.parked = !state.tracking && !MountSequence::moving(state) && std::abs(state.dec_degrees) > 89.9;
+    // A Park aims 0.5 degrees short of the pole (#4173, #4186).
+    state.parked = !state.tracking && !MountSequence::moving(state) && std::abs(state.dec_degrees) > 89.4;
     return state;
 }
 
@@ -491,7 +533,8 @@ protected:
 
     void pulse_guide(int direction) override {
         call([&] { driver().pulse_guide(direction, 500); });
-        REQUIRE(wait_until([this] { return state().pulse_active; }, kBound));
+        // The body can still wait on the clock for the check of the stop before it (#3701).
+        REQUIRE(until([this] { return state().pulse_active; }));
     }
 
     void start_park() override {
@@ -504,7 +547,8 @@ protected:
 
     void park() override {
         start_park();
-        // The driver may never read idle while the mount is still on its way.
+        // The driver may never read idle while the mount is still on its way: up to 180 degrees at 1 degree/s, then the
+        // driver's landing.
         REQUIRE(until(
             [this] {
                 const bool reported = driver().get_slewing();
@@ -512,7 +556,7 @@ protected:
                 if (slewing(now)) REQUIRE(reported);
                 return now.parked;
             },
-            std::chrono::minutes(3)));
+            std::chrono::minutes(4)));
         REQUIRE(until([this] { return driver().get_at_park(); }));
     }
 
@@ -577,6 +621,7 @@ protected:
     void check_budget() override { REQUIRE(clock_.now().time_since_epoch() <= std::chrono::minutes(30)); }
 
     void call(const std::function<void()>& fn) override { call_stepping(clock_, fn); }
+    std::future<int> call_async(std::function<int()> fn) override { return async_on_clock(clock_, std::move(fn)); }
 
     void step_clock(std::chrono::milliseconds d) {
         constexpr std::chrono::milliseconds kStep{250};
@@ -595,6 +640,10 @@ protected:
         return true;
     }
 
+    // The model's sky runs on clock_, from a fixed date, and a fake that is given the host's time does not turn its sky
+    // to it. A driver that writes its clock then has the mount hours away from where it points: iOptron's MoveAxis
+    // stopped at the altitude limit, or not, by the time of day (#4034). Untrusted, each mount keeps its own clock.
+    HostClockTrustGuard keep_mount_clock_{false};
     FakeTaskClock clock_;
     MountTraits traits_;  // the subclass's constructor sets it
 };
@@ -611,6 +660,7 @@ struct WireMount {
     std::string stop_reply;                   // what the mount answers it
     std::string go_to;                        // in every GOTO the driver sends
     std::string jog_start{};                  // in every MoveAxis start; empty when the mount answers none
+    std::string unpark{};                     // in every Unpark; empty when the driver sends none
     std::chrono::milliseconds reply_timeout;  // the driver's, real time
     MountTraits traits{};
     std::function<MountSequence::State()> state{};  // for a fake that keeps some motion outside its model
@@ -623,14 +673,17 @@ public:
         : mount_(make(clock_)), wire_(mount_.respond) {
         traits_ = mount_.traits;
         REQUIRE(wire_.server().ok());
-        mount_.model->set_position(lst_hours(), -55.0);
+        mount_.model->set_position(WireSequence::lst_hours(), -55.0);
         mount_.model->set_tracking(true);
         driver_ = mount_.make_driver(wire_.server().port(), clock_);
     }
 
 protected:
     TelescopeDriver& driver() override { return *driver_; }
-    State state() override { return mount_.state ? mount_.state() : mount_.model->state(); }
+    State state() override {
+        static_cast<void>(wire_.server().wait_received());  // as take_commands()
+        return mount_.state ? mount_.state() : mount_.model->state();
+    }
     double lst_hours() override { return mount_.model->lst_hours(); }
 
     void miss_stops(bool on) override {
@@ -641,11 +694,26 @@ protected:
     void lose_go_tos(bool on) override {
         wire_.swallow(on ? std::vector<std::string>{mount_.go_to} : std::vector<std::string>{}, {});
     }
+    void hold_wire() override {
+        poll();
+        wire_.arm(Fault::Late, mount_.poll_reads.front(), std::chrono::milliseconds(300));
+        clock_.advance(std::chrono::seconds(2));  // no step_clock(): it returns only once the poll has its reply
+        REQUIRE(wait_until([this] { return wire_.hit(); }, kBound));
+    }
     void lose_jog_reply() override {
         REQUIRE_FALSE(mount_.jog_start.empty());
         wire_.arm(Fault::Lost, mount_.jog_start, {});
     }
+    void stop_by_itself() override { mount_.model->stop(); }
+    void other_client_slews() override { mount_.model->goto_radec(lst_hours(), state().dec_degrees < -60 ? -50 : -75); }
+    std::function<bool()> hold_unpark_reply() override {
+        REQUIRE_FALSE(mount_.unpark.empty());
+        return hold_reply_to(mount_.unpark);
+    }
+    std::function<bool()> hold_go_to_reply() override { return hold_reply_to(mount_.go_to); }
     void lose_status_reads(bool on) override { wire_.pass_only(on ? mount_.stops : std::vector<std::string>{}); }
+
+    std::vector<std::string> take_commands() override { return wire_.take_commands(); }
 
     void lose_link() override { REQUIRE(wire_.server().drop_connections()); }
     void go_silent(bool on) override {
@@ -661,6 +729,11 @@ protected:
     }
 
 private:
+    std::function<bool()> hold_reply_to(const std::string& command) {
+        wire_.arm(Fault::Late, command, std::chrono::milliseconds(200));  // real time, inside the reply timeout
+        return [this] { return wire_.hit(); };
+    }
+
     WireMount mount_;
     FaultyWire wire_;
     std::size_t faults_ = 0;

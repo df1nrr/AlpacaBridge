@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -34,8 +35,6 @@ using namespace std::chrono_literals;
 using alpacacore::test::FakeSkyWatcherMount;
 using alpacacore::test::Scenario;
 namespace sw = alpacacore::vendor::skywatcher;
-
-constexpr const char* kNoSuchFault = "a move is a series of motor frames, and the board fake loses all or none";
 
 constexpr double kLatitude = -33.856784;  // made-up site (Sydney Opera House),
                                           // never a real observing site
@@ -102,6 +101,24 @@ protected:
         }
     }
 
+    void lose_stops(bool on) override { board_.lose_frames(on ? "KL" : ""); }
+    void lose_go_tos(bool on) override { board_.lose_frames(on ? "S" : ""); }
+    void hold_wire() override {
+        poll();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        board_.edit_next_reply([held](const std::string& reply) -> std::vector<std::string> {
+            held->store(true);
+            std::this_thread::sleep_for(kReplyTimeout / 2);
+            return {reply};
+        });
+        clock_.advance(2s);
+        REQUIRE(alpacacore::test::wait_until([&] { return held->load(); }, kBound));
+    }
+    void lose_status_reads(bool on) override { board_.lose_frames(on ? "fj" : ""); }
+    void stop_by_itself() override {
+        for (int channel : {1, 2}) board_.set_axis_running(channel, false, /*speed_mode=*/false);
+    }
+
     // A GOTO takes seconds here and lands by itself before the driver has given
     // up on its stop.
     bool checks_stop(const State& s) const override { return !s.slewing && SteppedSequence::checks_stop(s); }
@@ -111,6 +128,21 @@ protected:
     void go_to(const State& before) override {
         if (!driver_->get_tracking()) call([this] { driver_->set_tracking(true); });
         SteppedSequence::go_to(before);
+    }
+
+    // The board has no parked state, so an Unpark sends it nothing but the stops of a Park under way.
+    std::function<bool()> hold_unpark_reply() override {
+        unpark();
+        go_to(state());
+        REQUIRE(until([this] { return reads_idle() && !slewing(state()); }, std::chrono::minutes(1)));
+        start_park();
+        const int stops = board_.frames_seen('L');
+        const auto unpark_sent = [this, stops] { return board_.frames_seen('L') > stops; };
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        board_.set_reply_hook([unpark_sent, held] {
+            if (unpark_sent() && !held->exchange(true)) std::this_thread::sleep_for(kReplyTimeout / 2);
+        });
+        return unpark_sent;
     }
 
     // UDP has no connection to drop: the board falls silent until the driver
@@ -158,13 +190,25 @@ TEST_CASE("Sky-Watcher - shared motion scenarios", "[skywatcher][telescope][unit
     alpacacore::test::MountScenarios::run(
         [] { return std::make_unique<SkyWatcherSequence>(); },
         {.skips = {
-             {Scenario::FailedGoToEndsJog, kNoSuchFault},
-             {Scenario::StopWithoutStatus, kNoSuchFault},
-             {Scenario::FailedStopKeepsCap, "a failed stop drops the cap (#3921)"},
-             {Scenario::FailedAbortKeepsCap, "a failed stop drops the cap (#3921)"},
+             {Scenario::TrackingAtDisconnect, "Disconnect stops both motors, including the RA tracking drive"},
+             {Scenario::RelinkStopsGoToTrackingOff, "the board lands its GOTO before the driver finds the link lost"},
              {Scenario::JogOverHome, "a MoveAxis fails the AutoHome it interrupts, and Slewing raises that (#3903)"},
-             {Scenario::LostJogReply, kNoSuchFault},
+             {Scenario::LostJogReply, "the driver sends a frame with no reply again, so one lost reply fails no start"},
              {Scenario::DisconnectKeepsGoTo, "the driver runs a GOTO itself, and its Disconnect stops both axes"},
+             {Scenario::FailedParkAbortOutlivesDisconnect,
+              "the park ends by itself before the driver has given up on its stops"},
+             {Scenario::EarlierSlewAbortOutlivesDisconnect, "its Disconnect stops both axes, so no GOTO runs on"},
+             {Scenario::IgnoredStopOutlivesDisconnect,
+              "a Disconnect stops both axes and takes the board's answers for the stop"},
+             {Scenario::NewMotionEndsOwedStop, "its Disconnect stops both axes, so no GOTO runs on"},
+             {Scenario::UnansweredGoToEndsOwedStop, "its Disconnect stops both axes, so no GOTO runs on"},
+             {Scenario::RepeatedMotionEndsOwedStop, "its Disconnect stops both axes, so no Park runs on"},
+             {Scenario::ObeyedStopOwesNothing, "it has no other client: the driver runs the GOTO itself"},
+             {Scenario::UnseenGoToStopIsOwed, "it has no other client: the driver runs the GOTO itself"},
+             {Scenario::IdleStopOwesNothing, "it has no other client: the driver runs the GOTO itself"},
+             {Scenario::VerifiedStopOwesNothing,
+              "the driver runs a GOTO itself, so no other client's runs on the board"},
+             {Scenario::SetParkAfterReconnect, "its Disconnect stops both axes, so no GOTO runs on"},
              {Scenario::SilentMountDisconnect, "its verified stop of both axes takes longer on a silent board"},
          }});
 }

@@ -35,6 +35,7 @@
 #include "driver_rig.h"
 #include "fake_playerone_sdk.h"
 #include "fake_task_clock.h"
+#include "getter_stall_probe.h"
 
 namespace {
 
@@ -747,13 +748,12 @@ TEST_CASE("Player One Switch Driver - no-I/O getters do not wait behind the conn
     std::thread connect([&] { driver->set_connected(true); });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));  // connect is inside init_camera
 
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
-    CHECK_FALSE(driver->get_unique_id().empty());
-    CHECK(driver->get_max_switch() == 2);
-    CHECK_FALSE(driver->get_connected());
-    require_alpaca_error([&] { (void)driver->get_switch_name(5); }, alpacacore::AlpacaError::InvalidValue);
-    CHECK(Clock::now() - start < std::chrono::milliseconds(20));
+    CHECK(alpacacore::test::answers_while_held([&] {
+        CHECK_FALSE(driver->get_unique_id().empty());
+        CHECK(driver->get_max_switch() == 2);
+        CHECK_FALSE(driver->get_connected());
+        require_alpaca_error([&] { (void)driver->get_switch_name(5); }, alpacacore::AlpacaError::InvalidValue);
+    }));
 
     connect.join();
     CHECK(driver->get_connected());
@@ -909,7 +909,7 @@ TEST_CASE("Player One Switch Driver - destruction survives a close that throws",
     CHECK(sdk.open_refs(17) == 1);  // the close threw before the fake counted it
 }
 
-// A read-only element refuses a write with InvalidOperation; a value that is not finite or is outside the element's
+// A read-only element refuses a write with NotImplemented; a value that is not finite or is outside the element's
 // range is InvalidValue, and none of them reaches the camera.
 TEST_CASE("Player One Switch Driver - a write is refused when read-only, not finite or out of range",
           "[playerone][switch][unit][fakesdk]") {
@@ -920,9 +920,12 @@ TEST_CASE("Player One Switch Driver - a write is refused when read-only, not fin
     driver->set_connected(true);
     REQUIRE(driver->get_max_switch() == 2);
 
+    CHECK_FALSE(driver->get_can_write(1));
+    CHECK(alpacacore::test::error_code_of([&] { driver->set_switch(1, true); }) ==
+          alpacacore::AlpacaError::NotImplemented);
     std::string message;
     CHECK(alpacacore::test::error_code_of([&] { driver->set_switch_value(1, 10.0); }, &message) ==
-          alpacacore::AlpacaError::InvalidOperation);
+          alpacacore::AlpacaError::NotImplemented);
     CHECK(message == "Fan is read-only");
     CHECK(alpacacore::test::error_code_of([&] { driver->set_switch_value(0, std::nan("")); }, &message) ==
           alpacacore::AlpacaError::InvalidValue);
@@ -1013,8 +1016,7 @@ TEST_CASE("Player One Switch Driver - a sync Disconnect while a connect task is 
 }
 
 // Falsified by: playerone_switch_driver.cpp:205 consume_pending_disconnect() is passed true (a held connect of a
-// disconnected switch opens the camera before the recorded Disconnect runs); also passed false (a no-op connect of a
-// connected switch eats the recorded Disconnect and the switch stays connected).
+// disconnected switch opens the camera before the recorded Disconnect runs).
 TEST_CASE("Player One Switch Driver - a Disconnect recorded against a held connect wins",
           "[playerone][switch][unit][fakesdk]") {
     for (const bool connected_before : {false, true}) {
@@ -1167,7 +1169,7 @@ TEST_CASE("Player One Switch Driver - the heater's write flag and the fan's rang
     CHECK_FALSE(driver->get_can_write(0));
     std::string message;
     CHECK(alpacacore::test::error_code_of([&] { driver->set_switch_value(0, 10.0); }, &message) ==
-          alpacacore::AlpacaError::InvalidOperation);
+          alpacacore::AlpacaError::NotImplemented);
     CHECK(message == "DewHeater is read-only");
     CHECK(driver->get_min_switch_value(1) == 10.0);
     CHECK(driver->get_max_switch_value(1) == 80.0);
@@ -1391,7 +1393,7 @@ TEST_CASE("Player One Switch Driver - a value that is not finite is InvalidValue
 }
 
 // Issue #3922: the newer Disconnect wins, and of a lost link it still drops the reason (decision 0009 rule 5).
-// Falsified by: playerone_switch_driver.cpp set_connected() returning when consume_pending_disconnect() is true.
+// Falsified by: async_connectable.h consume_pending_disconnect() clearing pending_disconnect_ on every call.
 TEST_CASE("Player One Switch Driver - a Disconnect that overtakes a lost switch's Connect clears the loss (#3922)",
           "[playerone][switch][unit][link][issue3922]") {
     alpacacore::test::FakeTaskClock clock;  // first: it and the SDK outlive the driver

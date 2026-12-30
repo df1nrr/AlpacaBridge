@@ -40,6 +40,7 @@
 #include <alpacacore/util/move_axis_cap.h>
 #include <alpacacore/util/pointing.h>
 #include <alpacacore/util/polled_state.h>
+#include <alpacacore/util/slew_settle.h>
 #include <alpacacore/util/task_clock.h>
 #include <alpacacore/util/telescope_command_gate.h>
 #include <alpacacore/util/test_seams.h>
@@ -126,6 +127,12 @@ constexpr double kStartMoveToleranceArcsec = util::kStillToleranceArcsec;
 constexpr auto kExpectedMmeWindow = std::chrono::seconds(2);
 // Slewing reads true for this long after AbortSlew even before the stop check reads the mount (decision 0022 rule 2).
 constexpr auto kStopHold = std::chrono::seconds(5);
+// follow_dec_jog_locked(): the reported RA jumps by 12 h when the Dec axis passes a pole, so half of that tells.
+constexpr double kPoleCrossingRaHours = 6.0;
+// Nearer to a pole than this, a pointing model may spread the RA jump over several readings of a slow Dec jog.
+constexpr double kClearOfPoleDegrees = 89.0;
+// The Dec axis may still slow down through the pole after its jog's stop went out: it is watched this much longer.
+constexpr auto kDecJogRunOut = std::chrono::seconds(5);
 
 // The vendor's 1x (RST-protocol.md section 6). TODO(rainbowastro-hw): confirm the presets are 15.000"/s and not
 // 15.041"/s per 1x on a bare mount.
@@ -250,6 +257,14 @@ struct RateRegister {
 
 /// GOTO, Park and FindHome share one motion slot and one kept error (DESIGN C.7).
 enum class MotionFamily : std::uint8_t { Goto, Park, Home };
+
+/// The Dec axis of a MoveAxis as the position reads show it (follow_dec_jog_locked(), #3986).
+struct DecJogWatch {
+    double ra_hours = 0.0;                        // the RA that goes with `past_pole`
+    bool past_pole = false;                       // the pier side of the last reading
+    util::MotionTime seen_at;                     // that reading
+    std::optional<util::MotionTime> quiet_since;  // the first reading after the jog's stop
+};
 
 struct KeptMotionError {
     MotionFamily family = MotionFamily::Goto;
@@ -408,7 +423,7 @@ public:
 
     ~RainbowAstroTelescopeDriver() override {
         // The connection task first: it may be inside set_connected(), whose Disconnect order sends every owed pulse
-        // turn-off while the link is up, before any slot below is cancelled (DESIGN A.3).
+        // turn-off and MoveAxis stop while the link is up, before any slot below is cancelled (DESIGN A.3).
         shutdown_connection();
         stop_status_poller();
         motion_slot_.cancel_all_and_join();
@@ -478,16 +493,15 @@ private:
             }
         }
 
-    private:
         // Counted in client_io_waiting_ (and stop_waiting_ for a stop) while take() waits; uncounted, with the turn
         // signalled, however the wait ends.
         class Waiting {
         public:
             Waiting(const RainbowAstroTelescopeDriver& driver, bool stop) : driver_(driver), stop_(stop) {
-                driver_.client_io_waiting_.fetch_add(1);
                 if (stop_) {
-                    driver_.stop_waiting_.fetch_add(1);
+                    driver_.stop_waiting_.fetch_add(1);  // first: who sees the client count sees the stop too
                 }
+                driver_.client_io_waiting_.fetch_add(1);
             }
             ~Waiting() {
                 driver_.client_io_waiting_.fetch_sub(1);
@@ -505,6 +519,7 @@ private:
             bool stop_;
         };
 
+    private:
         void take() {
             const Waiting waiting(driver_, stop_);
             if (lock_) {
@@ -535,7 +550,7 @@ private:
             }
         }
         void check_no_fault() const { driver.refuse_while_faulted_locked(who); }
-        void check_tracking() const {
+        void require_tracking() const {
             if (!driver.served_frame_locked().tracking) {
                 throw AlpacaException(std::string(who) + " is not allowed while Tracking is false",
                                       AlpacaError::InvalidOperation);
@@ -558,6 +573,23 @@ private:
                 throw AlpacaException(std::string(who) + " is not allowed while Tracking is true",
                                       AlpacaError::InvalidOperation);
             }
+        }
+    };
+
+    struct SlewGateChecks : GateChecks {
+        void check_tracking() const { require_tracking(); }
+    };
+
+    // A PulseGuide's (#3909). While a motion of this driver runs, a pulse included, or the Tracking a MoveAxis dropped
+    // is still to be put back, the frame does not say that the client turned Tracking off.
+    struct PulseGateChecks : GateChecks {
+        void check_tracking() const {
+            if (driver.motion_owner_.slew_running() || driver.goto_watch_ || driver.jog_[0] || driver.jog_[1] ||
+                driver.pulse_turn_off_owed_[0] || driver.pulse_turn_off_owed_[1] ||
+                driver.tracking_before_move_.value_or(false)) {
+                return;
+            }
+            require_tracking();
         }
     };
 
@@ -671,7 +703,12 @@ public:
         if (connected && connected_.load() && !link_alive()) {
             tear_down_lost_session();
         }
+        // A Disconnect waits behind one exchange of the poll or of a writer, not the rest of its reads, as AbortSlew
+        // does: a MoveAxis may be running (#3904).
+        std::optional<ClientIo::Waiting> waiting;
+        if (!connected) waiting.emplace(*this, /*stop=*/true);
         StateLock lock(lock_gate_);
+        waiting.reset();
         // Base gates BEFORE the idempotency check: a sync disconnect during an in-flight connect looks idempotent and
         // would be dropped without the record; a connect honours a newer pending disconnect by staying down.
         if (!connected && record_disconnect_if_connect_in_flight(connected_.load())) {
@@ -744,7 +781,8 @@ private:
 
     // Everything after the open (DESIGN C.8 step 4). A throw is caught by connect_locked(), which closes the link.
     void finish_connect_locked(StateLock& lock) {
-        // a. A link lost while the driver moved the mount owes a stop before anything else (decision 0009 rule 4).
+        // a. A link lost while the driver moved the mount owes a stop before anything else (decision 0009 rule 4), and
+        // so does a stop that no check verified before the session ended (#4029).
         if (relink_stop_.stop_owed()) {
             run_relink_stop_locked();
             relink_stop_.stop_sent();
@@ -813,21 +851,25 @@ private:
         wire().call([](RainbowAstroProtocolWrapper& protocol) { protocol.disconnect(); });
     }
 
-    // Disconnect (DESIGN C.8): idempotent, safe on a lost link. It stops no motion the client left running: it ends
-    // only the pulses whose turn-off is owed (zwo.instructions.md, BUILD-BRIEF item 51).
+    // Disconnect (DESIGN C.8): idempotent, safe on a lost link. It stops each axis a MoveAxis (#3904) or a pulse still
+    // moves; a GOTO, Park or FindHome the client left running goes on.
     void disconnect_locked(StateLock& lock) {
         const bool link_up = wire_->link_alive() && !polled_.link_lost();
         if (!link_up) {
             note_link_lost_locked(loss_reason());  // the relink roster, if on_lost() has not run
         }
-        const std::array<bool, 2> owed = pulse_turn_off_owed_;
+        const AxisStops stops = axis_stops_locked();
+        for (int axis = 0; axis < 2; ++axis) {
+            // #4029: the time limit's stop is not verified, so the mount can ignore the one below too.
+            if (jog_[static_cast<std::size_t>(axis)] && move_axis_cap_.stop_begun(axis)) relink_stop_.owe();
+        }
         published_connected_ = false;
         connected_ = false;
         cancel_session_work_locked();
         clear_session_state_locked();
         polled_.reset();
         if (link_up) {
-            send_pulse_turn_offs_locked(lock, owed);
+            stop_axes_before_close_locked(lock, stops);
             wire_->interrupt();  // a body still running meets Cancelled, never a silent mount's full timeout
         }
         lock.unlock();
@@ -837,7 +879,9 @@ private:
         const Wire w = wire();
         if (link_up && wire_->link_alive()) {
             w.call([](RainbowAstroProtocolWrapper& protocol) { protocol.clear_interrupt(); });
-            (void)restore_written_presets_locked();  // a failed restore stays owed to the next Connect
+            // After the stops: a write to the selected preset retimes an axis that still moves. With a stop owed the
+            // next Connect stops the mount, then restores; a failed restore stays owed to it too.
+            if (!relink_stop_.stop_owed()) (void)restore_written_presets_locked();
         }
         host_clock_gate_.drop_owed();
         w.call([](RainbowAstroProtocolWrapper& protocol) { protocol.disconnect(); });
@@ -850,11 +894,8 @@ private:
         ALPACA_LOG_WARN(kLogTag, "Connect requested on a lost link; reconnecting");
         {
             StateLock lock(lock_gate_);
-            note_link_lost_locked(loss_reason());
-            const std::array<bool, 2> owed = pulse_turn_off_owed_;
+            note_link_lost_locked(loss_reason());  // a jog or a pulse owes its stop to the Connect that follows
             published_connected_ = false;
-            // A stale link, not a loss: the pulses still end.
-            if (wire_->link_alive()) send_pulse_turn_offs_locked(lock, owed);
             connected_ = false;
             cancel_session_work_locked();
             clear_session_state_locked();
@@ -865,32 +906,58 @@ private:
         wire().call([](RainbowAstroProtocolWrapper& protocol) { protocol.disconnect(); });
     }
 
-    // The per-axis stops a running pulse owes (DESIGN C.8 Disconnect step 2). Under the I/O lock. A stop that does not
-    // go out is owed to the next Connect as a relink stop.
-    void send_pulse_turn_offs_locked(StateLock& lock, const std::array<bool, 2>& owed) {
-        if (!owed[0] && !owed[1]) {
+    /// What a Disconnect stops and puts back, read before the session state is cleared.
+    struct AxisStops {
+        std::array<bool, 2> axes{};  // a MoveAxis, or a pulse that owes its turn-off
+        bool tracking = false;       // the Tracking the stops must leave
+        std::string fault;           // the poll's fault: the mount was not answering
+    };
+
+    AxisStops axis_stops_locked() const {
+        return {{jog_[0] || pulse_turn_off_owed_[0], jog_[1] || pulse_turn_off_owed_[1]},
+                tracking_before_stop_locked(),
+                polled_.fault()};
+    }
+
+    // #3904: nothing is left to end a MoveAxis or a pulse once the link closes, so each axis gets its own stop first
+    // (DESIGN C.8 Disconnect step 2), never the :Q# that would end a GOTO. Under the I/O lock. The stops have no
+    // reply: the :AT# behind them tells whether the mount still answers, and Tracking goes back to what it was. A stop
+    // that did not go out, or went to a mount that does not answer, is owed to the next Connect as a relink stop. A
+    // silent mount costs at most the one :AT# timeout.
+    void stop_axes_before_close_locked(StateLock& lock, const AxisStops& stops) {
+        if (!stops.axes[0] && !stops.axes[1]) {
             return;
         }
         lock.unlock();
-        seams_.motion("disconnect_before_pulse_turn_off");
+        seams_.motion("disconnect_before_axis_stop");
         lock.lock();
         const Wire w = wire();
-        for (std::size_t axis = 0; axis < 2; ++axis) {
-            if (!owed[axis]) {
+        std::string error = stops.fault;
+        for (int axis = 0; axis < 2; ++axis) {
+            if (!stops.axes[static_cast<std::size_t>(axis)]) {
                 continue;
             }
-            const Axis which = axis_of(static_cast<int>(axis));
             const SendResult sent =
-                w.call([which](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_axis(which); });
-            if (sent.ok()) {
-                pulse_turn_off_owed_[axis] = false;
-            } else {
-                relink_stop_.note_link_lost(true);
-                ALPACA_LOG_WARN(kLogTag, std::string("The ") + (axis == 0 ? "RA" : "Dec") +
-                                             " pulse turn-off did not go out (" + reply_reason(sent) +
-                                             "); the next Connect stops the mount first");
+                w.call([axis](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_axis(axis_of(axis)); });
+            if (!sent.ok()) error = reply_reason(sent);
+        }
+        if (error.empty()) {
+            const auto at = w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.read_tracking(); });
+            if (!at.ok()) {
+                error = reply_reason(at);
+            } else if (at.value != stops.tracking) {
+                const bool wanted = stops.tracking;
+                const SendResult sent =
+                    w.call([wanted](RainbowAstroProtocolWrapper& protocol) { return protocol.set_tracking(wanted); });
+                if (!sent.ok()) error = reply_reason(sent);
             }
         }
+        if (error.empty()) {
+            return;
+        }
+        relink_stop_.owe();
+        ALPACA_LOG_WARN(kLogTag, "Disconnect: stopping the moving axis failed (" + error +
+                                     "); the next Connect stops the mount first");
     }
 
     // With no driver lock held (decision 0006 rule 4), under transition_mutex_ or in the destructor.
@@ -919,6 +986,7 @@ private:
         jog_ = {false, false};
         jog_rate_ = {0.0, 0.0};
         slew_hold_.clear();
+        settle_.clear();
         stop_hold_.clear();
         pulse_hold_[0].clear();
         pulse_hold_[1].clear();
@@ -929,6 +997,7 @@ private:
     // Under mutex_: the session state a connect and a disconnect both clear (DESIGN C.8 "Clears at connect").
     // RateRegister.written and relink_stop_ survive (A.6, decision 0009).
     void clear_session_state_locked() {
+        ++session_;
         target_ra_.reset();
         target_dec_.reset();
         motion_error_.reset();
@@ -948,6 +1017,7 @@ private:
         client_utc_warned_ = false;
         pier_side_fallback_warned_ = false;
         pier_side_latch_.reset();
+        dec_jog_watch_.reset();
         site_.reset();
         dec_axis_offset_.reset();
         axis_rate_range_.reset();
@@ -976,13 +1046,12 @@ private:
 
     // Motion the driver started that a relink must stop (one predicate for on_lost(), a control exchange's loss and
     // the Connect over a lost link): a GOTO, Park or FindHome, a jog, a pulse (running, holding or owing its
-    // turn-off), or a stop check running or ended unverified.
+    // turn-off). A stop that is not verified is on record already (relink_stop_).
     bool motion_owed_on_loss_locked() const {
         const auto now = clock_.now();
         return motion_slot_.running() || parking_ || goto_watch_.has_value() || jog_[0] || jog_[1] ||
                pulse_slot_[0].running() || pulse_slot_[1].running() || pulse_hold_[0].active(now) ||
-               pulse_hold_[1].active(now) || pulse_turn_off_owed_[0] || pulse_turn_off_owed_[1] ||
-               stop_slot_.running() || (stop_error_.has_value() && *stop_error_ == util::kStopNotVerifiedText);
+               pulse_hold_[1].active(now) || pulse_turn_off_owed_[0] || pulse_turn_off_owed_[1];
     }
 
     // Under mutex_: the state half of a loss, once per session. Cancels claims and slots (no join: this runs on the
@@ -1054,12 +1123,13 @@ private:
     // stop. TODO(rainbowastro-hw): whether :CL# reports a :Mx# move; the stillness of :GR#/:GD# covers it either way.
     void run_relink_stop_locked() {
         ALPACA_LOG_WARN(kLogTag,
-                        "The link was lost while the driver moved the mount; stopping it before anything else");
+                        "The last session left a motion or a stop that is not verified; stopping the mount before "
+                        "anything else");
         const Wire w = wire();
         const auto send_stop = [&] {
             const SendResult sent = w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
             if (!sent.ok()) {
-                throw_reply_failure_locked(sent, "Connect: the stop owed since the link was lost");
+                throw_reply_failure_locked(sent, "Connect: the stop owed since the last session");
             }
         };
         send_stop();
@@ -1255,8 +1325,9 @@ private:
     // client write or the re-sync: it yields to a waiting AbortSlew between exchanges. TODO(rainbowastro-hw): whether
     // :SG must precede :SC/:SL and whether the mount answers the time read at once after :SL.
     void write_mount_clock_locked(ClientIo* io, std::chrono::system_clock::time_point utc, int east_hours) {
+        const auto started = clock_.now();  // `utc` is the time now, before the reads below
+        end_dec_jog_watch_locked("UTCDate");
         const Wire w = wire();
-        const auto started = clock_.now();
         const auto elapsed_utc = [&] {
             return utc + std::chrono::duration_cast<std::chrono::system_clock::duration>(clock_.now() - started);
         };
@@ -1388,11 +1459,13 @@ private:
         if (!connected_.load() || stopped()) return;
         const auto previous = polled_.read();
         const auto token = polled_.begin_poll();
+        const auto began = clock_.now();
         std::optional<PolledFrame> frame =
             sample_locked(lock, tick, previous ? previous->value : PolledFrame{}, yield, stopped);
         if (!frame) {
             return;
         }
+        relink_stop_.note_poll(frame->mount_slewing, {frame->ra_hours, frame->dec_degrees}, began);
         publish_frame_locked(token, *frame);
     }
 
@@ -1414,6 +1487,7 @@ private:
         apply_events_locked(wire_->take_events());
         if (polled_.publish(token, frame)) {
             note_frame_published_locked(frame);
+            follow_dec_jog_locked(frame);
             (void)past_pole_of_locked(frame);  // records the side read, or predicts it when none was ever read
         }
     }
@@ -1426,6 +1500,9 @@ private:
                                              const std::function<bool()>& stopped, bool diagnostics = true) {
         const Wire w = wire();
         const bool rst = model_row(options_.model).rst_series;
+        // Of an earlier tick: a Dec jog may have passed the pole since, also in the run-out after its stop. Kept, the
+        // old angle would write the old side over the one follow_dec_jog_locked() turned over (#3986).
+        if (dec_jog_watch_) frame.axis_angles.reset();
         // Between exchanges: give a waiting client command the I/O lock, then make sure the tick may go on.
         const auto between = [&]() -> bool {
             if (yield && client_io_waiting_.load() > 0) {
@@ -1695,7 +1772,8 @@ private:
     PolledFrame served_frame_locked() const { return polled_.served().value; }
 
     // Under mutex_: motion the driver started or the mount reports (the GOTO flag of the last frame). The clock and
-    // site writers refuse during it and the re-sync waits for it to end (DESIGN C.8).
+    // site writers refuse during it and the re-sync waits for it to end (DESIGN C.8). Not the settle time after a
+    // landing: the mount is at rest.
     bool motion_active_locked() const {
         const auto now = clock_.now();
         if (motion_slot_.running() || goto_watch_.has_value() || parking_ || slew_hold_.active(now) ||
@@ -1719,6 +1797,15 @@ private:
     void throw_kept_motion_error_locked() const {
         if (motion_error_) {
             throw AlpacaException(motion_error_->text, AlpacaError::DriverException);
+        }
+        // Each axis keeps its own text until its stop. Join two failures in the order they occurred (#4194).
+        if (last_failed_cap_) {
+            const auto& first = cap_error_[1 - *last_failed_cap_];
+            const auto& last = cap_error_[*last_failed_cap_];
+            if (first && last) {
+                throw AlpacaException(util::MoveAxisCap::report(util::MoveAxisCap::Outcome::StopFailed, *first, *last),
+                                      AlpacaError::DriverException);
+            }
         }
         for (const auto& text : cap_error_) {
             if (text) {
@@ -1844,6 +1931,7 @@ public:
     bool get_at_home() const override {
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
+        refuse_while_faulted_locked("AtHome");
         if (motion_error_ && motion_error_->family == MotionFamily::Home) {
             throw AlpacaException(motion_error_->text, AlpacaError::DriverException);
         }
@@ -1855,6 +1943,7 @@ public:
     bool get_at_park() const override {
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
+        refuse_while_faulted_locked("AtPark");
         if (motion_error_ && motion_error_->family == MotionFamily::Park) {
             throw AlpacaException(motion_error_->text, AlpacaError::DriverException);
         }
@@ -1987,15 +2076,13 @@ public:
 
     int get_slew_settle_time() const override {
         check_connected_lock_free();
-        return slew_settle_time_seconds_.load();
+        return settle_.seconds();
     }
 
     void set_slew_settle_time(int seconds) override {
-        if (seconds < 0) {
-            throw AlpacaException("SlewSettleTime must be >= 0 seconds", AlpacaError::InvalidValue);
-        }
+        util::check_slew_settle_time(seconds);
         check_connected_lock_free();
-        slew_settle_time_seconds_.store(seconds);
+        settle_.set(seconds);
     }
 
     // From the mount's own clock (the UTCDate the connect read or a client wrote), never the host clock
@@ -2047,15 +2134,17 @@ public:
     }
 
     // A kept motion failure, else motion the driver started (its grace window, a running body, a jog, a stop
-    // check's hold) or the mount's own GOTO flag. Never ends on a window alone (decision 0022 rules 1-3).
+    // check's hold), the mount's own GOTO flag, or the settle time after a landed GOTO. A slew never ends on a window
+    // alone (decision 0022 rules 1-3, 6).
     bool get_slewing() const override {
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
-        throw_kept_motion_error_locked();
+        // A link fault first (decision 0009 rule 1). A kept failure is raised once the link answers again (#4146).
         const PolledFrame frame = served_frame_locked();
+        throw_kept_motion_error_locked();
         const auto now = clock_.now();
         return slew_hold_.active(now) || stop_hold_.active(now) || motion_slot_.running() || stop_slot_.running() ||
-               goto_watch_.has_value() || parking_ || jog_[0] || jog_[1] || frame.mount_slewing;
+               goto_watch_.has_value() || parking_ || jog_[0] || jog_[1] || frame.mount_slewing || settle_.active(now);
     }
 
     // A pulse's hold (its duration plus kPulseGuideSettle, armed before the send) or its body, which clears the hold
@@ -2064,6 +2153,7 @@ public:
     bool get_is_pulse_guiding() const override {
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
+        refuse_while_faulted_locked("IsPulseGuiding");
         for (const auto& text : pulse_error_) {
             if (text) {
                 throw AlpacaException(*text, AlpacaError::DriverException);  // the axis may still move (fails closed)
@@ -2078,7 +2168,7 @@ public:
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
         if (!target_dec_) {
-            throw AlpacaException("TargetDeclination has not been set", AlpacaError::InvalidOperation);
+            throw AlpacaException::asked_too_early("TargetDeclination has not been set");
         }
         return *target_dec_;
     }
@@ -2094,7 +2184,7 @@ public:
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();
         if (!target_ra_) {
-            throw AlpacaException("TargetRightAscension has not been set", AlpacaError::InvalidOperation);
+            throw AlpacaException::asked_too_early("TargetRightAscension has not been set");
         }
         return *target_ra_;
     }
@@ -2170,6 +2260,9 @@ public:
             throw_reply_failure_locked(sent, "Tracking");
         }
         polled_.write([tracking](PolledFrame& frame) { frame.tracking = tracking; });
+        if (tracking) {
+            at_home_ = false;  // the drive leaves the home position (#3921)
+        }
         if (jog_[0] || jog_[1]) {
             tracking_before_move_ = tracking;  // the client's choice is what a jog's end puts back
         }
@@ -2271,8 +2364,8 @@ public:
             StateLock lock(lock_gate_, StateLock::Mode::State);
             check_connected();
             if (!target_ra_ || !target_dec_) {
-                throw AlpacaException("SyncToTarget needs TargetRightAscension and TargetDeclination; set both first",
-                                      AlpacaError::InvalidOperation);
+                throw AlpacaException::asked_too_early(
+                    "SyncToTarget needs TargetRightAscension and TargetDeclination; set both first");
             }
             ra = *target_ra_;
             dec = *target_dec_;
@@ -2330,7 +2423,10 @@ public:
         if (goto_running) {
             ++expected_mme_;  // the MME this :Q# makes a running GoTo send is the driver's own (B.4)
         }
-        const SendResult sent = wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
+        const SendResult sent =
+            stop_to_owe_locked()
+                ? stop_motion_wire_locked()
+                : wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
         if (!sent.ok()) {
             if (goto_running && expected_mme_ > 0) {
                 --expected_mme_;
@@ -2342,14 +2438,14 @@ public:
                                   AlpacaError::InvalidWhileParked);
         }
         const bool tracking_before = tracking_before_stop_locked();
-        const bool moving = motion_active_locked();
+        const bool moving = motion_active_locked() || relink_stop_.stop_owed();
         const bool slew_moved = slew_moved_locked();
         end_all_motion_locked();
         clear_kept_errors_locked();
         if (!moving) {
-            // Nothing the driver started and no GOTO the mount reports: no stop check, so Slewing stays false. The
-            // :Q# may still have dropped Tracking, which the stop check would have put back (ConformU calls AbortSlew
-            // on an idle tracking mount).
+            // Nothing the driver started, no GOTO the mount reports and no earlier stop that is not verified: no stop
+            // check, so Slewing stays false. The :Q# may still have dropped Tracking, which the stop check would have
+            // put back (ConformU calls AbortSlew on an idle tracking mount).
             end_stop_check_locked();
             ALPACA_LOG_INFO(kLogTag, "AbortSlew: the mount was told to stop (:Q#); it was not moving");
             keep_tracking_after_stop_locked(tracking_before, "AbortSlew");
@@ -2407,6 +2503,9 @@ public:
         check_connected();
         refuse_while_faulted_locked("Park");
         if (at_park_ || parking_) {
+            // #4029: an earlier stop is not for this Park. The one of the GOTO that it replaces stays owed until the
+            // park slew has gone out.
+            if (at_park_ || (goto_watch_ && goto_watch_->dispatch_seq != 0)) relink_stop_.stop_sent();
             return;
         }
         const bool pre_stop = goto_or_mount_slewing_locked() || motion_slot_.live();
@@ -2442,8 +2541,7 @@ public:
             if (dispatched) {
                 ++expected_mme_;
             }
-            const SendResult sent =
-                wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
+            const SendResult sent = stop_motion_wire_locked();
             if (!sent.ok()) {
                 if (dispatched && expected_mme_ > 0) {
                     --expected_mme_;
@@ -2482,6 +2580,10 @@ public:
         check_connected();
         refuse_while_faulted_locked("SetPark");
         refuse_while_moving_locked("SetPark");
+        if (settle_.active(clock_.now())) {  // Slewing still reads true: the slew is not complete (#3921)
+            throw AlpacaException("SetPark is not allowed until the settle time has ended",
+                                  AlpacaError::InvalidOperation);
+        }
         const PolledFrame frame = served_frame_locked();
         if (!frame.alt_az_known) {
             throw AlpacaException("SetPark: the mount has not reported its altitude and azimuth yet",
@@ -2541,12 +2643,13 @@ public:
         util::check_pulse_guide_arguments(kCommandLimits, direction, duration);
         InitiatorScope initiator(*this);
         ClientIo io(*this);
-        util::check_pulse_guide_state(kCommandLimits, gate("PulseGuide"));
+        util::check_pulse_guide_state(kCommandLimits, PulseGateChecks{{*this, "PulseGuide"}});
         const int axis = direction >= 2 ? 0 : 1;  // 0 North, 1 South (Dec); 2 East, 3 West (RA)
         const std::uint8_t bit = axis_bit(axis);
         if (motion_owner_.slew_running() || goto_watch_.has_value()) {
             throw AlpacaException(kPulseDuringSlewText, AlpacaError::InvalidOperation);
         }
+        util::refuse_pulse_in_settle_time(settle_.active(clock_.now()));
         motion_owner_.check_pulse_axis(axis);  // the owner's jog mirrors jog_[axis] (#3305)
         // The guide speed is slot 0 at its own value; a jog on the other axis through another speed would be retimed
         // by :RG# (DESIGN A.6).
@@ -2562,6 +2665,7 @@ public:
         }
         // The wire direction, refused while the pier side is unknown, before the CU0 restore, the earlier pulse's stop,
         // the claim and the hold. A running pulse keeps the command it started with: tracking never changes the branch.
+        if (axis == 1) refresh_dec_jog_side_locked("PulseGuide");
         const Direction dir = axis == 0 ? (direction == 2 ? Direction::Positive : Direction::Negative)
                                         : dec_wire_direction(direction == 0, past_pole_or_throw_locked("PulseGuide"));
         // The guide speed is the CU0 preset at its connect-time value (GuideRate reports it). A slow MoveAxis that
@@ -2690,7 +2794,8 @@ private:
 
     // The Dec axis's branch from the mount: the mechanical :CY# Dec-axis angle less the :CG3# offset is past 90 degrees
     // (pierWest) or not (pierEast); nullopt while either is unread. It changes only when the Dec axis passes the pole
-    // (a GOTO, a flip, a Dec jog); tracking never changes it.
+    // (a GOTO, a flip, a Dec jog); tracking never changes it. TODO(rainbowastro-hw): what :CY# reads past the visible
+    // pole of a southern site (RST-protocol.md section 9 item 11): an angle under -90 or over 270 is not turned over.
     static std::optional<bool> dec_axis_past_pole(const PolledFrame& frame, const std::optional<double>& offset) {
         if (!frame.axis_angles || !offset) return std::nullopt;
         return frame.axis_angles->dec_axis_degrees - *offset > 90.0;
@@ -2706,10 +2811,11 @@ private:
     //     its handset limit), so a prediction made again on every call would flip SideOfPier and the Dec guide sense at
     //     hour angle 0 with no axis move. The side is predicted again only where a slew may have changed it: a GOTO,
     //     Park or FindHome that landed (a flip the mount chose included), or that failed or was stopped after the mount
-    //     was seen moving (repredict_pier_side_locked()). A Sync moves no axis, and MoveAxis and PulseGuide keep the
-    //     side too. A slew the driver did not command (the handset's) can leave it wrong until the next driver slew or
-    //     axis reading. One WARN per connection says the side is predicted; a reconnect logs it again, once (decision
-    //     0007 rule 9: a client can repeat it only by reconnecting).
+    //     was seen moving (repredict_pier_side_locked()). A MoveAxis on axis 1 turns it over when it passes a pole
+    //     (follow_dec_jog_locked()). A Sync moves no axis, and an RA MoveAxis and PulseGuide keep the side too. A slew
+    //     the driver did not command (the handset's) can leave it wrong until the next driver slew or axis reading. One
+    //     WARN per connection says the side is predicted; a reconnect logs it again, once (decision 0007 rule 9: a
+    //     client can repeat it only by reconnecting).
     //  3. nullopt when neither is known (no site or no mount clock, decision 0019).
     std::optional<bool> past_pole_locked() const { return past_pole_of_locked(served_frame_locked()); }
 
@@ -2750,8 +2856,82 @@ private:
     void repredict_pier_side_locked() {
         const auto held = polled_.read();
         if (!held) return;
+        dec_jog_watch_.reset();
         pier_side_latch_.reset();
         (void)past_pole_of_locked(held->value);
+    }
+
+    // #3986, under mutex_, before a MoveAxis on axis 1 goes out (the side is known: past_pole_or_throw_locked()).
+    void watch_dec_jog_locked() {
+        if (dec_jog_watch_) return;  // the last jog's, still followed
+        dec_jog_watch_ =
+            DecJogWatch{served_frame_locked().ra_hours, pier_side_latch_.value_or(false), clock_.now(), std::nullopt};
+    }
+
+    // #3986, under mutex_: what a new position reading says about the pole, from a MoveAxis on axis 1 until the axis
+    // is at rest again. The Dec axis passing a pole (either one, in either hemisphere) puts the reported RA on the
+    // other half of the hour circle, and nothing else moves it that far between two readings once the MoveAxis on
+    // axis 0 is allowed for. The hour-angle rule is no substitute: after tracking past the meridian it would turn the
+    // side over for a jog that passed no pole.
+    // TODO(rainbowastro-hw): the RA jump at the pole was seen on the fake only. A mount that reports |Dec| over 90
+    // with the RA unchanged instead (RST-protocol.md section 9 items 16 and 17) keeps the side it had.
+    void follow_dec_jog_locked(const PolledFrame& frame) {
+        if (!dec_jog_watch_) return;
+        DecJogWatch& watch = *dec_jog_watch_;
+        const auto now = clock_.now();
+        const double elapsed = std::chrono::duration<double>(now - watch.seen_at).count();
+        double expected = watch.ra_hours + jog_rate_[0] * elapsed / util::kPointingHoursToDegrees;
+        const bool crossed = std::abs(util::shortest_ra_delta_hours(expected, frame.ra_hours)) > kPoleCrossingRaHours;
+        if (crossed) {
+            expected += 12.0;
+            ALPACA_LOG_INFO(kLogTag, "MoveAxis took the Dec axis through the pole; the pier side changed");
+        }
+        watch.past_pole = crossed ? !watch.past_pole : pier_side_latch_.value_or(watch.past_pole);
+        pier_side_latch_ = watch.past_pole;
+        const bool ra_settled = std::abs(frame.dec_degrees) < kClearOfPoleDegrees || jog_[0];
+        watch.ra_hours = ra_settled ? frame.ra_hours : expected;
+        watch.seen_at = now;
+        if (jog_[1]) {
+            watch.quiet_since.reset();
+        } else if (!watch.quiet_since) {
+            watch.quiet_since = now;
+        } else if (now - *watch.quiet_since >= kDecJogRunOut) {
+            dec_jog_watch_.reset();
+        }
+    }
+
+    // #3986, under the I/O lock: while a Dec jog is watched, a fresh position (and :CY# where :CG3# is known), so the
+    // command that needs the pier side does not take the side of the last poll. Throws, with nothing else sent, when
+    // the mount does not report its position.
+    void refresh_dec_jog_side_locked(const char* who) {
+        if (!dec_jog_watch_) return;
+        const auto position = read_equatorial_locked(who);
+        if (!position) {
+            throw AlpacaException(std::string(who) +
+                                      ": the mount did not report its position after the MoveAxis on axis 1, so the "
+                                      "driver cannot tell the pier side; try again",
+                                  AlpacaError::DriverException);
+        }
+        std::optional<AxisAngles> angles;
+        if (dec_axis_offset_) {
+            const auto read =
+                wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.read_axis_angles(); });
+            if (is_loss(read.status)) throw_reply_failure_locked(read, std::string(who) + " (:CY#)");
+            if (read.ok()) angles = read.value;
+        }
+        polled_.write([&](PolledFrame& frame) {
+            frame.ra_hours = position->position.ra_hours;
+            frame.dec_degrees = position->position.dec_degrees;
+            frame.axis_angles = angles;
+        });
+        follow_dec_jog_locked(served_frame_locked());
+    }
+
+    // #3986, under the I/O lock, before a command that moves the reported RA with no axis (a Sync, the mount clock,
+    // the site): the watched Dec jog is read a last time, then no longer followed.
+    void end_dec_jog_watch_locked(const char* who) {
+        refresh_dec_jog_side_locked(who);
+        dec_jog_watch_.reset();
     }
 
     // Under mutex_: whether past_pole_locked() answers from the mount's axis reading (Action("motionsafety")
@@ -2792,9 +2972,8 @@ private:
     static bool same_rate(double a, double b) { return std::abs(a - b) < 1e-6; }
 
     // The Alt/Az of a horizontal GOTO as the landing gate's position: azimuth / 15 in the hours field and altitude in
-    // the degrees field. util::LandingGate compares the hours field x 15 and the degrees field directly
-    // (util::axis_miss_arcsec), so the 600" far miss stays 600" of azimuth and of altitude, and azimuth wraps at 360
-    // as RA wraps at 24 h.
+    // the degrees field. util::LandingGate takes the distance on the sky (util::landing_miss_arcsec), so a large
+    // azimuth difference near the zenith is a short miss (#4147), and azimuth wraps at 360 as RA wraps at 24 h.
     static util::MountPosition alt_az_position(double altitude, double azimuth) {
         return util::MountPosition{util::wrap_degrees(azimuth) / util::kPointingHoursToDegrees, altitude};
     }
@@ -2812,9 +2991,8 @@ private:
         StateLock lock(lock_gate_, StateLock::Mode::State);
         check_connected();  // before the unset target (#2075)
         if (!target_ra_ || !target_dec_) {
-            throw AlpacaException(
-                std::string(who) + " needs TargetRightAscension and TargetDeclination; set both first",
-                AlpacaError::InvalidOperation);
+            throw AlpacaException::asked_too_early(std::string(who) +
+                                                   " needs TargetRightAscension and TargetDeclination; set both first");
         }
         return {*target_ra_, *target_dec_};
     }
@@ -2857,6 +3035,16 @@ private:
         return frame.has_value() && frame->value.mount_slewing;
     }
 
+    // #4122: whether the next Connect must send the stop of an AbortSlew again when this session ends before a check
+    // has verified it: any motion but a guide pulse, which is short and ends by itself, so that later stop could only
+    // end a slew that another client started since. A pulse whose turn-off did not go out (pulse_error_) does not end
+    // by itself. The check of a stop that is not owed (stop_hold_, stop_slot_) is no motion. Under mutex_.
+    bool stop_to_owe_locked() const {
+        return relink_stop_.stop_owed() || motion_slot_.running() || parking_ || slew_hold_.active(clock_.now()) ||
+               jog_[0] || jog_[1] || pulse_error_[0].has_value() || pulse_error_[1].has_value() ||
+               goto_or_mount_slewing_locked();
+    }
+
     // Whether the slew running now was seen moving the mount: the driver's own (GotoWatch::moved), or a GOTO the mount
     // reports. A stop before that leaves the pier side as it was. Under mutex_.
     bool slew_moved_locked() const {
@@ -2886,11 +3074,14 @@ private:
     // The kept failures a new motion command clears (DESIGN C.7, ascom-contract "until the next command"): Slewing is
     // the completion property every motion shares, so a GOTO, Park, FindHome, Unpark, AbortSlew or a MoveAxis on
     // either axis ends every kept failure, a MoveAxis cap's included (the iOptron precedent clears its cap text on
-    // every initiator). Otherwise a slew that lands would read as failed.
+    // every initiator). Otherwise a slew that lands would read as failed. The same commands end the settle time
+    // (decision 0022 rule 6), and so do a MoveAxis stop of an idle axis and the end of the session. A PulseGuide does
+    // not: it is refused until the settle time has ended.
     void clear_kept_errors_locked() {
         motion_error_.reset();
         stop_error_.reset();
         cap_error_ = {std::nullopt, std::nullopt};
+        settle_.clear();
     }
 
     // Under mutex_: a failed body keeps its error for Slewing (and AtPark / AtHome), ends its watch and its hold. A
@@ -2922,9 +3113,22 @@ private:
         keep_motion_failure_locked(claim, family, text, client_caused);
     }
 
-    // A verified stop the driver's own :Q# made: an MME read within kExpectedMmeWindow from now is still its own.
-    void note_driver_stop_verified() {
+    // :Q# for a motion other than a guide pulse alone (stop_to_owe_locked()). The stop is owed until a check verifies
+    // it, sent or not (relink_stop_, #4029).
+    SendResult stop_motion_wire_locked() {
+        const auto owe = [this](SendResult sent) {
+            relink_stop_.owe(sent.ok() ? std::optional(clock_.now()) : std::nullopt);
+            return sent;
+        };
+        return owe(wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); }));
+    }
+
+    // A verified stop the driver's own :Q# made: an MME read within kExpectedMmeWindow from now is still its own. A
+    // stop that a newer owner of the mount sent meanwhile stays owed.
+    void note_driver_stop_verified(const util::OperationContext& ctx, const util::MotionClaim& claim) {
+        seams_.motion("driver_stop_verified");
         StateLock lock(lock_gate_, StateLock::Mode::State);
+        if (owns_motion_locked(claim, ctx)) relink_stop_.stop_sent();
         if (expected_mme_ > 0) {
             expected_mme_window_.arm(clock_.now(), kExpectedMmeWindow);
         }
@@ -3062,7 +3266,7 @@ private:
         util::check_equatorial_slew_arguments(ra, dec, who);
         InitiatorScope initiator(*this);
         ClientIo io(*this);
-        util::check_equatorial_slew_state(kCommandLimits, gate(who));
+        util::check_equatorial_slew_state(kCommandLimits, SlewGateChecks{{*this, who}});
         refuse_while_goto_locked(who);
         target_ra_ = ra;  // both, once the checks passed (AC:66-67)
         target_dec_ = dec;
@@ -3212,6 +3416,7 @@ private:
         plan.dispatched_at = now;
         plan.deadline.arm(now, plan.budget);
         slew_hold_.arm(now, plan.family == MotionFamily::Home ? kHomeStartGrace : kSlewStartGrace);
+        relink_stop_.stop_sent();  // #4029: a stop from before it is not for this motion
     }
 
     // With the client I/O lock released (`io` is re-taken only for a refused start): the body on motion_slot_. A
@@ -3229,8 +3434,7 @@ private:
                 if (dispatched) {
                     ++expected_mme_;
                 }
-                const SendResult sent =
-                    wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
+                const SendResult sent = stop_motion_wire_locked();
                 text += sent.ok() ? std::string("; the mount was stopped") : "; the stop failed: " + reply_reason(sent);
                 motion_owner_.cancel(util::MotionOwner::kBothAxes);
                 drop_goto_watch_locked();
@@ -3242,18 +3446,27 @@ private:
         }
     }
 
-    // A synchronous slew: waits on the task clock, with no driver lock held, until its body ends; the body's failure
-    // is the call's. An AbortSlew from another client ends the wait without an error.
+    // A synchronous slew: waits on the task clock, with no driver lock held, until its body ends, then until the
+    // settle time ends; the body's failure is the call's. An AbortSlew from another client ends the wait without an
+    // error, and so does a motion command in the settle time. NotConnected when the session ended meanwhile, also
+    // when a reconnect has started another one: the slew belonged to the old one (#3921).
     void wait_for_motion(const util::MotionClaim& claim) {
+        std::optional<std::uint64_t> session;
         for (;;) {
             {
                 StateLock lock(lock_gate_, StateLock::Mode::State);
                 check_connected();
+                if (session.value_or(session_) != session_) {
+                    throw AlpacaException(
+                        "The connection to the Rainbow Astro mount was replaced while the slew was awaited",
+                        AlpacaError::NotConnected);
+                }
+                session = session_;
                 if (!watch_is_locked(claim)) {
                     if (motion_error_ && motion_error_->family == MotionFamily::Goto) {
                         throw AlpacaException(motion_error_->text, AlpacaError::DriverException);
                     }
-                    return;
+                    if (!settle_.active(clock_.now())) return;
                 }
             }
             clock_.sleep_for(kMotionBodyPoll);
@@ -3315,7 +3528,7 @@ private:
             ++expected_mme_;
             mme.armed = true;
         }
-        const SendResult sent = wire().call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
+        const SendResult sent = stop_motion_wire_locked();
         if (!sent.ok()) {
             throw_reply_failure_locked(sent, who + " stop");
         }
@@ -3347,8 +3560,7 @@ private:
             keep_motion_failure(claim, plan.family, plan.who + " failed: " + e.what());
             return false;
         }
-        note_driver_stop_verified();
-        seams_.motion("park_after_pre_stop");
+        note_driver_stop_verified(ctx, claim);
         return true;
     }
 
@@ -3421,7 +3633,7 @@ private:
                 if (!util::enforce_motion_deadline(ctx, clock_, plan.deadline, hooks, deadline_text)) return;
             } catch (const AlpacaException& e) {
                 if (e.what() == deadline_text) {
-                    note_driver_stop_verified();
+                    note_driver_stop_verified(ctx, claim);
                 }
                 keep_motion_failure(claim, plan.family, e.what());
                 return;
@@ -3435,7 +3647,7 @@ private:
             if (!util::run_verified_stop(ctx, clock_, hooks)) {
                 return;
             }
-            note_driver_stop_verified();
+            note_driver_stop_verified(ctx, claim);
             keep_motion_failure(claim, plan.family, text + "; the driver stopped the mount");
         } catch (const AlpacaException& e) {
             keep_motion_failure(claim, plan.family, text + "; " + e.what());
@@ -3499,7 +3711,8 @@ private:
                 case util::Landing::FarMiss: {
                     std::array<char, 32> arcmin{};
                     // A far miss is only ever judged on a reading, so the position is always there.
-                    const double miss_arcsec = position ? util::axis_miss_arcsec(position->position, plan.target) : 0.0;
+                    const double miss_arcsec =
+                        position ? util::landing_miss_arcsec(position->position, plan.target) : 0.0;
                     std::snprintf(arcmin.data(), arcmin.size(), "%.1f", miss_arcsec / 60.0);
                     return {TickAction::Fail,
                             plan.who + " failed: the mount landed " + arcmin.data() + " arcmin from the target"};
@@ -3515,7 +3728,7 @@ private:
         const auto stationary =
             plan.tracking_at_dispatch ? read_equatorial_locked(plan.who) : read_horizontal_locked(plan.who);
         if (stationary && plan.start &&
-            util::axis_miss_arcsec(stationary->position, *plan.start) > kStartMoveToleranceArcsec) {
+            util::axis_movement_arcsec(stationary->position, *plan.start) > kStartMoveToleranceArcsec) {
             progress.started = true;
             if (goto_watch_) goto_watch_->moved = true;  // the read above dropped mutex_
             return {};
@@ -3589,7 +3802,7 @@ private:
             progress.homing_seen = true;
         }
         const bool moved = position && plan.start &&
-                           util::axis_miss_arcsec(position->position, *plan.start) > kStartMoveToleranceArcsec;
+                           util::axis_movement_arcsec(position->position, *plan.start) > kStartMoveToleranceArcsec;
         const bool result_changed = result.ok() && plan.home_before && result.value != *plan.home_before;
         progress.started = progress.started || progress.homing_seen || goto_watch_->cl_seen || moved || result_changed;
         goto_watch_->moved = goto_watch_->moved || progress.started;
@@ -3607,15 +3820,12 @@ private:
         return {};
     }
 
-    // The landing (DESIGN C.6 landing step): SlewSettleTime for a GOTO (Slewing stays true, the body still runs), the
-    // after-GOTO Tracking check (P3 pitfall 5) or Park's :CtL#, then :CY# and, in one locked step, the position, the
-    // pier side, "no GOTO", Slewing false and AtPark / AtHome.
+    // The landing (DESIGN C.6 landing step): the after-GOTO Tracking check (P3 pitfall 5) or Park's :CtL#, then :CY#
+    // and, in one locked step, the position, the pier side, "no GOTO", AtPark / AtHome and Slewing false, for a GOTO
+    // once the settle time that starts here has ended (decision 0022 rule 6). The body does not wait for that, so a
+    // command that ends the settle time finds the landing work done.
     void land_motion(util::OperationContext& ctx, const util::MotionClaim& claim, const MotionPlan& plan,
                      const WatchProgress& progress) {
-        if (plan.family == MotionFamily::Goto) {
-            const int settle = slew_settle_time_seconds_.load();
-            if (settle > 0 && !ctx.wait_for(std::chrono::seconds(settle))) return;
-        }
         ClientIo io(*this);
         const auto owned = [&] { return owns_motion_locked(claim, ctx) && watch_is_locked(claim); };
         if (!owned()) return;
@@ -3705,10 +3915,13 @@ private:
                 ALPACA_LOG_INFO(kLogTag, "Parked");
                 break;
             case MotionFamily::Home:
+                // TODO(rainbowastro-hw): whether the mount still tracks after :Ch#. If it does, it leaves home while
+                // AtHome reads true, and the landing has to turn Tracking off first (#3921).
                 at_home_ = true;
                 ALPACA_LOG_INFO(kLogTag, "FindHome: the mount is at home");
                 break;
             case MotionFamily::Goto:
+                settle_.landed(clock_.now());
                 ALPACA_LOG_INFO(kLogTag, plan.who + ": landed");
                 break;
         }
@@ -3735,20 +3948,39 @@ private:
     }
 
     // With no driver lock held, so the StateLock below cannot find this thread's lock table full (its only throw). A
-    // start the slot refuses is logged: the stop went out, the check is the safety net.
+    // check the slot refuses to start verified nothing: Slewing raises it until the next command or a reconnect, and
+    // the stop is owed (#4146).
     void start_stop_check(const StopCheck& check) noexcept {
         seams_.motion("abort_before_verify");
+        // Held across the epoch check and stop_slot_.start(), so an older check never takes the place of a newer one
+        // (issue #4057). Only a newer epoch skips the start: a MoveAxis(axis, 0) on an idle axis takes the axis but
+        // starts no check, so the hold armed for this one stays.
+        const std::lock_guard<std::mutex> start_lock(stop_check_start_mutex_);
+        {
+            StateLock lock(lock_gate_, StateLock::Mode::State);
+            if (stop_epoch_ != check.epoch) return;
+        }
         try {
             stop_slot_.start([this, check](util::OperationContext& ctx) { run_stop_check(ctx, check); });
         } catch (const std::exception& e) {
-            {
-                StateLock lock(lock_gate_, StateLock::Mode::State);
-                if (stop_epoch_ == check.epoch) {
-                    stop_hold_.clear();
-                }
-            }
-            ALPACA_LOG_WARN(kLogTag, check.who + ": the stop check did not start (" + e.what() + ")");
+            fail_stop_check_start(check, e.what());
+        } catch (...) {
+            fail_stop_check_start(check, "unknown exception");
         }
+    }
+
+    void fail_stop_check_start(const StopCheck& check, const std::string& what) noexcept {
+        StateLock lock(lock_gate_, StateLock::Mode::State);
+        if (stop_epoch_ != check.epoch || !connected_.load()) return;
+        stop_hold_.clear();
+        keep_unverified_stop_locked(check, "the stop is not verified, the stop check did not start (" + what + ")");
+    }
+
+    // Under mutex_. #4122: a stop that no check could verify is owed, also when it was sent for a guide pulse.
+    void keep_unverified_stop_locked(const StopCheck& check, const std::string& text) {
+        if (!relink_stop_.stop_owed()) relink_stop_.owe(clock_.now());
+        stop_error_ = text;
+        ALPACA_LOG_ERROR(kLogTag, check.who + ": " + text);
     }
 
     bool owns_stop_check_locked(const StopCheck& check, const util::OperationContext& ctx) const {
@@ -3803,8 +4035,7 @@ private:
             } catch (const AlpacaException& e) {
                 StateLock lock(lock_gate_, StateLock::Mode::State);
                 if (owns_stop_check_locked(check, ctx)) {
-                    stop_error_ = e.what();
-                    ALPACA_LOG_ERROR(kLogTag, check.who + ": " + e.what());
+                    keep_unverified_stop_locked(check, e.what());
                 }
                 return;
             }
@@ -3812,6 +4043,7 @@ private:
             seams_.motion("stop_check_before_restore");
             ClientIo io(*this);
             if (!owns_stop_check_locked(check, ctx)) return;
+            relink_stop_.stop_sent();
             (void)restore_written_presets_locked();
             const Wire w = wire();
             std::optional<bool> tracking_now;
@@ -3954,10 +4186,12 @@ private:
         // Sky-referenced, as Sky-Watcher (#297) and iOptron (#2424): a positive axis-0 rate raises RA (:Me#), a
         // positive axis-1 rate raises Dec on both pier sides (dec_wire_direction()). Refused while the side is
         // unknown, before anything is sent. The served :CY# is re-read at every GOTO, Park and FindHome landing, after
-        // a verified stop check and every fifth poll tick; the end of a jog, or a handset or external slew, can leave
-        // it up to one slow tick old.
+        // a verified stop check, for the next Dec command after a jog, and every fifth poll tick; a handset or
+        // external slew can leave it up to one slow tick old.
+        if (axis == 1) refresh_dec_jog_side_locked("MoveAxis");
         const Direction dir = axis == 0 ? (rate > 0.0 ? Direction::Positive : Direction::Negative)
                                         : dec_wire_direction(rate > 0.0, past_pole_or_throw_locked("MoveAxis"));
+        if (axis == 1) watch_dec_jog_locked();
         const auto current = slot_value_locked(slot);
         const bool write = !current || !same_rate(*current, rate_plan.encoded_times_sidereal);
         {
@@ -4065,7 +4299,7 @@ private:
         }
         if (goto_watch_.has_value() || motion_slot_.live()) {
             ++expected_mme_;
-            const SendResult sent = w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.stop_all(); });
+            const SendResult sent = stop_motion_wire_locked();
             if (!sent.ok()) {
                 if (expected_mme_ > 0) {
                     --expected_mme_;
@@ -4087,6 +4321,7 @@ private:
         jog_[index] = false;
         jog_rate_[index] = 0.0;
         cap_error_[index].reset();
+        settle_.clear();
         rates_.release_axes(bit);
         (void)restore_written_presets_locked();
         if (jog_session) {
@@ -4222,6 +4457,7 @@ private:
         if (!jog_owned_locked(axis, claim, &ctx)) return;
         const auto index = static_cast<std::size_t>(axis);
         cap_error_[index] = text;
+        last_failed_cap_ = outcome == util::MoveAxisCap::Outcome::StopFailed ? std::optional{index} : std::nullopt;
         if (outcome == util::MoveAxisCap::Outcome::StopFailed) {
             ALPACA_LOG_ERROR(kLogTag, text);  // the axis may still move: the jog stays in the relink roster
             return;
@@ -4398,6 +4634,7 @@ private:
         check_connected();
         refuse_while_faulted_locked(who);
         refuse_while_moving_locked(who);
+        end_dec_jog_watch_locked(who);
         const SendResult sent = wire().call([value, latitude_coordinate](RainbowAstroProtocolWrapper& protocol) {
             return latitude_coordinate ? protocol.set_site_latitude(value) : protocol.set_site_longitude(value);
         });
@@ -4431,11 +4668,17 @@ private:
         ClientIo io(*this);
         util::check_sync_state(kCommandLimits, gate(who));
         refuse_while_moving_locked(who);
+        end_dec_jog_watch_locked(who);
         const PolledFrame frame = served_frame_locked();
         util::check_sync_bound(who, util::MountPosition{frame.ra_hours, frame.dec_degrees},
                                util::MountPosition{ra, dec}, max_sync_offset_degrees());
         target_ra_ = ra;
         target_dec_ = dec;
+        // #4018: a sync can move the Dec-axis zero the mount reports (:CG3#), so the held zero and the angle that goes
+        // with it are dropped before the send. Whatever fails from here on, the poll's slow tier reads both again
+        // (sample_locked()); pier_side_latch_ keeps the side until then: a sync moves no axis.
+        dec_axis_offset_.reset();
+        polled_.write([](PolledFrame& held) { held.axis_angles.reset(); });
         const Wire w = wire();
         const SendResult sent =
             w.call([ra, dec](RainbowAstroProtocolWrapper& protocol) { return protocol.sync(ra, dec); });
@@ -4450,34 +4693,27 @@ private:
             require_locked(w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.read_declination(); }),
                            std::string(who) + " read back (:GD#)");
         const util::MountPosition now_reads{ra_read, dec_read};
-        if (util::axis_miss_arcsec(now_reads, util::MountPosition{ra, dec}) > kSyncConfirmToleranceArcsec) {
+        if (util::landing_miss_arcsec(now_reads, util::MountPosition{ra, dec}) > kSyncConfirmToleranceArcsec) {
             throw AlpacaException(
                 std::string(who) + " was not confirmed: the mount now reads " + format_position(ra_read, dec_read),
                 AlpacaError::DriverException);
         }
-        // A sync can move the Dec-axis zero the mount reports (:CG3#). A failed read drops the pre-sync value rather
-        // than keep a zero the sync may have moved: the poll's slow tier asks again (sample_locked()), and
-        // pier_side_latch_ keeps the side until then: a sync moves no axis.
+        // The new zero and the :CY# angle are published together below, in one locked step (#3986).
         const auto offset =
             w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.read_dec_axis_offset(); });
-        if (offset.ok()) {
-            dec_axis_offset_ = offset.value;
-        } else if (is_loss(offset.status)) {
+        if (is_loss(offset.status)) {
             throw_reply_failure_locked(offset, std::string(who) + " (:CG3#)");
-        } else {
-            dec_axis_offset_.reset();
         }
         const auto angles = w.call([](RainbowAstroProtocolWrapper& protocol) { return protocol.read_axis_angles(); });
         if (is_loss(angles.status)) {
             throw_reply_failure_locked(angles, std::string(who) + " (:CY#)");
         }
+        if (offset.ok()) dec_axis_offset_ = offset.value;
         polled_.write([&](PolledFrame& held) {
             held.ra_hours = ra_read;
             held.dec_degrees = dec_read;
             if (angles.ok()) {
                 held.axis_angles = angles.value;
-            } else {
-                held.axis_angles.reset();  // the pre-sync angle does not go with the re-read :CG3# zero
             }
         });
         ALPACA_LOG_INFO(kLogTag, std::string(who) + " to " + format_position(ra, dec));
@@ -4664,6 +4900,8 @@ private:
     bool at_park_ = false;
     bool parking_ = false;
     bool at_home_ = false;
+    // Under mutex_: moves on with every connect and disconnect. After a link loss check_connected() refuses until then.
+    std::uint64_t session_ = 0;
     double park_altitude_degrees_;  // the SetPark position (Park slews there with :Sa/:Sz/:MA#)
     double park_azimuth_degrees_;
     std::optional<Site> site_;
@@ -4673,18 +4911,25 @@ private:
     bool client_utc_warned_ = false;
     mutable bool pier_side_fallback_warned_ = false;  // past_pole_locked()'s WARN, once per connection
     // The side past_pole_locked() answers without an axis reading (true: pierWest): the side last read, else the
-    // hour-angle prediction. Predicted again when a slew ends (repredict_pier_side_locked()), never by a Sync.
+    // hour-angle prediction. Predicted again when a slew ends (repredict_pier_side_locked()), turned over when a Dec
+    // jog passes a pole (follow_dec_jog_locked()), never changed by a Sync.
     mutable std::optional<bool> pier_side_latch_;
+    std::optional<DecJogWatch> dec_jog_watch_;  // from a MoveAxis on axis 1 until kDecJogRunOut after its stop
     std::atomic<std::uint64_t> utc_write_generation_{0};
     std::optional<std::pair<double, double>> axis_rate_range_;
     RateRegister rates_;
     util::MotionOwner motion_owner_;
+    // The next Connect stops the mount first: a motion ran when the link was lost, or a :Q# for a motion is not
+    // verified (#4029). A verified stop, polls of a mount at rest or an accepted GOTO, Park or FindHome end it, a
+    // Disconnect does not. Under mutex_.
     util::RelinkMotionStop relink_stop_;
     std::optional<GotoWatch> goto_watch_;
     std::optional<KeptMotionError> motion_error_;
     std::array<std::optional<std::string>, 2> cap_error_;
+    std::optional<std::size_t> last_failed_cap_;  // only read while both axes have a report
     std::optional<std::string> stop_error_;
     util::HoldWindow slew_hold_;
+    util::SlewSettle settle_;  // SlewSettleTime (lock-free) and the settle time a landed GOTO opens (under mutex_)
     util::HoldWindow stop_hold_;
     std::array<util::HoldWindow, 2> pulse_hold_;
     std::array<bool, 2> pulse_turn_off_owed_{};
@@ -4695,6 +4940,7 @@ private:
     std::optional<bool> tracking_before_move_;
     int expected_mme_ = 0;  // MME frames the driver's own :Q# will cause (B.4)
     util::HoldWindow expected_mme_window_;
+    std::mutex stop_check_start_mutex_;  // orders a newer stop check's start after an older one's (issue #4057)
     std::uint64_t stop_epoch_ = 0;
     std::optional<std::uint64_t> stop_check_epoch_;  // the epoch the running stop check started with
     bool loss_noted_ = false;
@@ -4707,7 +4953,6 @@ private:
     std::atomic<double> aperture_diameter_m_{0.0};
     std::atomic<double> focal_length_m_{0.0};
     std::atomic<double> site_elevation_m_;  // NaN until configured or a client sets it
-    std::atomic<int> slew_settle_time_seconds_{0};
 
     // The poll's control flags.
     std::atomic<bool> skip_next_probe_{false};

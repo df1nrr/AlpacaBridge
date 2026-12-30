@@ -51,6 +51,7 @@ set(TEST_SOURCES
     test_polled_state.cpp
     test_fifo_mutex.cpp
     test_link_epoch.cpp
+    test_single_link.cpp
     # The bounded outbound TCP connect the mount wrappers share (#2711).
     test_tcp_connect.cpp
     # The TCP endpoint claim the ZWO and Rainbow Astro mount wrappers share.
@@ -66,10 +67,12 @@ set(TEST_SOURCES
     test_filterwheel_slots.cpp
     test_utc_offset.cpp
     test_hold_window.cpp
+    test_slew_settle.cpp
     test_shared_link_registry.cpp
     test_rate_offset_model.cpp
     test_pointing_math.cpp
     test_fake_mount_motion_model.cpp
+    test_fake_mount_server.cpp
     test_fake_timed_completion.cpp
     test_telescope_command_gate.cpp
     test_camera_frame_request.cpp
@@ -249,6 +252,10 @@ if(TARGET alpacacore_ioptron)
     list(APPEND TEST_SOURCES test_ioptron_polled_state.cpp)
     # AbortSlew fences the async dispatch thread (issue #768).
     list(APPEND TEST_SOURCES test_ioptron_abort_slew.cpp)
+    # The correcting GOTO of an Alt/Az slew (issue #4016).
+    list(APPEND TEST_SOURCES test_ioptron_alt_az_correction.cpp)
+    # Tracking after a jog in a GOTO and after a failed blocking slew, a pulse during a stop check (issue #4017).
+    list(APPEND TEST_SOURCES test_ioptron_motion_end_tracking.cpp)
     # Mull survivors of the telescope driver, lines 387-2181 (issue #3149, group T1).
     list(APPEND TEST_SOURCES test_ioptron_mutation_t1.cpp)
     # Mull survivors of the telescope driver's MoveAxis cap, clock sync and conversions (issue #3149, group T3).
@@ -335,6 +342,7 @@ if(TARGET alpacacore_rainbowastro)
     list(APPEND TEST_SOURCES test_rainbowastro_wrapper.cpp)
     list(APPEND TEST_SOURCES test_rainbowastro_clock_trust.cpp)
     list(APPEND TEST_SOURCES test_rainbowastro_telescope_deferred_connect.cpp)
+    list(APPEND TEST_SOURCES test_rainbowastro_mount_sequences.cpp)
     # The telescope [stress] registration (check_stress_registration.py rule 4: listed inside this block).
     list(APPEND TEST_SOURCES test_rainbowastro_concurrency_stress.cpp)
 endif()
@@ -445,6 +453,9 @@ if(TARGET alpacacore_svbony_power)
     list(APPEND TEST_SOURCES test_svbony_sv241_protocol.cpp test_svbony_sv241_switch.cpp
          test_svbony_sv241_concurrency_stress.cpp)
 endif()
+if(TARGET alpacacore_svbony_focuser)
+    list(APPEND TEST_SOURCES test_svbony_sv242_focuser.cpp test_svbony_sv242_concurrency_stress.cpp)
+endif()
 if(TARGET alpacacore_gphoto)
     list(APPEND TEST_SOURCES test_gphoto_camera.cpp)
     # Fault-injectable GPhotoSDK/RawDecoder seam (issue #489): connect,
@@ -510,6 +521,7 @@ if(TARGET alpacacore_bisque)
 endif()
 if(TARGET alpacacore_touptek)
     list(APPEND TEST_SOURCES test_touptek_camera.cpp)
+    list(APPEND TEST_SOURCES test_touptek_camera_identity.cpp)
     list(APPEND TEST_SOURCES test_touptek_focuser.cpp)
     list(APPEND TEST_SOURCES test_touptek_filterwheel.cpp)
     # The thermal switch (camera dew heater + fan) uses the camera SDK only, so
@@ -633,6 +645,10 @@ endif()
 if(TARGET alpacacore_svbony_power)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_svbony_power)
     target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_SVBONY_POWER)
+endif()
+if(TARGET alpacacore_svbony_focuser)
+    target_link_libraries(alpacacore_tests PRIVATE alpacacore_svbony_focuser)
+    target_compile_definitions(alpacacore_tests PRIVATE ALPACACORE_ENABLE_SVBONY_FOCUSER)
 endif()
 if(TARGET alpacacore_gphoto)
     target_link_libraries(alpacacore_tests PRIVATE alpacacore_gphoto)

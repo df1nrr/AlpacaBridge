@@ -1444,12 +1444,14 @@ TEST_CASE("SkyWatcher serial - late loss joins an old pulse before reconnecting"
     auto driver =
         sw::create_skywatcher_telescope(0, serial_info(port.path.string()), -37.0, 175.0, 50.0, std::move(protocol));
     driver->set_connected(true);
+    driver->set_tracking(true);
+    const auto starts = board.count_frames('J');
     // Only the fake board moves. Wait for dispatch before introducing the loss.
     driver->pulse_guide(0, 400);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (board.count_frames('J') == 0 && std::chrono::steady_clock::now() < deadline)
+    while (board.count_frames('J') == starts && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    REQUIRE(board.count_frames('J') > 0);
+    REQUIRE(board.count_frames('J') > starts);
     probe->arm([&] {
         board.sever_link();
         port.repoint(replugged.slave_path());
@@ -1601,7 +1603,8 @@ TEST_CASE("SkyWatcher serial - a silent board latches a link fault after three e
     const int frames_while_faulted = board.count_frames('j');
     require_alpaca_error([&] { (void)protocol.inquire_position(sw::kAxisRa); },
                          alpacacore::AlpacaError::DriverException);
-    CHECK(board.count_frames('j') > frames_while_faulted);
+    // The quiet wire ends the wait in virtual time, so the board's thread may read the frame after the call returned.
+    CHECK(wait_until([&] { return board.count_frames('j') > frames_while_faulted; }, 5s));
 
     const std::uint64_t epoch_before = protocol.link_recovery_epoch();
     mute(board, wire, false);
@@ -2429,6 +2432,7 @@ TEST_CASE("SkyWatcher serial - a Dec pulse whose ':K' is lost stops before the f
     auto driver = sw::create_skywatcher_telescope(0, info, -37.0, 175.0, 50.0);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
+    driver->set_tracking(true);
     REQUIRE_FALSE(board.axis_running(sw::kAxisDec));
 
     constexpr int kPulseMs = 500;

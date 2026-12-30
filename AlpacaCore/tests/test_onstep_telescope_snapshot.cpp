@@ -54,6 +54,7 @@ using alpacacore::test::ScriptedOnStep;
 using alpacacore::test::onstep_telescope::connect_rates;
 using alpacacore::test::onstep_telescope::goto_started;
 using alpacacore::test::onstep_telescope::has_entry;
+using alpacacore::test::onstep_telescope::kParkedStatus;
 using alpacacore::test::onstep_telescope::pause_poll_inside_its_tick;
 using alpacacore::test::onstep_telescope::Rig;
 using alpacacore::test::onstep_telescope::show;
@@ -153,6 +154,26 @@ TEST_CASE("OnStep snapshot - a write is read back at once and a poll that sample
     REQUIRE(rig.tick());
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK(std::abs(rig.driver->get_right_ascension() - 12.0) < 1e-6);  // the mount's own answer again
+}
+
+// OnStepX 10.30h answers :GZ# `360*00:00` at home (a DIY controller): the wrapper wraps the azimuth into [0, 360), so
+// the connect's read, the poll frame and a read after a slew all say 0.
+// Falsified by: get_alt_az() in onstep_protocol_wrapper.cpp passing the parsed azimuth through (Azimuth reads 360).
+TEST_CASE("OnStep snapshot - an azimuth of 360 at home reads 0", "[onstep][telescope][snapshot]") {
+    Rig rig;
+    rig.mount->az_text = "360*00:00#";
+    rig.connect();
+    rig.pause();
+    CHECK(rig.driver->get_azimuth() == 0.0);  // the connect's read
+    rig.mount->az_text = "180*00:00#";
+    REQUIRE(rig.tick());
+    REQUIRE(rig.driver->get_azimuth() == Approx(180.0));
+    rig.mount->az_text = "360*00:00#";
+    REQUIRE(rig.tick());
+    CHECK(rig.driver->get_azimuth() == 0.0);  // the poll frame
+    rig.mount->az_text = "359*59:59#";
+    REQUIRE(rig.tick());
+    CHECK(rig.driver->get_azimuth() == Approx(360.0 - 1.0 / 3600.0).margin(1e-9));  // just under 360 stays
 }
 
 TEST_CASE("OnStep snapshot - DeviceState TimeStamp is when the poll measured, not when it was asked",
@@ -816,8 +837,12 @@ TEST_CASE("OnStep PolledState - getters answer during a slow tick, three failed 
     rig.clock().advance(seconds(1));  // the first tick: five exchanges at 200 ms each
     for (int i = 0; i < 2000 && mount.exchanges.load() == before; ++i) std::this_thread::sleep_for(milliseconds(1));
     REQUIRE(mount.exchanges.load() > before);  // the tick is inside its exchanges
-    CHECK(alpacacore::test::timed([&] { (void)rig.driver().get_right_ascension(); }) < milliseconds(20));
-    CHECK(alpacacore::test::timed([&] { (void)rig.driver().get_device_state(); }) < milliseconds(20));
+    // A slow try is repeated on a busy host; one as slow as half an exchange waited for the tick and fails at once.
+    const auto answers = [](const auto& getter) {
+        return alpacacore::test::returns_within(milliseconds(20), getter, {}, milliseconds(100));
+    };
+    CHECK(answers([&] { (void)rig.driver().get_right_ascension(); }));
+    CHECK(answers([&] { (void)rig.driver().get_device_state(); }));
     REQUIRE(rig.clock().wait_for_woken_settled(seconds(5)));
     REQUIRE(rig.clock().wait_for_waiters(1, seconds(2)));
     mount.latency_ms = 0;
@@ -845,4 +870,122 @@ TEST_CASE("OnStep PolledState - getters answer during a slow tick, three failed 
     CHECK_FALSE(rig.driver().get_connected());
     CHECK(error_code_of([&] { (void)rig.driver().get_right_ascension(); }) == alpacacore::AlpacaError::NotConnected);
     CHECK(rig.driver().get_link_fault().find("lost") != std::string::npos);
+}
+
+// The tick that first shows a motion ended reads Alt/Az itself: the Alt/Az read stays on every second tick, and a
+// non-full tick that copied them from a mid-motion frame served "not slewing" beside a position from before the stop
+// (seen on a DIY OnStepX controller, 2026-12-20: 45.130/89.913, then 45.169/90.142 half a second later, mount still).
+// Falsified by: sample_locked() reading :GA#/:GZ# only with `full` (the end frame reports the mid-motion 45/90).
+TEST_CASE("OnStep snapshot - the frame that shows a motion ended carries the Alt/Az read after the stop",
+          "[onstep][telescope][snapshot][altaz-end]") {
+    const auto [moving, ended] = GENERATE(std::pair<const char*, const char*>{"pEW180#", "NpEW180#"},       // a GOTO
+                                          std::pair<const char*, const char*>{"NIpEW180#", kParkedStatus},  // a park
+                                          std::pair<const char*, const char*>{"NgpEW180#", "NpEW180#"},   // a MoveAxis
+                                          std::pair<const char*, const char*>{"NhpEW180#", "NpEW180#"});  // a home
+    INFO(moving << " -> " << ended);
+    Rig rig;
+    rig.connect();
+    rig.pause();
+    rig.mount->set_alt_az("+45*00#", "090*00#");
+    show(rig, moving, true);  // a full tick: the mid-motion Alt/Az
+    CHECK(rig.driver->get_altitude() == Approx(45.0).margin(1e-6));
+
+    rig.mount->set_alt_az("+46*30#", "091*00#");  // the mount stopped a little further on
+    show(rig, ended, false);                      // a non-full tick shows the end
+    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+    CHECK(rig.driver->get_azimuth() == Approx(91.0).margin(1e-6));
+
+    // A tick at rest and not full keeps the frame's Alt/Az: the cadence is unchanged.
+    rig.mount->set_alt_az("+10*00#", "010*00#");
+    show(rig, ended, false);
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+}
+
+// A control path's :GU# can see the motion end before the poll does: it writes the stopped status into the held frame
+// beside the mid-motion Alt/Az, and the next non-full tick, finding the frame already stopped, would not read them.
+// The write marks the frame (PolledFrame::altaz_owed) and the next tick reads Alt/Az once. AbortSlew's refresh of a
+// GOTO that owes a tracking restore is the control path here.
+// Falsified by: sample_locked() without `previous.altaz_owed ||` in altaz_due (the tick after the abort serves 45/90).
+TEST_CASE("OnStep snapshot - a motion end a control path read first still gets the Alt/Az read on the next tick",
+          "[onstep][telescope][snapshot][altaz-end]") {
+    Rig rig;
+    rig.connect();
+    rig.pause();
+    rig.mount->set_alt_az("+45*00#", "090*00#");
+    rig.driver->slew_to_coordinates_async(12.0, 45.0);  // tracking was on: AbortSlew reads :GU# to judge the restore
+    show(rig, "pEW180#", true);                         // a full tick: the mid-motion Alt/Az
+    CHECK(rig.driver->get_altitude() == Approx(45.0).margin(1e-6));
+
+    rig.mount->set_alt_az("+46*30#", "091*00#");  // the mount stopped a little further on
+    rig.mount->set_status("NpEW180#");
+    rig.driver->abort_slew();  // its :GU# shows the end first and writes it through
+    CHECK_FALSE(rig.driver->get_slewing());
+
+    rig.mount->clear_log();
+    REQUIRE(rig.tick(false));  // the frame is already stopped: only the owed flag brings the read
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+    CHECK(rig.driver->get_azimuth() == Approx(91.0).margin(1e-6));
+    CHECK(rig.mount->count(":GA#") == 1);
+
+    // Paid once: a tick at rest and not full keeps the frame's Alt/Az and asks for none.
+    rig.mount->set_alt_az("+10*00#", "010*00#");
+    rig.mount->clear_log();
+    REQUIRE(rig.tick(false));
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+    CHECK(rig.mount->count(":GA#") == 0);
+}
+
+// A control path's write-through can end a motion too: a Park the mount answers "already parked" (:GE# 09) writes
+// parked and not slewing into a frame that showed a GOTO, and the status it then reads equals the frame's and is not
+// written, so only write_status_locked() can owe the Alt/Az read.
+// Falsified by: write_status_locked() without `frame.altaz_owed = true` (the tick after the Park serves 45/90).
+TEST_CASE("OnStep snapshot - a write-through that ends a motion still gets the Alt/Az read on the next tick",
+          "[onstep][telescope][snapshot][altaz-end]") {
+    Rig rig;
+    rig.connect();
+    rig.pause();
+    rig.mount->set_alt_az("+45*00#", "090*00#");
+    show(rig, "pEW180#", true);  // a full tick: a GOTO, the mid-motion Alt/Az
+    CHECK(rig.driver->get_altitude() == Approx(45.0).margin(1e-6));
+
+    // The mount keeps showing the GOTO through the Park's stop-settle wait; it stops, parked, as it takes the
+    // body's :hP# and answers 09.
+    auto& mount = *rig.mount;
+    std::atomic<bool> answered{false};
+    mount.refuse(":hP", "09#");  // already parked
+    mount.set_on_command([&mount, &answered](const std::string& command) {
+        if (command == ":hP#") {
+            mount.set_alt_az("+46*30#", "091*00#");
+            mount.set_status(kParkedStatus);
+            answered = true;
+        }
+    });
+    rig.driver->park();
+    const auto give_up = std::chrono::steady_clock::now() + seconds(20);
+    while (!answered.load() && std::chrono::steady_clock::now() < give_up) {
+        if (rig.clock.wait_for_waiters(1, milliseconds(50))) {
+            rig.clock.advance(milliseconds(100));
+            (void)rig.clock.wait_for_woken_settled(seconds(5));
+        }
+    }
+    REQUIRE(answered.load());
+    mount.set_on_command({});
+    const auto parked_by = std::chrono::steady_clock::now() + seconds(5);
+    while (rig.driver->get_slewing() && std::chrono::steady_clock::now() < parked_by) {
+        std::this_thread::sleep_for(milliseconds(1));  // the body writes the stop after the mount's answer
+    }
+    CHECK_FALSE(rig.driver->get_slewing());
+
+    rig.mount->clear_log();
+    REQUIRE(rig.tick(false));  // the frame is already stopped: only the owed flag brings the read
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+    CHECK(rig.driver->get_azimuth() == Approx(91.0).margin(1e-6));
+    CHECK(rig.mount->count(":GA#") == 1);
+
+    rig.mount->set_alt_az("+10*00#", "010*00#");
+    rig.mount->clear_log();
+    REQUIRE(rig.tick(false));
+    CHECK(rig.driver->get_altitude() == Approx(46.5).margin(1e-6));
+    CHECK(rig.mount->count(":GA#") == 0);
 }

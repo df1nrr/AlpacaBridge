@@ -56,6 +56,7 @@ using alpacacore::test::age_past_connect_grace;
 using alpacacore::test::FakeIoptronMount;
 using alpacacore::test::FakeTaskClock;
 using alpacacore::test::require_alpaca_error;
+using alpacacore::test::run_stepping_clock;
 using alpacacore::test::wait_for_ioptron_connect_parked;
 using alpacacore::test::wait_until;
 using namespace std::chrono_literals;
@@ -142,23 +143,6 @@ std::string last_pulse(const FakeIoptronMount& mount) {
 }
 
 int pulse_commands(const FakeIoptronMount& mount) { return mount.count(":Z"); }
-
-// Runs `call` (a call that waits on the clock) on its own thread, stepping the clock 500 ms at a time until it
-// returns, and returns what it threw.
-std::exception_ptr run_stepping_clock(FakeTaskClock& clock, const std::function<void()>& call) {
-    auto done = std::async(std::launch::async, [&]() -> std::exception_ptr {
-        try {
-            call();
-        } catch (...) {
-            return std::current_exception();
-        }
-        return nullptr;
-    });
-    for (int i = 0; i < 2000 && done.wait_for(5ms) != std::future_status::ready; ++i) {
-        advance_polling(clock, 500ms);
-    }
-    return done.get();
-}
 
 std::string message_of(const std::exception_ptr& error, int* code = nullptr) {
     try {
@@ -1057,35 +1041,42 @@ TEST_CASE("iOptron telescope - a landing read is steady only when both axes move
     }
 }
 
-TEST_CASE("iOptron telescope - a synchronous GOTO's far miss is measured on the sky, on each axis, and named",
+TEST_CASE("iOptron telescope - a synchronous GOTO's far miss is measured on the sky and named",
           "[ioptron][telescope][unit][fake][goto][landing][mutation]") {
     const alpacacore::test::CaseWatchdog watchdog(std::chrono::seconds(300));  // a hang fails, not stalls
     SECTION("1000 arcsec of RA at Dec 60 is 500 on the sky: a landing") {
         LandingRig rig(1000.0);
         CHECK(message_of(run_landing(rig, 5.5, 60.0).error).empty());
     }
-    SECTION("exactly 600 arcsec of RA at Dec 0 is a landing") {
-        LandingRig rig(600.0);
+    SECTION("599 arcsec of RA at Dec 0 is a landing") {
+        LandingRig rig(599.0);
         CHECK(message_of(run_landing(rig, 0.0, 0.0).error).empty());
     }
-    SECTION("exactly 600 arcsec of Dec is a landing") {
+    SECTION("599 arcsec of Dec is a landing") {
         LandingRig rig(0.0);
         const auto run = run_landing(rig, 5.5, 0.0, [&](int read) {
-            if (read == 0) rig.mount.set_position(5.5, 600.0 / 3600.0);
+            if (read == 0) rig.mount.set_position(5.5, 599.0 / 3600.0);
         });
         CHECK(message_of(run.error).empty());
+    }
+    SECTION("500 arcsec of RA and 500 of Dec is 707 in total: a far miss (#4147)") {
+        LandingRig rig(500.0);
+        const auto run = run_landing(rig, 5.5, 0.0, [&](int read) {
+            if (read == 0) rig.mount.set_position(5.5 + 500.0 / 54000.0, 500.0 / 3600.0);
+        });
+        CHECK(contains(message_of(run.error), "the mount stopped 707 arcsec from the target"));
     }
     SECTION("3600 arcsec of RA at Dec 0 fails and names it") {
         LandingRig rig(3600.0);
         const auto run = run_landing(rig, 5.5, 0.0);
-        CHECK(contains(message_of(run.error), "the mount stopped 3600 arcsec (RA) and 0 arcsec (Dec) from the target"));
+        CHECK(contains(message_of(run.error), "the mount stopped 3600 arcsec from the target"));
     }
     SECTION("1800 arcsec of Dec fails and names it") {
         LandingRig rig(0.0);
         const auto run = run_landing(rig, 5.5, 20.0, [&](int read) {
             if (read == 0) rig.mount.set_position(5.5, 20.5);
         });
-        CHECK(contains(message_of(run.error), "the mount stopped 0 arcsec (RA) and 1800 arcsec (Dec) from the target"));
+        CHECK(contains(message_of(run.error), "the mount stopped 1800 arcsec from the target"));
     }
 }
 
@@ -1380,12 +1371,16 @@ TEST_CASE("iOptron telescope - a deadline stop the mount ignores ends the GOTO a
     auto driver = connected_driver(mount, clock);
     alpacacore::test::MotionWorker bound;
     io::seams_for_testing(*driver).motion_bound_watchdog_spawn.set(bound.spawn());
+    alpacacore::test::MotionWorker check;
+    io::seams_for_testing(*driver).stop_verify_spawn.set(check.spawn());
 
     driver->slew_to_coordinates_async(5.5, 10.0);  // a 73 s deadline
     REQUIRE(wait_for_goto_dispatch(mount));
     REQUIRE(bound.parked(clock));
     advance_polling(clock, 72s);
     REQUIRE(advance_verify_until(clock, [&] { return mount.count(":Q#") >= 1; }, 10s));  // the deadline's stop
+    REQUIRE(check.parked(clock));
+    REQUIRE(advance_verify_until(clock, [&] { return check.state->exited.load(); }, 8s));  // it ends with an error
     CHECK_NOTHROW(driver->pulse_guide(2, 100));
     CHECK_NOTHROW(driver->pulse_guide(0, 100));
     driver->set_connected(false);

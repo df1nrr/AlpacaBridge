@@ -24,6 +24,7 @@
 #include <alpacacore/util/pointing.h>
 #include <alpacacore/util/poll_settle.h>
 #include <alpacacore/util/polled_state.h>
+#include <alpacacore/util/slew_settle.h>
 #include <alpacacore/util/telescope_command_gate.h>
 #include <alpacacore/util/test_seams.h>
 #include <alpacacore/vendor/celestron/celestron_cgx_geometry.h>
@@ -708,7 +709,9 @@ private:
     // verified one or fails. Guarded by mutex_. Its read_at is recorded but never shifts the position: Sync turns
     // Tracking off before the label writes, so the served age is zero while this pair is held.
     std::optional<CgxFrame> sync_served_pair_;
-    bool motion_state_unverified_ = false;
+    // True from construction (#3908): a killed service leaves the mount tracking or slewing, and this driver has not
+    // seen a stop yet. Every reader checks the connection first.
+    bool motion_state_unverified_ = true;
     bool slew_in_progress_ = false;
     bool restore_tracking_after_slew_ = false;
     // Controller labels to restore after hardware homing. Sync shifts both
@@ -1131,8 +1134,10 @@ void CelestronCgxTelescopeDriver::set_connected(bool connected) {
             motion_state_unverified = motion_state_unverified_;
         }
         // Over TCP the adapter may have served another client (the SkyPortal app) since this driver last saw the
-        // mount, so every Connect takes it over with a verified stop; USB stops only after unverified motion.
-        if (motion_state_unverified || tcp_) stop_axes_checked();
+        // mount, so every Connect takes it over with a verified stop; USB stops only after unverified motion, which a
+        // new driver's first Connect always has (#3908). The mount may be in a full-speed GOTO, which needs more than
+        // the 500 ms cleanup budget to stop (failure 0014).
+        if (motion_state_unverified || tcp_) stop_axes_checked(std::chrono::seconds(3));
         const std::string firmware =
             "RA " + motor_version(ra_version.payload) + ", Dec " + motor_version(dec_version.payload);
         {
@@ -1459,15 +1464,18 @@ void CelestronCgxTelescopeDriver::set_guide_rate_declination(double value) {
 bool CelestronCgxTelescopeDriver::get_is_pulse_guiding() const {
     require_connected();
     require_healthy_transport();
-    if (const auto failure = pulse_failure()) {
-        throw AlpacaException("Celestron CGX pulse guide failed: " + *failure, AlpacaError::DriverException);
-    }
     // Driver state, not the wire: the guide body runs until the mount reports the packet inactive (the firmware times
     // it), and disconnect joins it; a pulse a slew, Park or FindHome superseded ends its body at once, and that
     // command's wait on the mount stands in for it (guide_end_pending_, #2263). A guide outlives both only when
     // another AUX client started it, which this backend does not support (decision 0011 Consequences). Either axis's
-    // pulse counts.
-    return pulse_running() || guide_end_pending_.load();
+    // pulse counts. The running state is read before the failure: a body keeps its failure as it stops running, so a
+    // pulse that fails between the two reads raises here and never reads false (#3921).
+    const bool guiding = pulse_running() || guide_end_pending_.load();
+    seams_.pulse_guiding_read();
+    if (const auto failure = pulse_failure()) {
+        throw AlpacaException("Celestron CGX pulse guide failed: " + *failure, AlpacaError::DriverException);
+    }
+    return guiding;
 }
 double CelestronCgxTelescopeDriver::get_right_ascension() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1510,8 +1518,7 @@ void CelestronCgxTelescopeDriver::set_does_refraction(bool does_refraction) {
     if (does_refraction) not_implemented("atmospheric refraction", true);
 }
 void CelestronCgxTelescopeDriver::set_slew_settle_time(int seconds) {
-    if (seconds < 0 || seconds > 300)
-        throw AlpacaException("SlewSettleTime must be in [0, 300] seconds", AlpacaError::InvalidValue);
+    util::check_slew_settle_time(seconds);
     require_connected();
     std::lock_guard<std::mutex> lock(mutex_);
     slew_settle_time_seconds_ = seconds;
@@ -1633,8 +1640,7 @@ bool CelestronCgxTelescopeDriver::finish_slew_operation(util::OperationContext& 
                     return;
                 }
                 // Off before a further GOTO_SLOW or the failure stop. TODO: whether MC_GOTO_SLOW while the axis tracks
-                // ends or adds to the tracking is not established on the controller; the stop's 0x24 ending tracking
-                // is the driver's assumption on every stop path.
+                // ends or adds to the tracking is not established on the controller.
                 set_tracking_locked(false, lock);
                 if (ra_error_degrees > kMaxSlewCorrectionDegrees || dec_error_degrees > kMaxSlewCorrectionDegrees ||
                     corrections >= kMaxSlewCorrections) {
@@ -1830,7 +1836,7 @@ double CelestronCgxTelescopeDriver::get_target_declination() const {
         throw AlpacaException("TargetDeclination is unavailable while parked", AlpacaError::InvalidWhileParked);
     }
     if (!target_dec_set_) {
-        throw AlpacaException("TargetDeclination has not been set", AlpacaError::InvalidOperation);
+        throw AlpacaException::asked_too_early("TargetDeclination has not been set");
     }
     return target_dec_degrees_;
 }
@@ -1851,7 +1857,7 @@ double CelestronCgxTelescopeDriver::get_target_right_ascension() const {
         throw AlpacaException("TargetRightAscension is unavailable while parked", AlpacaError::InvalidWhileParked);
     }
     if (!target_ra_set_) {
-        throw AlpacaException("TargetRightAscension has not been set", AlpacaError::InvalidOperation);
+        throw AlpacaException::asked_too_early("TargetRightAscension has not been set");
     }
     return target_ra_hours_;
 }
@@ -2037,8 +2043,7 @@ void CelestronCgxTelescopeDriver::slew_to_target_async() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!target_ra_set_ || !target_dec_set_)
-            throw AlpacaException("Both target coordinates must be set before SlewToTargetAsync",
-                                  AlpacaError::InvalidOperation);
+            throw AlpacaException::asked_too_early("Both target coordinates must be set before SlewToTargetAsync");
         ra = target_ra_hours_;
         dec = target_dec_degrees_;
     }
@@ -2162,8 +2167,7 @@ void CelestronCgxTelescopeDriver::sync_to_target() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!target_ra_set_ || !target_dec_set_)
-            throw AlpacaException("Both target coordinates must be set before SyncToTarget",
-                                  AlpacaError::InvalidOperation);
+            throw AlpacaException::asked_too_early("Both target coordinates must be set before SyncToTarget");
         ra = target_ra_hours_;
         dec = target_dec_degrees_;
     }
@@ -2305,8 +2309,11 @@ void CelestronCgxTelescopeDriver::stop_axes_checked(std::chrono::milliseconds ve
         std::exception_ptr acknowledgement_failure;
         for (const auto axis : axes) {
             try {
-                const AuxFrame request{0x00, static_cast<std::uint8_t>(axis), 0x24, {0}};
-                require_cgx_ack(protocol_.exchange(request), "axis stop");
+                const auto address = static_cast<std::uint8_t>(axis);
+                require_cgx_ack(protocol_.exchange({0x00, address, 0x24, {0}}), "axis stop");
+                // The stop ends a slew, a home or a jog and leaves the axis tracking, with its status reading done
+                // (#3908, rig 2026-12-28): only a zero rate ends the tracking.
+                require_cgx_ack(protocol_.exchange({0x00, address, 0x06, {0, 0, 0}}), "tracking stop");
             } catch (...) {
                 if (!acknowledgement_failure) acknowledgement_failure = std::current_exception();
                 try {
@@ -2734,7 +2741,7 @@ void CelestronCgxTelescopeDriver::start_slew_operation(double ra, double dec) {
     // #2640: the pose guard, before the tracking-off write and the claim, so a refusal sends nothing and leaves a slew
     // in flight alone. The flip GOTO checks its own target again after the home route.
     if (const auto refusal = cgx_encoder_target_refusal(positions.first, positions.second, hemisphere, side, latitude))
-        throw AlpacaException("Celestron CGX GOTO refused: " + *refusal, AlpacaError::InvalidValue);
+        throw AlpacaException("Celestron CGX GOTO refused: " + *refusal, AlpacaError::InvalidOperation);
     util::MotionClaim claim;
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -2913,7 +2920,8 @@ void CelestronCgxTelescopeDriver::run_flip_slew_operation(util::OperationContext
                         // #2640: the target, at the sidereal time after the route, passes the pose guard again.
                         if (const auto refusal = cgx_encoder_target_refusal(target.first, target.second, hemisphere,
                                                                             destination_side, latitude))
-                            throw AlpacaException("Celestron CGX GOTO refused: " + *refusal, AlpacaError::InvalidValue);
+                            throw AlpacaException("Celestron CGX GOTO refused: " + *refusal,
+                                                  AlpacaError::InvalidOperation);
                         flip_leg = {target.first, target.second};
                         protocol_.goto_axis_fast(CgxAxis::RightAscension, target.first);
                         protocol_.goto_axis_fast(CgxAxis::Declination, target.second);

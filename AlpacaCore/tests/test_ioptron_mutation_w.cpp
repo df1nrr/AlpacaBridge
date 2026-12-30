@@ -30,6 +30,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -59,6 +60,7 @@
 #include "fake_pty_write.h"
 #include "fake_usb_serial_tree.h"
 #include "send_fault_guard.h"
+#include "signal_storm.h"
 
 namespace {
 
@@ -131,6 +133,7 @@ public:
         ok_ = filler_fd_ >= 0 && ::connect(filler_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
     }
     ~StalledListener() {
+        server_ = {};  // stops and joins before the descriptors close
         if (filler_fd_ >= 0) ::close(filler_fd_);
         if (listen_fd_ >= 0) ::close(listen_fd_);
     }
@@ -139,9 +142,31 @@ public:
     bool ok() const { return ok_; }
     int port() const { return port_; }
 
+    // After @p delay accepts the queued connection and each later one, and answers :MountInfo# with @p code. A connect
+    // that waited meanwhile completes when the kernel sends its SYN again, about 1 s after the first one.
+    void serve_after(std::chrono::milliseconds delay, std::string code) {
+        server_ = std::jthread([fd = listen_fd_, delay, code = std::move(code)](const std::stop_token& stop) {
+            std::this_thread::sleep_for(delay);
+            while (!stop.stop_requested()) {
+                pollfd waiting{fd, POLLIN, 0};
+                if (::poll(&waiting, 1, 20) != 1) continue;
+                const int client = ::accept(fd, nullptr, nullptr);
+                if (client < 0) continue;
+                // The queued connection stays silent and a reachability connect closes at once: neither gets an answer.
+                pollfd request{client, POLLIN, 0};
+                char buffer[64];
+                if (::poll(&request, 1, 200) == 1 && ::recv(client, buffer, sizeof(buffer), 0) > 0) {
+                    ::send(client, code.data(), code.size(), MSG_NOSIGNAL);
+                }
+                ::close(client);
+            }
+        });
+    }
+
 private:
     int listen_fd_ = -1;
     int filler_fd_ = -1;
+    std::jthread server_;
     int port_ = 0;
     bool ok_ = false;
 };
@@ -218,11 +243,6 @@ ioptron::ConnectionInfo serial_endpoint(const std::string& path) {
     info.response_timeout_ms = 1000;
     return info;
 }
-
-// Disconnects the singleton wrapper when the case ends, a failed REQUIRE included.
-struct DisconnectOnExit {
-    ~DisconnectOnExit() { Wrapper::instance().disconnect(); }
-};
 
 // The wrapper's own socket to the loopback server on @p server_port: the descriptor whose peer is that port.
 int wrapper_socket_to(int server_port) {
@@ -355,6 +375,35 @@ TEST_CASE("iOptron network sweep - the known-address phase alone finds each answ
     CHECK(hosts[2].model_code == "0061");
     // The reachability connect, then the probe's own connection.
     CHECK(wait_until([&] { return a.accepted_connections() == 2; }, 5s));
+}
+
+// #4069: a signal does not end the wait of either phase for a connect that is still pending.
+TEST_CASE("iOptron network sweep - signals do not end the wait for a pending connect (#4069)",
+          "[ioptron][telescope][unit]") {
+    alpacacore::test::CaseWatchdog watchdog(std::chrono::seconds(60));
+    StalledListener mount;
+    REQUIRE(mount.ok());
+    auto hooks = loopback_hooks();
+    hooks.connect_wait = 20s;  // room for the SYN that the kernel sends again
+    SECTION("known addresses") {
+        hooks.known_addresses = std::vector<std::pair<std::string, int>>{{"127.0.0.1", mount.port()}};
+    }
+    SECTION("local subnet") {
+        hooks.probe_ports = std::vector<int>{mount.port()};
+        hooks.local_subnets = [] {
+            return std::vector<ioptron::iOptronScanSubnet>{
+                {ipv4("127.0.0.0"), ipv4("255.255.255.252"), ipv4("127.0.0.2"), "fake0"}};  // .1 only
+        };
+    }
+    ScanHooks env(std::move(hooks));
+    mount.serve_after(300ms, "0036");
+    const alpacacore::test::SignalStorm signals;
+
+    const auto hosts = ioptron::enumerate_ioptron_network_hosts();
+
+    REQUIRE(hosts.size() == 1);
+    CHECK(hosts[0].tcp_port == mount.port());
+    CHECK(hosts[0].model_code == "0036");
 }
 
 // Falsified by: ioptron_protocol_wrapper.cpp:521 and :663 the poll lists sized 42 (the 43rd entry written past the
@@ -614,9 +663,8 @@ TEST_CASE("iOptron wrapper - an empty serial port or host is refused before the 
           "[ioptron][telescope][unit][mutation]") {
     alpacacore::test::FakeMountServer server;
     REQUIRE(server.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(server.port())));
-    DisconnectOnExit guard;
     ioptron::ConnectionInfo no_port;
     no_port.type = ioptron::ConnectionType::Serial;
     ioptron::ConnectionInfo no_host;
@@ -631,8 +679,7 @@ TEST_CASE("iOptron wrapper - an empty serial port or host is refused before the 
 TEST_CASE("iOptron wrapper - a TCP disconnect closes its socket", "[ioptron][telescope][unit][mutation]") {
     alpacacore::test::FakeMountServer server;
     REQUIRE(server.ok());
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     const long before = open_descriptors();
     REQUIRE(wrapper.connect(tcp_endpoint(server.port())));
     REQUIRE(wrapper.send_command(":GVER#", true, 1000) == "0");
@@ -649,9 +696,8 @@ TEST_CASE("iOptron wrapper - each command goes out with exactly one terminator",
     REQUIRE(mount.ok());
     mount.reply(":GVER", "V1#");
     mount.reply("#", "0#");
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
     CHECK(wrapper.send_command(":GVER#") == "V1");
     CHECK(wrapper.send_command(":GVER") == "V1");
     CHECK(wrapper.send_command("") == "0");
@@ -670,9 +716,8 @@ TEST_CASE("iOptron wrapper - a zero reply timeout means 5 s and a one-second dra
     mount.reply(":C", "CCCC#", 300ms);
     mount.reply(":A", "AAAA#", 600ms);
     mount.reply(":B", "BBBB#");
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port(), 0)));
-    DisconnectOnExit guard;
     CHECK(wrapper.send_command(":C#") == "CCCC");
     CHECK(error_code_of([&] { (void)wrapper.send_command(":A#", true, 100); }) == err::DriverException);
     CHECK(wrapper.send_command(":B#") == "BBBB");  // the late AAAA# was drained, not read as this reply
@@ -691,8 +736,7 @@ TEST_CASE("iOptron wrapper - a peer close seen by a blind command's ack drain lo
     REQUIRE(::listen(listener, 1) == 0);
     socklen_t len = sizeof(addr);
     REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(ntohs(addr.sin_port))));
     const int peer = ::accept(listener, nullptr, nullptr);
     ::close(listener);
@@ -709,9 +753,8 @@ TEST_CASE("iOptron wrapper - a stale hangup errno before a TCP command is not a 
           "[ioptron][telescope][unit][mutation]") {
     alpacacore::test::FakeMountServer server;
     REQUIRE(server.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(server.port())));
-    DisconnectOnExit guard;
     for (const int stale : {EPIPE, ECONNRESET}) {
         CAPTURE(stale);
         std::string reply;
@@ -730,9 +773,8 @@ TEST_CASE("iOptron wrapper - a send fault with a hangup errno loses the TCP link
           "[ioptron][telescope][unit][mutation]") {
     alpacacore::test::FakeMountServer server;
     REQUIRE(server.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(server.port())));
-    DisconnectOnExit guard;
     alpacacore::test::SendFaultGuard<Wrapper> fault(EPIPE,
                                                     [](const std::string& c) { return c.rfind(":GVER", 0) == 0; });
     fault.arm();
@@ -746,9 +788,8 @@ TEST_CASE("iOptron wrapper - its TCP link has no Nagle delay and a 200 ms send a
           "[ioptron][telescope][unit][mutation]") {
     alpacacore::test::FakeMountServer server;
     REQUIRE(server.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(server.port())));
-    DisconnectOnExit guard;
     const int fd = wrapper_socket_to(server.port());
     REQUIRE(fd >= 0);
 
@@ -787,9 +828,8 @@ TEST_CASE("iOptron wrapper - flush_input over TCP drains up to 16 stale bytes af
     REQUIRE(mount.ok());
     mount.reply(":GVER", "V1#");
     mount.reply(":MS1", "1");
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
     REQUIRE(wrapper.send_command(":GVER#") == "V1");  // the fake has registered the connection it pushes to
     const int fd = wrapper_socket_to(mount.port());
     REQUIRE(fd >= 0);
@@ -824,9 +864,8 @@ TEST_CASE("iOptron wrapper - :GEP# parsing keeps a negative Dec and pointing sta
           "[ioptron][telescope][unit][mutation]") {
     ScriptedMount mount;
     REQUIRE(mount.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
 
     mount.reply(":GEP",
                 "-01000000000000000"
@@ -857,9 +896,8 @@ TEST_CASE("iOptron wrapper - short :GAC#, :GPC# and :GLS# replies are refused by
           "[ioptron][telescope][unit][mutation]") {
     ScriptedMount mount;
     REQUIRE(mount.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
 
     mount.reply(":GAC", "+0100000001000000#");  // 17 characters: the shortest accepted
     const auto altaz = wrapper.get_alt_az();
@@ -884,9 +922,8 @@ TEST_CASE("iOptron wrapper - short :GAC#, :GPC# and :GLS# replies are refused by
 TEST_CASE("iOptron wrapper - site fields come from :GLS# and :GUT#", "[ioptron][telescope][unit][mutation]") {
     ScriptedMount mount;
     REQUIRE(mount.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
     // Longitude 0, latitude 0 (stored +90 degrees), GPS digit 9, southern hemisphere.
     mount.reply(":GLS",
                 "+00000000"
@@ -929,9 +966,8 @@ TEST_CASE("iOptron wrapper - each motion and site command goes out with its rang
     alpacacore::test::CaseWatchdog watchdog(std::chrono::seconds(60));
     ScriptedMount mount;
     REQUIRE(mount.ok());
-    auto& wrapper = Wrapper::instance();
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(tcp_endpoint(mount.port())));
-    DisconnectOnExit guard;
 
     wrapper.stop_slewing();
     wrapper.start_tracking();
@@ -1011,8 +1047,7 @@ void mount_sends(alpacacore::test::PtyPair& pty, const std::string& bytes) {
 TEST_CASE("iOptron wrapper - a serial disconnect drains its own port and discards unread input",
           "[ioptron][serial][unit][mutation]") {
     alpacacore::test::PtyPair pty("ioptron-mutation-w-disconnect");
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     ResetSerialSeams reset;
     REQUIRE(wrapper.connect(serial_endpoint(pty.slave_path())));
     mount_sends(pty, "11");
@@ -1030,8 +1065,7 @@ TEST_CASE("iOptron wrapper - a serial disconnect drains its own port and discard
 // flush_input() not forwarding
 TEST_CASE("iOptron wrapper - flush_input discards unread serial input", "[ioptron][serial][unit][mutation]") {
     alpacacore::test::PtyPair pty("ioptron-mutation-w-flush");
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(serial_endpoint(pty.slave_path())));
     mount_sends(pty, "11");
     wrapper.flush_input();
@@ -1044,8 +1078,7 @@ TEST_CASE("iOptron wrapper - flush_input discards unread serial input", "[ioptro
 TEST_CASE("iOptron wrapper - a CR/LF ack ends a serial blind command's drain after one idle gap",
           "[ioptron][serial][unit][mutation]") {
     alpacacore::test::PtyPair pty("ioptron-mutation-w-crlf");
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     REQUIRE(wrapper.connect(serial_endpoint(pty.slave_path())));
     mount_sends(pty, "\r\n");
     const auto took = alpacacore::test::timed([&] { wrapper.send_command_blind(":ST1#"); });
@@ -1057,8 +1090,7 @@ TEST_CASE("iOptron wrapper - a CR/LF ack ends a serial blind command's drain aft
 TEST_CASE("iOptron wrapper - a serial write that fails on a live port stays a failed exchange",
           "[ioptron][serial][unit][mutation]") {
     alpacacore::test::PtyPair pty("ioptron-mutation-w-write");
-    auto& wrapper = Wrapper::instance();
-    DisconnectOnExit guard;
+    Wrapper wrapper;
     ResetSerialSeams reset;
     REQUIRE(wrapper.connect(serial_endpoint(pty.slave_path())));
     alpacacore::util::tty_write_syscall_for_testing().store(&refuse_write);

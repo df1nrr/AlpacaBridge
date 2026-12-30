@@ -110,7 +110,7 @@ const OFFERED = {
     covercalibrator: ['deepskydad', 'gemini', 'primalucelab', 'remotealpaca', 'wandererastro'],
     dome: ['remotealpaca', 'scopedome', 'simulator'],
     filterwheel: ['ioptron', 'playerone', 'qhy', 'remotealpaca', 'touptek', 'wandererastro', 'zwo'],
-    focuser: ['astroasis', 'celestron', 'gemini', 'ifr', 'ioptron', 'onstep', 'primalucelab', 'qhy', 'remotealpaca', 'touptek', 'zwo'],
+    focuser: ['astroasis', 'celestron', 'gemini', 'ifr', 'ioptron', 'onstep', 'primalucelab', 'qhy', 'remotealpaca', 'svbony', 'touptek', 'zwo'],
     observingconditions: ['allsky', 'openweather', 'primalucelab', 'remotealpaca', 'weewx'],
     rotator: ['ifr', 'onstep', 'primalucelab', 'remotealpaca', 'wandererastro', 'zwo'],
     safetymonitor: ['conditions', 'jackery', 'remotealpaca'],
@@ -220,6 +220,7 @@ const INDEX_FIELDS_AT_BASE = [
     { fieldId: 'qhy-focuser-index', vendor: 'qhy', deviceType: 'focuser', configKey: 'focuserIndex' },
     { fieldId: 'svbony-camera-index', vendor: 'svbony', deviceType: 'camera', configKey: 'cameraIndex' },
     { fieldId: 'svbony-sv241-index', vendor: 'svbony', deviceType: 'switch', configKey: 'sv241Index' },
+    { fieldId: 'svbony-sv242-index', vendor: 'svbony', deviceType: 'focuser', configKey: 'sv242Index' },
     { fieldId: 'altair-camera-index', vendor: 'altair', deviceType: 'camera', configKey: 'cameraIndex' },
     { fieldId: 'gphoto-camera-index', vendor: 'gphoto', deviceType: 'camera', configKey: 'cameraIndex' },
     { fieldId: 'touptek-camera-index', vendor: 'touptek', deviceType: 'camera', configKey: 'cameraIndex' },
@@ -349,8 +350,8 @@ test('index.html loads catalog_schema.js before app.js', () => {
 });
 
 // A failed catalog load writes its message to #form-message, which sits on the
-// Configure tab: the edit click must already be there, not on the Devices tab.
-test('startEditDevice opens the Configure tab before it waits for the catalog', () => {
+// Add a device page: the edit click must already be there, not on Devices.
+test('startEditDevice opens the Add a device page before it waits for the catalog', () => {
     const body = functionBody(app, 'startEditDevice');
     const open = body.indexOf("showTab('configure', { preserveForm: true });");
     assert.ok(open >= 0, "startEditDevice does not call showTab('configure', { preserveForm: true })");
@@ -367,6 +368,21 @@ test('the delegated input listener marks only index fields as user-modified', ()
     assert.match(body, /indexFields\.some\(field => field\.fieldId === event\.target\.id\)/);
     assert.match(body, /event\.target\.dataset\.userModified = 'true'/);
     assert.ok(body.indexOf('indexFields.some(') < body.indexOf('userModified'), 'the mark is not guarded by the index-field check');
+});
+
+// #4124: the serial number wins over the index, so a changed index must not keep the last camera's serial.
+test('typing a ToupTek or Altair camera index clears the saved serial number', () => {
+    const marker = "document.getElementById('device-form').addEventListener('input', ";
+    const start = app.indexOf(marker) + marker.length;
+    const source = app.slice(start, app.indexOf('\n});', start) + 2);
+    const cleared = [];
+    const listener = new Function('indexFields', 'setFormValue', `return (${source});`)(
+        [], (id, value) => cleared.push([id, value]));
+    for (const id of ['touptek-camera-index', 'altair-camera-index', 'touptek-focuser-index', 'touptek-camera-serial']) {
+        listener({ target: { id, dataset: {} } });
+    }
+    assert.deepEqual(cleared, [['touptek-camera-serial', ''], ['altair-camera-serial', '']]);
+    for (const [id] of cleared) assert.ok(formFields(html).some((f) => f.id === id), `${id} is not in the form`);
 });
 
 // A read-only mapped control holds a value the server fixes (the ASIAIR GPIO
@@ -407,18 +423,19 @@ function wholeFunction(name) {
 // change event, after the fill and before the hiding pass.
 test('startEditDevice collects the Discriminators, puts the CGX connection type first and dispatches change on each before hiding', () => {
     const body = wholeFunction('startEditDevice');
-    assert.match(body, /if \(assignment\.discriminator\) \{\s*discriminators\.push\(element\);/);
+    assert.match(wholeFunction('fillAssignments'), /if \(assignment\.discriminator\) \{\s*discriminators\.push\(element\);[\s\S]*return discriminators;/);
     assert.match(body, /celestronConnection\.value = [^\n]*\n\s*discriminators\.unshift\(celestronConnection\);/);
     const dispatch = body.indexOf("discriminators.forEach(element => element.dispatchEvent(new Event('change')));");
     assert.ok(dispatch >= 0, 'no change dispatch on the Discriminators');
-    assert.ok(body.indexOf('editAssignments(') < body.indexOf('discriminators.push('));
+    const fill = body.indexOf('const discriminators = fillAssignments(editAssignments(');
+    assert.ok(fill >= 0 && fill < body.indexOf('discriminators.unshift('), 'the fill does not come first');
     assert.ok(body.indexOf('discriminators.unshift(') < dispatch);
     assert.ok(dispatch < body.indexOf('updateFieldApplicability();'), 'the hiding pass runs before the dispatch');
 });
 
 test('startEditDevice restores the markup default for a null assignment and rebuilds the filter slot lists', () => {
     const body = wholeFunction('startEditDevice');
-    assert.match(body, /if \(assignment\.value === null\) \{\s*restoreMarkupDefault\(element\);/);
+    assert.match(wholeFunction('fillAssignments'), /if \(assignment\.value === null\) \{\s*restoreMarkupDefault\(element\);/);
     assert.match(body, /if \(vendor === slotVendor && deviceType === slotType\) \{\s*slotUI\.syncSlotsFromTextarea\(\);/);
     assert.ok(body.indexOf('syncSlotsFromTextarea()') > body.indexOf("discriminators.forEach("));
 });
@@ -427,12 +444,6 @@ test('updateFieldApplicability hides a form group shared by several fields only 
     const body = wholeFunction('updateFieldApplicability');
     assert.match(body, /groupApplies\.set\(group, groupApplies\.get\(group\) === true \|\| applies\[id\]\);/);
     assert.match(body, /group\.hidden = !shown;/);
-});
-
-test('the disabled cue is scoped to the vendor select', () => {
-    const css = readWeb('style.css');
-    assert.match(css, /\.form-group #vendor:disabled \{/);
-    assert.doesNotMatch(css, /\.form-group select:disabled/);
 });
 
 // The device form as a tree of element stubs, for running app.js DOM readers:

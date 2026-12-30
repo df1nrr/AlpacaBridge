@@ -468,8 +468,8 @@ TEST_CASE("ZWO Dew Heater Switch Driver - Name and UniqueID answer while a conne
     driver->connect();
     REQUIRE(wait_for_flag(sdk.open_entered));
 
-    CHECK(timed([&] { (void)driver->get_name(); }) < kGetterBudget);
-    CHECK(timed([&] { (void)driver->get_unique_id(); }) < kGetterBudget);
+    CHECK(answers_while_held([&] { (void)driver->get_name(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
     CHECK(driver->get_connecting());  // the open is still in flight, so the timings above are not vacuous
 
     REQUIRE(wait_until_connected(*driver));
@@ -495,10 +495,10 @@ TEST_CASE("ZWO Dew Heater Switch Driver - Identity and names answer while a stat
     });
     REQUIRE(wait_for_flag(sdk.read_entered));
 
-    CHECK(timed([&] { (void)driver->get_unique_id(); }) < kGetterBudget);
-    CHECK(timed([&] { CHECK(driver->get_switch_name(0) == "DewHeater"); }) < kGetterBudget);
-    CHECK(timed([&] { (void)driver->get_switch_description(0); }) < kGetterBudget);
-    CHECK(timed([&] { CHECK(driver->get_max_switch_value(0) == 100.0); }) < kGetterBudget);
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
+    CHECK(answers_while_held([&] { CHECK(driver->get_switch_name(0) == "DewHeater"); }));
+    CHECK(answers_while_held([&] { (void)driver->get_switch_description(0); }));
+    CHECK(answers_while_held([&] { CHECK(driver->get_max_switch_value(0) == 100.0); }));
     CHECK(sdk.busy.load() > 0);  // the refill is still in flight
 
     reader.join();
@@ -957,7 +957,13 @@ TEST_CASE("ZWO Dew Heater Switch Driver - a read-only heater refuses a write", "
     sdk.heater_writable = false;
     auto driver = alpacacore::vendor::zwo::create_zwo_dew_heater_switch(0, 3, sdk);
     driver->set_connected(true);
-    require_alpaca_error([&] { driver->set_switch_value(0, 10.0); }, alpacacore::AlpacaError::InvalidOperation);
+    CHECK_FALSE(driver->get_can_write(0));
+    CHECK(alpacacore::test::error_code_of([&] { driver->set_switch(0, true); }) ==
+          alpacacore::AlpacaError::NotImplemented);
+    std::string message;
+    CHECK(alpacacore::test::error_code_of([&] { driver->set_switch_value(0, 10.0); }, &message) ==
+          alpacacore::AlpacaError::NotImplemented);
+    CHECK(message == "Dew heater is read-only");
     CHECK(sdk.heater == 40);
 }
 

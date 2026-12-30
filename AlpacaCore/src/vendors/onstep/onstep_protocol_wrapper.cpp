@@ -10,9 +10,11 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
+#include <alpacacore/util/command_unanswered.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/link_health.h>
 #include <alpacacore/util/logging.h>
+#include <alpacacore/util/pointing.h>
 #include <alpacacore/util/serial_io.h>
 #include <alpacacore/util/serial_link.h>
 #include <alpacacore/util/serial_port_registry.h>
@@ -21,6 +23,7 @@
 #include <alpacacore/util/sexagesimal.h>
 #include <alpacacore/util/task_clock.h>
 #include <alpacacore/util/tcp_connect.h>
+#include <alpacacore/util/test_seams.h>
 #include <alpacacore/vendor/onstep/onstep_protocol_wrapper.h>
 #include <arpa/inet.h>
 #include <errno.h>
@@ -85,6 +88,12 @@ constexpr int kSocketTimeoutMs = 200;
 // is one failed exchange, as a silent reply is: it counts toward the decision 0009 fault latch (three in a row). The
 // rest of such a flood is discarded before the next command (kMaxDrainLen at most per command).
 constexpr std::size_t kMaxReplyLen = 1024;
+
+// A reply that reached kMaxReplyLen: the command went out, but its answer is not known (#3922).
+class OverlongReply : public util::CommandUnanswered {
+public:
+    using CommandUnanswered::CommandUnanswered;
+};
 
 // The most a drain or the pre-command discard takes in one go. The bytes are thrown away, so this only caps the
 // buffer that holds them; the drain's time cap (kDrainCap) bounds a line that never goes quiet.
@@ -406,6 +415,13 @@ void run_link_loss_hook(detail::LinkLossHookPoint point) {
     if (hook) {
         hook(point);
     }
+}
+
+// The hook of detail::set_send_fault_for_testing(), empty in production. Never destroyed (exit order, as above).
+util::TestHook<int(const std::string&)>& send_fault_hook() {
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): never destroyed (exit order)
+    static auto* hook = new util::TestHook<int(const std::string&)>;
+    return *hook;
 }
 
 // One link per controller (#2223): the live links by key, held weakly, so a link closes when its last holder lets
@@ -824,9 +840,15 @@ public:
         if (timeout_ms <= 0) {
             timeout_ms = kDefaultResponseTimeoutMs;
         }
-        std::string response = read_response(require_hash_terminator, timeout_ms);
-        ALPACA_LOG_TRACE("OnStep", "CMD " + full_command + " RESP " + response);
-        return response;
+        try {
+            std::string response = read_response(require_hash_terminator, timeout_ms);
+            ALPACA_LOG_TRACE("OnStep", "CMD " + full_command + " RESP " + response);
+            return response;
+        } catch (const util::CommandUnanswered&) {
+            throw;  // as it is: a caller can catch OverlongReply
+        } catch (const AlpacaException& e) {
+            throw util::CommandUnanswered(e);
+        }
     }
 
     void send_command_blind(const std::string& command, bool drain_ack = true) {
@@ -994,7 +1016,9 @@ public:
             throw AlpacaException("Invalid OnStep Alt/Az response");
         }
         altaz.altitude_degrees = alt.value();
-        altaz.azimuth_degrees = az.value();
+        // OnStepX 10.30h answers `360*00:00` at home (a DIY controller, 2026-12): Mount.command.cpp:171 normalizes
+        // the azimuth, but the DMS text of a value just under 360 rounds up to 360. Every reader gets [0, 360).
+        altaz.azimuth_degrees = util::wrap_degrees(az.value());
         return altaz;
     }
 
@@ -1075,6 +1099,9 @@ public:
     // OnStepX: :Te# starts tracking at the selected rate (:ST sets the rate to sidereal, Mount.command.cpp
     // af1d26bf, which would cancel a lunar, solar or King selection).
     void start_tracking(bool use_enable_command) { send_command_blind(use_enable_command ? ":Te#" : ":ST60.164275#"); }
+
+    // OnStepX: :Td# stops tracking (Mount.command.cpp ~470), as :ST0# does; the reply is drained.
+    void stop_tracking() { send_command_blind(":Td#"); }
 
     // A numeric reply: one bare digit, no '#' (OnStepX ProcessCmds.cpp).
     bool set_tracking_checked(bool on, bool use_enable_command) {
@@ -1286,25 +1313,10 @@ public:
     }
 
     void set_time(const TimeInfo& info) {
-        // See set_latitude() — :S-prefixed "set" commands ack with a bare
-        // "1" and no '#' terminator on real hardware.
-        char time_buf[24];
-        std::snprintf(time_buf, sizeof(time_buf), ":SL%02d:%02d:%02d#", info.hour, info.minute, info.second);
-        std::string time_response = send_command(time_buf, false, kSetAckTimeoutMs);
-        if (time_response != "1") {
-            throw AlpacaException("Mount rejected local time");
-        }
-
-        char date_buf[24];
-        std::snprintf(date_buf, sizeof(date_buf), ":SC%02d/%02d/%02d#", info.month, info.day, info.year % 100);
-        // :SC# on real LX200/OnStep firmware answers with two "1"-prefixed
-        // strings (update-in-progress messages) rather than a single "1" —
-        // tolerate any non-empty response rather than an exact match.
-        std::string date_response = send_command(date_buf, false, kSetAckTimeoutMs);
-        if (date_response.empty()) {
-            throw AlpacaException("Mount rejected local date");
-        }
-
+        // :SG goes first. OnStepX reads :SL and :SC as local time and converts them to UT1 with the timezone it
+        // already holds (Site.command.cpp :SC ~146 and :SL ~197: UT1ToLocal(now), set the field, localToUT1()); :SG
+        // (~166) only stores location.timezone and leaves UT1 alone. Sent after them, a non-zero stored offset put
+        // UT that many hours off until the next connect.
         // :SG# expects "sHH#" or "sHH:MM#" with MM restricted to :00/:30/:45
         // (parsed via a strict integer-hours-then-optional-fixed-minutes
         // scanner, not a decimal float) — confirmed against real firmware
@@ -1326,6 +1338,25 @@ public:
         std::string offset_response = send_command(offset_buf, false, kSetAckTimeoutMs);
         if (offset_response != "1") {
             throw AlpacaException("Mount rejected UTC offset");
+        }
+
+        // See set_latitude() — :S-prefixed "set" commands ack with a bare
+        // "1" and no '#' terminator on real hardware.
+        char time_buf[24];
+        std::snprintf(time_buf, sizeof(time_buf), ":SL%02d:%02d:%02d#", info.hour, info.minute, info.second);
+        std::string time_response = send_command(time_buf, false, kSetAckTimeoutMs);
+        if (time_response != "1") {
+            throw AlpacaException("Mount rejected local time");
+        }
+
+        char date_buf[24];
+        std::snprintf(date_buf, sizeof(date_buf), ":SC%02d/%02d/%02d#", info.month, info.day, info.year % 100);
+        // :SC# on real LX200/OnStep firmware answers with two "1"-prefixed
+        // strings (update-in-progress messages) rather than a single "1" —
+        // tolerate any non-empty response rather than an exact match.
+        std::string date_response = send_command(date_buf, false, kSetAckTimeoutMs);
+        if (date_response.empty()) {
+            throw AlpacaException("Mount rejected local date");
         }
     }
 
@@ -1376,9 +1407,29 @@ public:
         return std::nullopt;
     }
 
-    bool focuser_numeric(int focuser, const std::string& body) {
-        const std::string reply = send_command(focuser_command(focuser, body), false, kSetAckTimeoutMs);
+    bool set_focuser_temp_comp(int focuser, bool enabled) {
+        const std::string reply =
+            send_command(focuser_command(focuser, enabled ? "c1" : "c0"), false, kSetAckTimeoutMs);
         return !reply.empty() && reply[0] == '1';
+    }
+
+    // A focuser or rotator goto, answered by a bare '1' (accepted) or '0' (refused). std::nullopt when neither came:
+    // no reply, another one, or one that is too long. The goto went out, so the motor can be running (#3922).
+    std::optional<bool> send_goto(const std::string& command) {
+        std::string reply;
+        try {
+            reply = send_command(command, false, kSetAckTimeoutMs);
+        } catch (const OverlongReply&) {
+            return std::nullopt;
+        }
+        if (reply.empty() || (reply[0] != '1' && reply[0] != '0')) {
+            return std::nullopt;
+        }
+        return reply[0] == '1';
+    }
+
+    std::optional<bool> focuser_goto(int focuser, long steps) {
+        return send_goto(focuser_command(focuser, "s" + std::to_string(steps)));
     }
 
     void focuser_halt(int focuser) { send_command_blind(focuser_command(focuser, "Q")); }
@@ -1443,12 +1494,10 @@ public:
         return value;
     }
 
-    bool rotator_goto(double degrees) {
+    std::optional<bool> rotator_goto(double degrees) {
         // :rS takes an optional sign, then "DDD*MM:SS" (Convert::dmsToDouble without a sign, 0-360 degrees); the
         // reply is the numeric '1' or '0'.
-        const std::string reply =
-            send_command(":rS" + util::format_dms(degrees, 3, '*') + "#", false, kSetAckTimeoutMs);
-        return !reply.empty() && reply[0] == '1';
+        return send_goto(":rS" + util::format_dms(degrees, 3, '*') + "#");
     }
 
     void rotator_halt() { send_command_blind(":rQ#"); }
@@ -1636,6 +1685,10 @@ private:
     }
 
     bool write_data(const std::string& data) {
+        if (const int err = send_fault_hook()(data)) {
+            errno = err;  // as a failed write leaves it, for fail_write_locked()
+            return false;
+        }
         if (connection_type_ == ConnectionType::Serial) {
             return link_.write_all(data);  // the util::SerialLink verdict judges a failure (#2262); errno is kept
         }
@@ -1720,9 +1773,9 @@ private:
         const auto r = checked_read(spec, std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms));
         switch (r.outcome) {
             case util::ReadOutcome::Overflow:
-                throw AlpacaException(
+                throw OverlongReply(AlpacaException(
                     "OnStep response too long: " + std::to_string(kMaxReplyLen) + " bytes without its terminator",
-                    AlpacaError::DriverException);
+                    AlpacaError::DriverException));
             case util::ReadOutcome::Timeout:
                 if (!require_hash_terminator) return r.bytes;
                 throw AlpacaException("Timeout waiting for OnStep response");
@@ -1981,11 +2034,11 @@ std::optional<double> OnStepProtocolWrapper::focuser_temperature(int focuser) {
 std::optional<bool> OnStepProtocolWrapper::focuser_temp_comp(int focuser) { return pimpl_->focuser_temp_comp(focuser); }
 
 bool OnStepProtocolWrapper::set_focuser_temp_comp(int focuser, bool enabled) {
-    return pimpl_->focuser_numeric(focuser, enabled ? "c1" : "c0");
+    return pimpl_->set_focuser_temp_comp(focuser, enabled);
 }
 
-bool OnStepProtocolWrapper::focuser_goto(int focuser, long steps) {
-    return pimpl_->focuser_numeric(focuser, "s" + std::to_string(steps));
+std::optional<bool> OnStepProtocolWrapper::focuser_goto(int focuser, long steps) {
+    return pimpl_->focuser_goto(focuser, steps);
 }
 
 void OnStepProtocolWrapper::focuser_halt(int focuser) { pimpl_->focuser_halt(focuser); }
@@ -2002,7 +2055,7 @@ std::optional<long> OnStepProtocolWrapper::rotator_max_angle() { return pimpl_->
 
 std::optional<double> OnStepProtocolWrapper::rotator_degrees_per_step() { return pimpl_->rotator_degrees_per_step(); }
 
-bool OnStepProtocolWrapper::rotator_goto(double degrees) { return pimpl_->rotator_goto(degrees); }
+std::optional<bool> OnStepProtocolWrapper::rotator_goto(double degrees) { return pimpl_->rotator_goto(degrees); }
 
 void OnStepProtocolWrapper::rotator_halt() { pimpl_->rotator_halt(); }
 
@@ -2094,6 +2147,8 @@ void OnStepProtocolWrapper::abort_slew(bool drain_ack) { pimpl_->abort_slew(drai
 
 void OnStepProtocolWrapper::start_tracking(bool use_enable_command) { pimpl_->start_tracking(use_enable_command); }
 
+void OnStepProtocolWrapper::stop_tracking() { pimpl_->stop_tracking(); }
+
 bool OnStepProtocolWrapper::set_tracking_checked(bool on, bool use_enable_command) {
     return pimpl_->set_tracking_checked(on, use_enable_command);
 }
@@ -2165,6 +2220,8 @@ void set_link_loss_hook(std::function<void(LinkLossHookPoint)> hook) {
 
 void run_connection_check_hook() { run_link_loss_hook(LinkLossHookPoint::AfterConnectionCheck); }
 void run_link_read_hook() { run_link_loss_hook(LinkLossHookPoint::BeforeLinkRead); }
+
+void set_send_fault_for_testing(std::function<int(const std::string&)> hook) { send_fault_hook().set(std::move(hook)); }
 
 void set_tcp_read_slice_for_testing(std::chrono::milliseconds slice) {
     tcp_read_slice_override_ms().store(slice.count() > 0 ? static_cast<int>(slice.count()) : 0,

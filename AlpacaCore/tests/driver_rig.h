@@ -17,17 +17,20 @@
 // scripts/check_docs_drift.py check 32 fails a test file that defines its own, under any of its old names.
 
 #include <alpacacore/alpacadriver.h>
+#include <alpacacore/focuser_driver.h>
 #include <alpacacore/telescope_driver.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/host_clock_trust.h>
 #include <alpacacore/util/logging.h>
 #include <alpacacore/util/serial_link.h>
+#include <alpacacore/util/test_seams.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -40,6 +43,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -168,6 +172,26 @@ inline auto spawn_held_by(Latch& latch) {
     };
 }
 
+// serial_link.h's test seam for the write() under SerialLink::write_all(), installed until the scope ends. A pty's
+// write() fails only once the far end is gone, so a write error the link survives has no test without it.
+class WriteSeam {
+public:
+    explicit WriteSeam(alpacacore::util::TtyWriteFn fn)
+        : saved_(alpacacore::util::tty_write_syscall_for_testing().exchange(fn)) {}
+    ~WriteSeam() { alpacacore::util::tty_write_syscall_for_testing().store(saved_); }
+    WriteSeam(const WriteSeam&) = delete;
+    WriteSeam& operator=(const WriteSeam&) = delete;
+
+private:
+    alpacacore::util::TtyWriteFn saved_;
+};
+
+// EINVAL is no loss errno (is_serial_loss_errno()): the write fails and the link stays.
+inline ssize_t write_einval(int, const void*, std::size_t) {
+    errno = EINVAL;
+    return -1;
+}
+
 // Fails the test case unless fn throws an AlpacaException with expected_code.
 // A bare CHECK_THROWS_AS(..., AlpacaException) passes for any code.
 inline void require_alpaca_error(const std::function<void()>& fn, int expected_code) {
@@ -177,6 +201,26 @@ inline void require_alpaca_error(const std::function<void()>& fn, int expected_c
     } catch (const alpacacore::AlpacaException& ex) {
         REQUIRE(ex.error_code() == expected_code);
     }
+}
+
+// #4171: exercise both edges of the two-digit year window with and without a connection.
+// The caller supplies the instants that start the first valid and first invalid years on the wire.
+template <typename Rig, typename WriteCount>
+void check_mount_clock_window(Rig& rig, std::chrono::system_clock::time_point first,
+                              std::chrono::system_clock::time_point end, WriteCount writes) {
+    using namespace std::chrono_literals;
+    const auto check_refusals = [&] {
+        for (const auto bad : {first - 1ms, end}) {
+            require_alpaca_error([&] { rig.driver->set_utc_date(bad); }, AlpacaError::InvalidValue);
+        }
+    };
+    check_refusals();
+    rig.connect();
+    check_refusals();
+    CHECK(writes() == 0);
+    rig.driver->set_utc_date(first);
+    rig.driver->set_utc_date(end - 1s);
+    CHECK(writes() == 2);
 }
 
 // The Alpaca error code fn throws, or 0 when it returns (ASCOM "no error"). When message is not null it receives
@@ -236,6 +280,34 @@ std::chrono::microseconds timed(Fn&& fn) {
     const auto start = std::chrono::steady_clock::now();
     fn();
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+}
+
+// Whether `call` can return within `bound`, a tight real-time limit. A busy host can stop the thread for longer than
+// that, and it only ever makes a call slower, so a slow try is repeated, up to five times, and one fast try is enough.
+// `call` must meet the same state in each try; `prepare` runs before each one, outside its time. Pass the time the
+// fault under test costs as `stall` when a try uses that state up (a held reply that times out): a try that slow fails
+// at once.
+template <typename Fn>
+bool returns_within(std::chrono::nanoseconds bound, Fn&& call, const std::function<void()>& prepare = {},
+                    std::chrono::nanoseconds stall = std::chrono::nanoseconds::max()) {
+    for (int tries = 0; tries < 5; ++tries) {
+        if (prepare) prepare();
+        const auto took = timed(call);
+        if (took < bound) return true;
+        if (took >= stall) return false;
+    }
+    return false;
+}
+
+// Whether one of up to five tries of a check that a busy host can miss is good. `attempt` builds all that it uses (the
+// fake, the link, the driver) again each time: what a missed try left behind, such as a late reply, could make the next
+// one good although the code under test is wrong.
+template <typename Fn>
+bool one_good_try(Fn&& attempt) {
+    for (int tries = 0; tries < 5; ++tries) {
+        if (attempt()) return true;
+    }
+    return false;
 }
 
 // Waits until another thread brings `pred` true: polls it every 1 ms of real time (steady_clock) and once more at
@@ -396,6 +468,67 @@ inline bool step_until(FakeTaskClock& clock, const std::function<bool()>& done, 
     return done();
 }
 
+/// A thread factory for a driver's spawn seam that counts its bodies: each one from before its thread starts until the
+/// body has returned. Install factory() before the connect, as the seam requires. A command in the fake device's log,
+/// or a later exchange, does not say that the body which sent it has acted on the reply; ended() does. A case that sets
+/// another factory gets no count: ended() is then true at once.
+class CountedBodies {
+public:
+    using Factory = std::function<std::thread(std::function<void()>)>;
+    Factory factory() {
+        return [this](std::function<void()> body) {
+            live_.fetch_add(1);
+            try {
+                return std::thread([this, body = std::move(body)] {
+                    body();
+                    live_.fetch_sub(1);
+                });
+            } catch (...) {
+                live_.fetch_sub(1);
+                throw;
+            }
+        };
+    }
+    int live() const { return live_.load(); }
+    [[nodiscard]] bool ended(std::chrono::milliseconds bound = std::chrono::seconds(10)) const {
+        return wait_until([this] { return live() == 0; }, bound);
+    }
+    // True once exactly `count` bodies are live, for a case that holds one body while it waits for another to end.
+    [[nodiscard]] bool live_is(int count, std::chrono::milliseconds bound = std::chrono::seconds(10)) const {
+        return wait_until([this, count] { return live() == count; }, bound);
+    }
+
+private:
+    std::atomic<int> live_{0};
+};
+
+/// After a link is dropped: steps the clock until the driver's status poll finds the loss and Connected reads false.
+/// The poll can end at any point of a step, and then nothing waits on the clock any more: a loop that reads Connected
+/// and then waits for the parked poll fails when the poll finds the loss between the two.
+inline bool step_until_disconnected(FakeTaskClock& clock, const alpacacore::AlpacaDriver& driver,
+                                    std::chrono::nanoseconds step = std::chrono::milliseconds(250)) {
+    return step_until(clock, [&] { return !driver.get_connected(); },
+                      {.step = step, .limit = std::chrono::seconds(10), .rendezvous = std::chrono::seconds(5)});
+}
+
+/// Whether a motion is over: Slewing reads false, or raises the failure the motion ended with. One read tells both:
+/// with two (`!error().empty() || !get_slewing()`), a motion that fails between them throws out of the stepping
+/// predicate.
+inline bool slewing_over(const alpacacore::TelescopeDriver& driver) {
+    try {
+        return !driver.get_slewing();
+    } catch (const alpacacore::AlpacaException&) {
+        return true;
+    }
+}
+
+/// #3907: after a stop, Slewing reads true until the driver's stop check has verified it, then false. Steps the clock
+/// until then; a stop that never verifies throws from Slewing.
+inline bool slewing_ends_verified(alpacacore::TelescopeDriver& driver, FakeTaskClock& clock) {
+    return driver.get_slewing() &&
+           step_until(clock, [&] { return !driver.get_slewing(); }, {.limit = std::chrono::seconds(10)});
+}
+
 // Waits until `caller`, a thread the test started, is parked on `clock` or `returned()` holds. The clock does not know
 // such a thread before its first wait there, so step_until() could otherwise spend its whole limit before a loaded host
 // runs the thread at all. Not for a call that first blocks off the clock: that costs `bound`. False when the caller
@@ -424,6 +557,20 @@ auto async_on_clock(FakeTaskClock& clock, Fn fn, std::chrono::milliseconds bound
     return call;
 }
 
+// std::async() for a call a case times: returns once its thread runs, so a wait_for() after it measures the call and
+// not the time a loaded host takes to start the thread.
+template <typename Fn>
+auto async_running(Fn fn) {
+    auto entered = std::make_shared<std::promise<void>>();
+    auto running = entered->get_future();
+    auto call = std::async(std::launch::async, [entered, fn = std::move(fn)]() mutable {
+        entered->set_value();
+        return fn();
+    });
+    running.wait();
+    return call;
+}
+
 // Joins `worker` once `done()` holds, stepping `clock` by `step` for up to `grace` of real time so a late worker
 // still gets its wakes. A worker that has not returned by then is stuck (a deadlock a mutant made, say): the case
 // fails and the binary aborts, since the thread holds the case's fixtures and can be neither joined nor abandoned
@@ -439,8 +586,11 @@ inline void join_or_abort(std::thread& worker, const std::function<bool()>& done
 
 // Finish a call already in flight. Ignore waiters that predate it (for example, a paused status poll).
 // Keep stepping on a timeout so the caller can unwind before its thread is joined and the case fails.
+// Each step waits up to `settle` for what it woke to park again, then calls `on_step`, if any.
 inline void join_stepping(FakeTaskClock& clock, std::thread& caller, const std::atomic<bool>& done,
-                          std::uint64_t wait_snapshot, std::chrono::nanoseconds step) {
+                          std::uint64_t wait_snapshot, std::chrono::nanoseconds step,
+                          std::chrono::milliseconds settle = std::chrono::milliseconds(100),
+                          const std::function<void()>& on_step = {}) {
     using std::chrono::milliseconds;
     const auto caller_id = caller.get_id();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
@@ -451,7 +601,8 @@ inline void join_stepping(FakeTaskClock& clock, std::thread& caller, const std::
         }
         if (parked && !done.load()) {
             clock.advance(step);
-            static_cast<void>(clock.wait_for_woken_settled(milliseconds(100)));
+            static_cast<void>(clock.wait_for_woken_settled(settle));
+            if (on_step) on_step();
         }
     }
     const bool returned = done.load();
@@ -484,6 +635,33 @@ void call_stepping(FakeTaskClock& clock, Fn&& fn, std::chrono::nanoseconds step 
     });
     join_stepping(clock, caller, done, wait_snapshot, step);
     if (error) std::rethrow_exception(error);
+}
+
+// Runs `call`, a synchronous slew that waits on `clock`, on its own thread and steps the clock by 500 ms until it
+// returns. Returns what it threw, or null. A step waits for `call` to park, as call_stepping()'s does: a step taken
+// before that passes virtual time the slew's deadline does not count. Each step lets a poll finish its tick, and
+// `on_step` (if any) sees the virtual time stepped so far; it must not throw.
+inline std::exception_ptr run_stepping_clock(FakeTaskClock& clock, const std::function<void()>& call,
+                                             const std::function<void(std::chrono::nanoseconds)>& on_step = {}) {
+    // The connect's own tasks (the poll) reach their first wait before the snapshot, so they cannot pass for workers
+    // of `call`.
+    static_cast<void>(clock.wait_for_quiescent(std::chrono::seconds(5)));
+    const auto began = clock.now();
+    const auto wait_snapshot = clock.waiter_snapshot();
+    std::exception_ptr error;
+    std::atomic<bool> done{false};
+    std::thread caller([&] {
+        try {
+            call();
+        } catch (...) {
+            error = std::current_exception();
+        }
+        done.store(true);
+    });
+    join_stepping(clock, caller, done, wait_snapshot, std::chrono::milliseconds(500), std::chrono::seconds(5), [&] {
+        if (on_step) on_step(clock.now() - began);
+    });
+    return error;
 }
 
 // AbortSlew returns once its stops are sent and verifies them on the slew slot (#3202): steps the clock until
@@ -820,13 +998,16 @@ private:
 };
 
 /// Sends a Disconnect while a Connect task is held before it touches the driver, then lets the task run to its end:
-/// the Connect finds the newer Disconnect recorded against it. `step` runs at each poll of that end: a driver whose
-/// teardown waits on a fake clock advances it there.
-inline void disconnect_overtakes_connect(AlpacaDriver& driver, const std::function<void()>& step = [] {}) {
+/// the Connect finds the newer Disconnect recorded against it and stands down, with no call to the device. `step` runs
+/// at each poll of that end: a driver whose teardown waits on a fake clock advances it there.
+template <class Driver>
+void disconnect_overtakes_connect(Driver& driver, const std::function<void()>& step = [] {}) {
     Latch held;
+    std::atomic<bool> stood_down{false};
     {
         CaseLogSink sink(logging::LogLevel::Trace, [&](logging::LogLevel, std::string_view message) {
             if (message == "run_connection_task: entry connect=true") held.block();
+            if (message == "consume_pending_disconnect: connect dropped") stood_down.store(true);
         });
         driver.connect();
         REQUIRE(held.wait_entered());
@@ -837,7 +1018,51 @@ inline void disconnect_overtakes_connect(AlpacaDriver& driver, const std::functi
             return !driver.get_connecting();
         }));
     }
+    CHECK(stood_down.load());
     CHECK_FALSE(driver.get_connected());
+}
+
+// While it lives, the first `times` serial writes that contain `text` fail with EINVAL, which is not the loss of the
+// port: the command never goes out and the link stays up. One at a time.
+class RefusedWrite {
+public:
+    explicit RefusedWrite(std::string text, int times = std::numeric_limits<int>::max()) {
+        text_ = std::move(text);
+        left_ = times;
+        previous_ = util::tty_write_syscall_for_testing().exchange(&write);
+    }
+    ~RefusedWrite() { util::tty_write_syscall_for_testing().store(previous_); }
+    RefusedWrite(const RefusedWrite&) = delete;
+    RefusedWrite& operator=(const RefusedWrite&) = delete;
+
+private:
+    static ssize_t write(int fd, const void* data, std::size_t size) {
+        if (std::string_view(static_cast<const char*>(data), size).find(text_) != std::string_view::npos && left_ > 0) {
+            --left_;
+            errno = EINVAL;
+            return -1;
+        }
+        return ::write(fd, data, size);
+    }
+
+    static inline std::string text_;
+    static inline std::atomic<int> left_{0};
+    util::TtyWriteFn previous_ = nullptr;
+};
+
+// Halts `driver` and starts a Move to `target` between the stop on the wire and the Halt's write of the driver state
+// (`halt_sent`, the driver's seam). The Move must wait for the Halt: one that went out there would have its IsMoving
+// true overwritten by the Halt's false while the motor runs (#3922). Returns when both have ended.
+inline void move_during_halt(alpacacore::FocuserDriver& driver, util::TestHook<void()>& halt_sent, int target) {
+    std::future<void> move;
+    halt_sent.set([&] {
+        move = std::async(std::launch::async, [&] { driver.move(target); });
+        CHECK(move.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
+    });
+    driver.halt();
+    halt_sent.set({});
+    REQUIRE(move.valid());
+    move.get();
 }
 
 }  // namespace alpacacore::test

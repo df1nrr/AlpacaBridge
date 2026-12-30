@@ -131,6 +131,8 @@ public:
 
     /// `t` answers EQ North (2) when on, Off (0) when not.
     std::atomic<bool> tracking_on{false};
+    /// Scripted mode: a `T` write that is answered sets tracking_on. Off: `t` keeps the case's value.
+    std::atomic<bool> tracking_follows_writes{false};
     /// The `m` reply: 24 is a GEM id (CGX-L family).
     static constexpr unsigned char kCpcModel = 9;
     std::atomic<unsigned char> model_id{24};
@@ -207,6 +209,8 @@ public:
     std::atomic<bool> reject_position_after_slew{false};
     /// The next T write goes unanswered.
     std::atomic<bool> reject_next_tracking_write{false};
+    /// The mount obeys the next T write, but its answer is lost.
+    std::atomic<bool> lose_next_tracking_reply{false};
     /// Every time write (H, not the h read) goes unanswered.
     std::atomic<bool> h_mute{false};
     /// The next L answers "01" (two characters).
@@ -522,10 +526,12 @@ private:
                 t_count.fetch_add(1);
                 if (const int hold = e_hold_after_tracking_ms.exchange(0); hold > 0) e_hold_ms.store(hold);
                 if (reject_next_tracking_write.exchange(false)) return "";
+                if (tracking_follows_writes.load() && chunk.size() > 1) tracking_on.store(chunk[1] != 0);
                 if (motion_ && chunk.size() > 1) {
                     tracking_mode_.store(static_cast<unsigned char>(chunk[1]));
                     motion_->set_tracking(chunk[1] != 0);
                 }
+                if (lose_next_tracking_reply.exchange(false)) return "";
                 return "#";
             case 's':  // sync: '#'
             case 'S': {

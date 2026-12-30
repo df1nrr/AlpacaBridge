@@ -212,12 +212,21 @@ public:
     // With wheel_clock set, a move sent less than this long after the wheel's open is dropped as above (#3420).
     std::chrono::milliseconds wheel_busy_after_open{0};
     std::function<std::chrono::steady_clock::time_point()> wheel_clock;
+    // With wheel_clock set, the wheel turns to slot 0 by itself for this long after each open and reads -1 meanwhile,
+    // as the newer AFW does (#4119, 5.7 s from slot 0). A move sent during the turn is dropped as above.
+    std::chrono::milliseconds wheel_turn_after_open{0};
     // After an AAF SETPOSITION, this many ISMOVING reads answer 1 and GETPOSITION answers the start position; the next
     // ISMOVING read lands the focuser on the target. A HALT ends the move at the start position. 0 lands at once.
     int aaf_moving_reads = 0;
+    bool aaf_lose_set_reply = false;  // the AAF takes the next aaf_set() and the call then fails: the reply was lost
     // Per-(range_action, target_action) results for aaf_range; unlisted pairs
     // return 100000 so range validation is testable per action.
     std::map<std::pair<int, int>, int> aaf_range_script;
+    // What get_serial_number() answers per camera id; an id not listed answers "FAKESN0001". Empty is a camera that
+    // reports none. Set before the driver connects.
+    std::map<std::string, std::string> serials;
+    // Ids whose open fails as an open refused by the SDK does (another program holds the device): NotConnected.
+    std::set<std::string> refused_opens;
     bool taillight_supported = true;
     int heat_max = 10;  // what get_heat_max() answers
     // What the version reads answer; set before the driver exists (the connect reads them, the SDK version is read
@@ -652,7 +661,19 @@ public:
     std::string get_serial_number(HToupcam h) override {
         hit("get_serial_number");
         require_open(h);
-        return "FAKESN0001";
+        std::string serial = "FAKESN0001";
+        for (const auto& [id, handle] : handles_by_id_) {
+            if (const auto it = serials.find(id); handle == h && it != serials.end()) serial = it->second;
+        }
+        read_serials_[h] = serial;
+        return serial;
+    }
+    // As the wrapper: empty until a driver has read the serial on this open.
+    std::string get_open_camera_serial(const std::string& id) override {
+        hit("get_open_camera_serial");
+        const auto handle = refs_.find(id);
+        const auto read = handle ? read_serials_.find(*handle) : read_serials_.end();
+        return read != read_serials_.end() ? read->second : std::string();
     }
     std::string get_firmware_version(HToupcam h) override {
         hit("get_firmware_version");
@@ -731,9 +752,12 @@ public:
         if (action == vendor::touptek::ToupAAF::SetPosition && aaf_moving_reads > 0) {
             aaf_target_ = value;
             aaf_moving_left_ = aaf_moving_reads;
-            return;
+        } else {
+            aaf_values_[canonical_aaf_key(action)] = value;
         }
-        aaf_values_[canonical_aaf_key(action)] = value;
+        if (std::exchange(aaf_lose_set_reply, false)) {
+            throw AlpacaException("Toupcam_AAF: E_FAIL", AlpacaError::DriverException);
+        }
     }
     int aaf_get(HToupcam h, int action, const char*) override {
         hit("aaf_get");
@@ -773,6 +797,7 @@ public:
             wheel_dropped_target_.reset();
             wheel_position_ = 0;
         }
+        if (wheel_turn_after_open.count() > 0) wheel_position_ = 0;
         return open_shared(id);
     }
     void close_filter_wheel(HToupcam handle) override {
@@ -801,6 +826,7 @@ public:
         hit("get_filter_wheel_position");
         require_open(h);
         if (sync_->pulled) return 0;
+        if (wheel_clock && wheel_clock() - wheel_opened_at_ < wheel_turn_after_open) return -1;
         if (wheel_moving_left_ > 0) {
             --wheel_moving_left_;
             return -1;
@@ -825,7 +851,8 @@ public:
         if (wheel_dropped_target_ == position) return;  // S_FALSE: the SDK's target already, nothing is sent
         wheel_dropped_target_.reset();
         wheel_position_script.clear();
-        const bool busy = wheel_clock && wheel_clock() - wheel_opened_at_ < wheel_busy_after_open;
+        const bool busy =
+            wheel_clock && wheel_clock() - wheel_opened_at_ < std::max(wheel_busy_after_open, wheel_turn_after_open);
         if (busy || wheel_dropped_moves > 0) {
             if (!busy) --wheel_dropped_moves;
             wheel_dropped_target_ = position;
@@ -995,6 +1022,9 @@ private:
         if (!known_id(id)) {
             throw AlpacaException("fake: unknown device id '" + id + "'", AlpacaError::NotConnected);
         }
+        if (refused_opens.count(id) != 0) {
+            throw AlpacaException("fake: open of '" + id + "' refused", AlpacaError::NotConnected);
+        }
         last_opened_id = id;
         // Same ref count the production wrapper runs (SharedOpenRefs).
         if (auto shared = refs_.acquire(id)) {
@@ -1017,6 +1047,7 @@ private:
                 break;
             case Release::Last:
                 ++physical_closes;
+                read_serials_.erase(handle);
                 for (auto it = handles_by_id_.begin(); it != handles_by_id_.end(); ++it) {
                     if (it->second == handle) {
                         handles_by_id_.erase(it);
@@ -1063,6 +1094,7 @@ private:
 
     alpacacore::vendor::touptek::SharedOpenRefs<HToupcam> refs_;
     std::map<std::string, HToupcam> handles_by_id_;
+    std::map<HToupcam, std::string> read_serials_;  // read since the open; an entry ends with its open
     std::uintptr_t next_handle_ = 1;
 
     unsigned exposure_us_ = 100000;

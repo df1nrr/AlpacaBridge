@@ -159,9 +159,11 @@ TEST_CASE("OnStep telescope - concurrent connect/disconnect/slew/pulse stress", 
     // to be named. A real driver defect would show up as a code outside this
     // set, and guard.report() names every distinct one it saw.
     alpacacore::test::StressCallGuard guard{
-        alpacacore::AlpacaError::NotConnected,      alpacacore::AlpacaError::InvalidValue,
-        alpacacore::AlpacaError::InvalidOperation,  alpacacore::AlpacaError::ValueNotSet,
-        alpacacore::AlpacaError::NotImplemented,    alpacacore::AlpacaError::DriverException,
+        alpacacore::AlpacaError::NotConnected,
+        alpacacore::AlpacaError::InvalidValue,
+        alpacacore::AlpacaError::InvalidOperation,
+        alpacacore::AlpacaError::NotImplemented,
+        alpacacore::AlpacaError::DriverException,
         alpacacore::AlpacaError::InvalidWhileParked};  // a slew racing the storm's own Park
     alpacacore::test::run_lifecycle_stress(*driver, [&guard](AlpacaDriver& d) { telescope_operate(guard, d); });
 
@@ -248,28 +250,29 @@ TEST_CASE("OnStep telescope - destruction mid-operation (MoveAxis re-send or Par
 // runs, :GU# shows the guide move until a stop arrives.
 TEST_CASE("OnStep telescope - Park and FindHome race the getters and a reconnect", "[onstep][telescope][stress]") {
     std::atomic<bool> moving{false};
-    alpacacore::test::FakeMountServer server([&moving](const std::string& chunk) {
-        if (chunk.rfind(":GVP", 0) == 0) return std::string("OnStep#");
-        if (chunk.rfind(":GVN", 0) == 0) return std::string("10.23a#");
-        if (chunk.rfind(":GXEE", 0) == 0) return std::string("1");
-        if (chunk.rfind(":GU", 0) == 0) return std::string(moving.load() ? "NpgEW180#" : "NpEW180#");
-        if (chunk.rfind(":GRa", 0) == 0) return std::string("12:00:00.0000#");
-        if (chunk.rfind(":GDe", 0) == 0) return std::string("+45*00:00.000#");
-        if (chunk.rfind(":GA", 0) == 0) return std::string("+45*00:00#");
-        if (chunk.rfind(":GZ", 0) == 0) return std::string("180*00:00#");
-        if (chunk.rfind(":GE", 0) == 0) return std::string("00#");
-        if (chunk.rfind(":Q", 0) == 0) {
-            moving = false;
-            return std::string();
-        }
-        if (chunk.rfind(":M", 0) == 0) {
-            moving = true;
-            return std::string();
-        }
-        if (chunk.rfind(":R", 0) == 0 || chunk.rfind(":hC", 0) == 0) return std::string();
-        if (chunk.rfind(":S", 0) == 0 || chunk.rfind(":h", 0) == 0) return std::string("1");
-        return std::string("0#");
-    });
+    alpacacore::test::FakeMountServer server(
+        alpacacore::test::FakeMountServer::hash_terminated([&moving](const std::string& chunk) {
+            if (chunk.rfind(":GVP", 0) == 0) return std::string("OnStep#");
+            if (chunk.rfind(":GVN", 0) == 0) return std::string("10.23a#");
+            if (chunk.rfind(":GXEE", 0) == 0) return std::string("1");
+            if (chunk.rfind(":GU", 0) == 0) return std::string(moving.load() ? "NpgEW180#" : "NpEW180#");
+            if (chunk.rfind(":GRa", 0) == 0) return std::string("12:00:00.0000#");
+            if (chunk.rfind(":GDe", 0) == 0) return std::string("+45*00:00.000#");
+            if (chunk.rfind(":GA", 0) == 0) return std::string("+45*00:00#");
+            if (chunk.rfind(":GZ", 0) == 0) return std::string("180*00:00#");
+            if (chunk.rfind(":GE", 0) == 0) return std::string("00#");
+            if (chunk.rfind(":Q", 0) == 0) {
+                moving = false;
+                return std::string();
+            }
+            if (chunk.rfind(":M", 0) == 0) {
+                moving = true;
+                return std::string();
+            }
+            if (chunk.rfind(":R", 0) == 0 || chunk.rfind(":hC", 0) == 0) return std::string();
+            if (chunk.rfind(":S", 0) == 0 || chunk.rfind(":h", 0) == 0) return std::string("1");
+            return std::string("0#");
+        }));
     REQUIRE(server.ok());
     auto info = onstep_endpoint(server.port());
     info.response_timeout_ms = 200;
@@ -282,10 +285,9 @@ TEST_CASE("OnStep telescope - Park and FindHome race the getters and a reconnect
     // once the fake has parked), and the canned fake answers some reads with what the
     // driver reports as DriverException.
     alpacacore::test::StressCallGuard guard{
-        alpacacore::AlpacaError::NotConnected,      alpacacore::AlpacaError::InvalidValue,
-        alpacacore::AlpacaError::InvalidOperation,  alpacacore::AlpacaError::ValueNotSet,
-        alpacacore::AlpacaError::NotImplemented,    alpacacore::AlpacaError::DriverException,
-        alpacacore::AlpacaError::InvalidWhileParked};
+        alpacacore::AlpacaError::NotConnected,     alpacacore::AlpacaError::InvalidValue,
+        alpacacore::AlpacaError::InvalidOperation, alpacacore::AlpacaError::NotImplemented,
+        alpacacore::AlpacaError::DriverException,  alpacacore::AlpacaError::InvalidWhileParked};
     std::atomic<bool> stop{false};
     std::vector<std::thread> readers;
     // Joins every reader on every way out.

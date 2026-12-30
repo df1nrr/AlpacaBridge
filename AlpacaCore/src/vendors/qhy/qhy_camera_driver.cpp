@@ -233,7 +233,10 @@ public:
         // first Connect instead of immediately. camera_info_ is populated at
         // open+init.
         seams_.pulse_spawn.bind(pulse_slot_);
-        seams_.telemetry_spawn.bind(telemetry_slot_);
+        seams_.telemetry_spawn.bind_sink([this](util::TestSpawn::Spawn spawn) {
+            usb_watch_slot_.set_spawn_for_testing(spawn);  // a camera runs one of the two (#3897)
+            telemetry_slot_.set_spawn_for_testing(std::move(spawn));
+        });
     }
 
     ~QHYCameraDriver() override {
@@ -368,6 +371,8 @@ private:
         }
         seams_.disconnect_stop();
         session_.disconnect_and_join();
+        // Joined, not given the bounded wait below: its body makes no SDK call but the close after a loss.
+        usb_watch_slot_.cancel_all_and_join();
         // Bound the wait for OFF cleanup, which waits for every PID call to
         // return; the OFF body never takes mutex_.
         // These workers can all be waiting on the same SDK call; spend one reap budget.
@@ -445,7 +450,7 @@ private:
         // Base gate (obligation 5) BEFORE the idempotency check: a connect must
         // honor a newer pending disconnect by staying down. This function split
         // on `connected` above, so only the connect-side gate belongs here.
-        const bool superseded = consume_pending_disconnect(link_.is_open());
+        if (consume_pending_disconnect(link_.is_open())) return;
         if (link_.is_open()) {
             return; // already connected
         }
@@ -456,8 +461,6 @@ private:
             disconnect_locked(true);
             lock.lock();
         }
-        // The newer Disconnect wins; of a lost link it has dropped the reason above (issue #3922).
-        if (superseded) return;
         // A new epoch, the reason cleared: a call that captured the lost link cannot drop this one. The relink
         // consumes the loss stamp (decision 0009 rule 3).
         (void)link_.begin_connect();
@@ -588,7 +591,9 @@ private:
         transition_lock.unlock();
 
         // Start threads without holding the lock so they don't block the caller.
-        if (has_cooler) {
+        if (!has_cooler) {
+            start_usb_watch(generation);  // no temperature poll to find an idle pull (#3897)
+        } else {
             start_telemetry_thread(generation);
             if (cooler_on) {
                 try {
@@ -642,7 +647,9 @@ public:
     }
 
     int get_bin_x() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return bin_x_;
     }
 
@@ -651,7 +658,9 @@ public:
     }
 
     int get_bin_y() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return bin_y_;
     }
 
@@ -857,6 +866,7 @@ public:
     }
 
     double get_exposure_resolution() const override {
+        ensure_connected();
         return 0.000001; // 1 microsecond
     }
 
@@ -929,7 +939,9 @@ public:
 
     bool get_has_shutter() const override {
         ALPACA_LOG_TRACE("QHY", "get_has_shutter entry");
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         bool v = camera_info_valid_ && camera_info_.has_shutter;
         ALPACA_LOG_TRACE("QHY", "get_has_shutter exit");
         return v;
@@ -950,6 +962,7 @@ public:
     }
 
     std::string get_image_array_variant() const override {
+        ensure_connected();
         return "Int32";
     }
 
@@ -998,6 +1011,7 @@ public:
     }
 
     int get_max_bin_x() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
         ensure_connected();
         return max_bin_.get();
@@ -1008,14 +1022,18 @@ public:
     }
 
     int get_num_x() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return num_x_;
     }
 
     void set_num_x(int num_x) override { set_roi_size_locked(num_x, std::nullopt); }
 
     int get_num_y() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return num_y_;
     }
 
@@ -1276,14 +1294,18 @@ public:
     }
 
     int get_start_x() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return start_x_;
     }
 
     void set_start_x(int start_x) override { set_start_pos_locked(start_x, std::nullopt); }
 
     int get_start_y() const override {
+        ensure_connected();
         std::lock_guard<std::mutex> lock(mutex_);
+        ensure_connected();
         return start_y_;
     }
 
@@ -1631,7 +1653,7 @@ private:
             }
         }
 
-        // #2721 (rule 5): GetQHYCCDSingleFrame has no timeout and blocks until the exposure ends, and a cancel need
+        // #2721 (rule 5): GetQHYCCDSingleFrame can block until the exposure ends, and a cancel need
         // not wake it. Poll the SDK's exposure-remaining instead, where a stop ends the wait, so an AbortExposure or a
         // disconnect waits one poll step during the exposure and only the readout after it. Never past the requested
         // exposure: a camera that misreports the remaining time falls back to the frame call's own wait.
@@ -1695,6 +1717,8 @@ private:
         // 0 is the SDK's default, fastest mode on every QHY camera examined and has never shown this behaviour, and
         // its 36MB buffer would compute an ~87s floor that lets a genuine hang go undetected longer than the flat
         // margin (review finding on PR #201).
+        // The miniCam8M retest on 2026-12-21 took 0.52 s for HDR (libqhyccd 26.7.28.10, USB 3, #3332).
+        // Keep the floor for slower SDK versions or USB links.
         if (request.readout_mode != 0) {
             constexpr double kMinTransferBytesPerSecond = 500'000.0;
             const auto min_transfer = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1810,12 +1834,13 @@ private:
         return token;
     }
 
-    // AbortExposure (decision 0020 rule 5): stops the SDK exposure, then cancels the session's exposure without a
-    // join and drops its frame. GetQHYCCDSingleFrame has no timeout and cancel_exposure() need not wake it (a slow
-    // readout mode takes ~64 s, #3332), so the body ends on its own thread: StartExposure and a setting wait for it up
-    // to the session's start bound, and a Disconnect joins it. A finished frame survives; a kept failure stays until
-    // the next StartExposure or a reconnect (rule 3). An abort that meets a start still reserved is recorded and ends
-    // that start (rule 9). A body the watchdog already failed that is still inside the SDK is stopped, not joined.
+    // AbortExposure asks the SDK to stop, then calls cancel() to drop the pending frame without joining (rule 5).
+    // On the miniCam8M, cancel_exposure() cut GetQHYCCDSingleFrame short in about 0.1 s. On the QHY5III585M,
+    // readout took under 1 s with no clear sign that cancellation interrupted it (#3332). The body therefore
+    // finishes on its own thread. StartExposure and setters wait up to the start bound. Disconnect joins it.
+    // A finished frame survives. A kept failure stays until the next StartExposure or a reconnect (rule 3).
+    // An abort during a reserved start ends that start (rule 9). If the watchdog already failed the exposure
+    // while the body was in the SDK, the abort still requests a stop without joining.
     void cancel_running_exposure() {
         ensure_connected();
         std::string id;
@@ -1966,6 +1991,9 @@ private:
     util::OperationGeneration pulse_generation_;
     util::AsyncOperation temp_slot_{"qhy-temp-control", temp_generation_, clock_};
     util::AsyncOperation telemetry_slot_{"qhy-telemetry", telemetry_generation_, clock_};
+    // The 1 s USB check of an uncooled camera, which has no telemetry poll (#3897).
+    util::OperationGeneration usb_watch_generation_;
+    util::AsyncOperation usb_watch_slot_{"qhy-usb-watch", usb_watch_generation_, clock_};
     util::AsyncOperation cooler_off_slot_{"qhy-cooler-off", cooler_off_generation_, clock_};
     util::AsyncOperation pulse_slot_{"qhy-pulse-guide", pulse_generation_, clock_};
     // The exposure (decision 0020, #1736): its state, watchdog, kept failure and LastExposure*, with the body in the
@@ -2402,6 +2430,7 @@ private:
         // the SDK call lock. Without mutex_: the bodies take it. No time bound (#1736).
         temp_slot_.cancel_all_and_join();
         telemetry_slot_.cancel_all_and_join();
+        usb_watch_slot_.cancel_all_and_join();
         pulse_slot_.cancel_all_and_join();
     }
 
@@ -2448,7 +2477,7 @@ private:
                         // GetQHYCCDSingleFrame share the SAME physical USB handle, and
                         // the QHY SDK is not safe against concurrent calls on one
                         // handle from two threads -- a temp call landing mid-transfer
-                        // wedges GetQHYCCDSingleFrame forever (no SDK-side timeout).
+                        // can stall GetQHYCCDSingleFrame.
                         // New regulation also waits for an issued OFF.
                         if (session_.busy() || mode_change_active_.load() || cooler_off_running_->load()) {
                             continue;
@@ -2471,6 +2500,54 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             temp_active_ = false;
             throw;
+        }
+    }
+
+    // Issue #3897: no call of an idle, uncooled camera fails after a pull, so its poll asks the wrapper whether the
+    // camera left USB: no SDK call, no bus scan. camera_left_usb(), not camera_replugged(): no call failed here, so
+    // another QHY device's replug must not drop this camera. A check that failed is no evidence. Call without mutex_.
+    void lose_if_left_usb(util::LostLinkLatch::Word captured, const std::string& id) {
+        bool left = false;
+        try {
+            left = sdk_.camera_left_usb(id);
+        } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): a check that failed is no evidence
+        }
+        if (left) {
+            note_loss(captured, detail::left_usb_reason(id));
+        }
+    }
+
+    // Starts the 1 s USB check of an uncooled camera in usb_watch_slot_ (#3897). Call without mutex_.
+    void start_usb_watch(uint64_t generation) {
+        std::lock_guard<std::mutex> start_lock(slot_start_mutex_);  // see start_temp_control_thread()
+        std::string id;
+        util::LostLinkLatch::Word link_word = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            link_word = link_.load();
+            id = camera_id_.value_or("");
+            if (!link_.is_open() || disconnecting_ || generation != connection_generation_ || id.empty()) {
+                return;
+            }
+        }
+        try {
+            usb_watch_slot_.start([this, id, generation, link_word](util::OperationContext& ctx) {
+                // The wait comes first: the connect has just talked to the camera.
+                while (ctx.wait_for(std::chrono::seconds(1))) {
+                    {
+                        std::lock_guard<std::mutex> lk(mutex_);
+                        if (!link_.is_open() || disconnecting_ || generation != connection_generation_) {
+                            return;
+                        }
+                        if (session_.busy()) {
+                            continue;  // the exposure body finds a pull itself
+                        }
+                    }
+                    lose_if_left_usb(link_word, id);
+                }
+            });
+        } catch (const std::exception& e) {
+            ALPACA_LOG_ERROR("QHY", "Failed to start the USB check: " + std::string(e.what()));
         }
     }
 

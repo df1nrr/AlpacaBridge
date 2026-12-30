@@ -133,7 +133,7 @@ public:
         // Whole transitions are serialized against each other (#528); getters never take this lock.
         std::lock_guard<std::mutex> transition(transition_mutex_);
         if (!connected && record_disconnect_if_connect_in_flight(connected_.load())) return;
-        if (connected && consume_pending_disconnect(connected_.load())) return;
+        if (connected && consume_pending_disconnect(get_connected())) return;
         // Connect over a lost link reconnects (decision 0009 rule 4); a disconnect after a loss still tears down.
         if (connected ? connected_.load() && session_.alive() : !connected_.load()) return;
 
@@ -340,6 +340,11 @@ public:
         wait_out_arrival_quiet();
         seams_.move_before_send();
         std::optional<Motion> replaced;  // set once the move is published
+        // The unit never took this move, so one it replaced is still under way and still judged.
+        const auto put_back = [&] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (motion_generation_ == generation && replaced) motion_ = *replaced;
+        };
         PrimaLuceAck ack = PrimaLuceAck::Silent;
         try {
             // Under the session's I/O lock, before each command: a Halt or Disconnect that came before this turn
@@ -360,7 +365,9 @@ public:
                 motion_.move_hold.arm(clock_.now(), kMoveHold);
             });
         } catch (...) {
-            // Lost: nothing is in flight that this session can report. Cancelled: the Halt or Disconnect has ended it.
+            // Not written: the unit never got it (#3922). Lost: nothing is in flight that this session can report.
+            // Cancelled: the Halt or Disconnect has ended it.
+            put_back();
             status_cache_.invalidate();
             throw;
         }
@@ -368,11 +375,7 @@ public:
         // TODO(primalucelab): where the "done" of a GOTO sits is unconfirmed on the rig; an answer without one (Silent)
         // is logged by the link and the move is watched through the status frame.
         if (ack != PrimaLuceAck::Refused) return;
-        {
-            // The unit never took this move, so one it replaced is still under way and still judged.
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (motion_generation_ == generation && replaced) motion_ = *replaced;
-        }
+        put_back();
         const PrimaLuceFocuserStatus now = link->focuser_status();
         if (now.position == position) return;  // already there
         throw AlpacaException("The focuser refused the move to " + std::to_string(position) + " (it is at " +

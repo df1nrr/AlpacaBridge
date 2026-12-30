@@ -16,6 +16,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -97,6 +99,10 @@ public:
      */
     virtual int open_camera(const std::string& model, const std::string& port) = 0;
 
+    /// Record the USB address at open. The returned check uses only sysfs and owns its snapshot.
+    /// An empty function means the port could not be matched and needs no watcher.
+    virtual std::function<bool()> make_usb_loss_check(const std::string& port) = 0;
+
     /// Close a previously opened camera. Safe to call on an unknown handle
     /// (no-op) so driver disconnect paths never need to track validity.
     virtual void close_camera(int handle) = 0;
@@ -131,10 +137,11 @@ public:
      * gphoto_camera_driver.cpp call this in short slices instead of sleeping: a Nikon body expects the host to keep
      * polling its events while a bulb capture is open, exactly what the
      * gphoto2 CLI's `--wait-event` does between `bulb=1` and `bulb=0`
-     * (issue #569). Best-effort for the poll itself: a failed event poll
-     * never throws and sleeps out the remaining budget instead. It may still
-     * throw for an invalid or closed handle (a disconnect racing the hold),
-     * so the caller must send `bulb=0` on the exception path as well; the
+     * (issue #569). A failed event poll sleeps out the remaining budget
+     * instead of throwing, except when the camera is gone from the USB bus,
+     * which throws GPhotoDeviceGoneException (issue #4174). It also throws
+     * for an invalid or closed handle (a disconnect racing the hold), so the
+     * caller must send `bulb=0` on the exception path as well; the
      * driver's hold loop does exactly that. A file-added event seen
      * here cannot belong to the exposure in progress (its shutter is still
      * open), so it is a leftover from an earlier one: the file is deleted
@@ -186,6 +193,8 @@ public:
 
     int open_camera(const std::string& model, const std::string& port) override;
 
+    std::function<bool()> make_usb_loss_check(const std::string& port) override;
+
     void close_camera(int handle) override;
 
     std::string get_gphoto_version() override;
@@ -218,5 +227,8 @@ private:
     class Impl;
     std::unique_ptr<Impl> pimpl_;
 };
+
+/// The wrapper uses /sys. A test can supply its own USB device tree.
+std::function<bool()> make_usb_loss_check(const std::string& port, const std::filesystem::path& sysfs_root);
 
 }  // namespace alpacacore::vendor::gphoto

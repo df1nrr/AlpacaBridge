@@ -19,8 +19,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
+#include <numbers>
 #include <string>
 #include <thread>
 #include <utility>
@@ -36,6 +38,7 @@ namespace {
 
 using alpacacore::test::error_code_of;
 using alpacacore::test::thrown_by;
+using alpacacore::test::worker_code_of;
 using alpacacore::test::onstep_telescope::base_rate;
 using alpacacore::test::onstep_telescope::connect_paused;
 using alpacacore::test::onstep_telescope::connect_rates;
@@ -237,6 +240,25 @@ TEST_CASE("OnStep goto-safety - an untracked GOTO's landing is judged in hour an
         run_and_end("npEW180#", "nNpEW180#", kSlewSeconds * kSiderealHoursPerSecond + 0.1, kSlewSeconds);
         CHECK(contains(thrown_by([&] { (void)rig.driver->get_slewing(); }).second, "arcsec from its target"));
         CHECK(rig.mount->count(":Q#") >= 1);
+    }
+    SECTION("a landing is judged by its distance on the sky, also near the pole (#4147)") {
+        const double dec = GENERATE(45.0, 89.0);
+        const double miss_arcsec = GENERATE(60.0, 700.0);
+        CAPTURE(dec, miss_arcsec);
+        connect_rates(rig);
+        show(rig, "NpEW180#");  // tracking
+        rig.mount->clear_log();
+        rig.driver->slew_to_coordinates_async(2.0, dec);
+        const double offset_hours = miss_arcsec / 3600.0 / 15.0 / std::cos(dec * std::numbers::pi / 180.0);
+        run_and_end("pEW180#", "NpEW180#", offset_hours, 30);
+        if (miss_arcsec > 600.0) {
+            CHECK(contains(thrown_by([&] { (void)rig.driver->get_slewing(); }).second, "arcsec from its target"));
+            CHECK(rig.mount->count(":Q#") >= 1);
+        } else {
+            CHECK_NOTHROW(rig.driver->get_slewing());
+            CHECK_FALSE(rig.driver->get_slewing());
+            CHECK(rig.mount->count(":Q#") == 0);
+        }
     }
     SECTION("a tracked GOTO is judged against its RA") {
         connect_rates(rig);
@@ -661,4 +683,42 @@ TEST_CASE("OnStep goto-safety - a stop the driver sends that fails is logged at 
         (void)error_code_of([&] { rig.driver->set_connected(true); });
         CHECK(logged.error() >= 1);
     }
+}
+
+// A synchronous slew waits with the state lock released, so a client can disconnect and reconnect meanwhile. Its wait
+// ends with the session it started in: it neither reports that slew done nor judges the new session's state (#3921).
+TEST_CASE("OnStep goto safety - a synchronous slew's wait ends with its session", "[onstep][telescope][goto-safety]") {
+    Rig rig;
+    connect_paused(rig);
+    show(rig, "NpEW180#");
+    auto* mount = rig.mount.get();
+    rig.mount->set_on_command([mount](const std::string& c) {
+        if (c.rfind(":MS", 0) == 0) mount->set_status(kGotoStatus);
+    });
+    bool settling = false;
+    SECTION("while the GOTO runs") {}
+    SECTION("while it settles") {
+        settling = true;
+        rig.driver->set_slew_settle_time(5);
+    }
+    auto slew = alpacacore::test::async_on_clock(
+        rig.clock, [&] { return worker_code_of([&] { rig.driver->slew_to_coordinates(2.0, 20.0); }); });
+    const auto ended = [&] { return slew.wait_for(seconds(0)) == std::future_status::ready; };
+    if (settling) {
+        rig.mount->set_position(2.0, 20.0);
+        rig.mount->set_status("NpEW180#");
+        rig.clock.advance(milliseconds(250));  // the wait's next :GU# shows the landing, and the settle starts
+        CHECK(rig.clock.wait_for_woken_settled(seconds(5)));
+    }
+    CHECK_FALSE(ended());
+
+    rig.driver->set_connected(false);
+    rig.driver->set_connected(true);
+    CHECK(rig.driver->get_connected());
+    rig.mount->set_position(2.0, 20.0);
+    rig.mount->set_status("NpEW180#");
+    CHECK(alpacacore::test::step_until(rig.clock, ended, {.limit = seconds(10)}));
+    CHECK(slew.get() == alpacacore::AlpacaError::NotConnected);
+    CHECK(rig.driver->get_connected());
+    rig.mount->set_on_command({});
 }

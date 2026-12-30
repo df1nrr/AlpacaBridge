@@ -189,6 +189,10 @@ struct SkyWatcherTelescopeSeams {
     /// takes a lock back, with no driver lock held, so a case can act while a cancelled Park or FindHome body is still
     /// winding down (#2604).
     util::TestHook<void()> stopped_body_wake;
+    /// On the thread that starts AbortSlew's stop check (a client's stop, a failed slew or a relink), before it asks
+    /// whether its watch still holds an axis, with io_mutex_, mutex_ and the start mutex free, so a case can land a
+    /// whole AbortSlew there (#4057).
+    util::TestHook<void()> stop_check_before_start;
     /// On the disconnecting thread once every operation slot is told to stop and before any is joined, so a case can
     /// release a body it holds in an exchange right after the cancel (#2889). io_mutex_ and mutex_ are free;
     /// set_connected() holds transition_mutex_. Also runs in the destructor, so what it throws is dropped.
@@ -234,6 +238,15 @@ bool pulse_hold_active_for_testing(TelescopeDriver& driver, int axis);
 /// connection check the ApertureDiameter and FocalLength members make, so a catalog case can check
 /// what a factory injected into a disconnected driver. {-1, -1} for a driver not from the factories above.
 std::pair<double, double> optics_for_testing(const TelescopeDriver& driver);
+
+/// Test seam: the site the driver holds, read without the connection check the site members make (#3921). A value never
+/// set, or a driver not from the factories above, is nullopt.
+struct SiteForTesting {
+    std::optional<double> latitude;
+    std::optional<double> longitude;
+    std::optional<double> elevation;
+};
+SiteForTesting site_for_testing(const TelescopeDriver& driver);
 
 /// Test seam: while paused the driver's status poll (decision 0010) wakes and
 /// samples nothing, so a case can age the snapshot's frame on the task clock

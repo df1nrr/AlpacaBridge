@@ -33,6 +33,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <ctime>
 #include <exception>
 #include <functional>
@@ -71,6 +72,7 @@ namespace {
 
 using alpacacore::test::parse_timestamp;
 using alpacacore::test::require_alpaca_error;
+using alpacacore::test::returns_within;
 using alpacacore::test::time_stamp_of;
 using alpacacore::test::timed;
 
@@ -146,8 +148,7 @@ TEST_CASE("Celestron serial backends - refuse a NexStar open of a CGX AUX port",
     alpacacore::vendor::celestron::CelestronCgxProtocol direct;
     direct.connect_serial(mount.slave_path());
 
-    auto& nexstar = alpacacore::vendor::celestron::CelestronProtocolWrapper::instance();
-    nexstar.disconnect();
+    alpacacore::vendor::celestron::CelestronProtocolWrapper nexstar;
     alpacacore::vendor::celestron::ConnectionInfo info;
     info.type = alpacacore::vendor::celestron::ConnectionType::Serial;
     info.port_path = mount.slave_path();
@@ -281,7 +282,7 @@ TEST_CASE("Celestron Telescope Driver - Axis Rate Ranges", "[celestron][telescop
     require_alpaca_error([&]() { (void)driver->get_axis_rate_ranges(3); }, alpacacore::AlpacaError::InvalidValue);
 }
 
-// Reading a target back needs a connection (NotConnected precedes ValueNotSet, #2075), so the round trip runs on a
+// Reading a target back needs a connection (NotConnected precedes InvalidOperation, #2075), so the round trip runs on a
 // connected driver; the disconnected answer is pinned by the contract sweep and by the independence case below.
 TEST_CASE("Celestron Telescope Driver - Target Coordinate Persistence", "[celestron][telescope][unit]") {
     ConnectedFakeCelestron mount;
@@ -319,7 +320,8 @@ TEST_CASE("Celestron Telescope Driver - Site Property Validation", "[celestron][
     require_alpaca_error([&]() { driver->set_site_elevation(10000.1); }, alpacacore::AlpacaError::InvalidValue);
     REQUIRE_NOTHROW(driver->set_site_elevation(-300.0));
     REQUIRE_NOTHROW(driver->set_site_elevation(10000.0));
-    ALPACA_REQUIRE_APPROX(driver->get_site_elevation(), 10000.0);
+    // The setter works disconnected (the catalog uses it); the getter does not (#3921).
+    require_alpaca_error([&]() { (void)driver->get_site_elevation(); }, alpacacore::AlpacaError::NotConnected);
 
     require_alpaca_error([&]() { driver->set_site_latitude(-90.1); }, alpacacore::AlpacaError::InvalidValue);
     require_alpaca_error([&]() { driver->set_site_latitude(90.1); }, alpacacore::AlpacaError::InvalidValue);
@@ -389,7 +391,7 @@ TEST_CASE("Celestron Telescope Driver - MoveAxis argument errors precede NotConn
 
 // open-astro#346, the shape #304 fixed on the Sky-Watcher driver: ASCOM treats
 // TargetRightAscension and TargetDeclination as independent properties, each
-// throwing ValueNotSet until that property itself has been written. One shared
+// throwing InvalidOperation until that property itself has been written. One shared
 // flag let a write to either unlock both, so a client reading the target it
 // did not set got a default 0 rather than an error -- which ConformU reports as
 // "Read before write should generate an error and didn't".
@@ -399,7 +401,7 @@ TEST_CASE("Celestron Telescope Driver - the two target properties are independen
     conn.port_path = "/dev/null";
     auto driver = alpacacore::vendor::celestron::create_celestron_telescope(0, conn);
 
-    // Disconnected, a read answers NotConnected before it can answer ValueNotSet (#2075), so the getters'
+    // Disconnected, a read answers NotConnected before it can answer InvalidOperation (#2075), so the getters'
     // independence is checked on a connected driver below.
     require_alpaca_error([&]() { (void)driver->get_target_right_ascension(); }, alpacacore::AlpacaError::NotConnected);
     require_alpaca_error([&]() { (void)driver->get_target_declination(); }, alpacacore::AlpacaError::NotConnected);
@@ -415,35 +417,41 @@ TEST_CASE("Celestron Telescope Driver - the two target properties are independen
     ConnectedFakeCelestron mount;
     auto& connected = *mount.driver;
     // Neither written yet: both refuse.
-    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // RA alone unlocks RA alone. This is the assertion that fails on one
     // shared flag: Dec used to read back 0.0 here.
     connected.set_target_right_ascension(7.25);
     CHECK(connected.get_target_right_ascension() == 7.25);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // SlewToTarget, SlewToTargetAsync and SyncToTarget still need BOTH halves: a half-set pair must refuse
     // rather than slew to a default Dec.
-    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
+    // Once Dec is written too, both read back.
+    connected.set_target_declination(-30.25);
+    CHECK(connected.get_target_right_ascension() == 7.25);
+    CHECK(connected.get_target_declination() == -30.25);
+
+    // One NexStar mount per bridge (#3906): the second one connects once the first has let go.
+    connected.set_connected(false);
     // The other half: Dec alone, on a mount whose RA was never written.
     // Falsified by: celestron_telescope_driver.cpp slew_to_target_async() dropping `!target_ra_set_ ||`, (the client's
     // half-set target starts a slew to RA 0).
     {
         ConnectedFakeCelestron dec_only;
         dec_only.driver->set_target_declination(-30.25);
-        require_alpaca_error([&]() { dec_only.driver->slew_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
-        require_alpaca_error([&]() { dec_only.driver->slew_to_target_async(); }, alpacacore::AlpacaError::ValueNotSet);
-        require_alpaca_error([&]() { dec_only.driver->sync_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
+        require_alpaca_error([&]() { dec_only.driver->slew_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
+        require_alpaca_error([&]() { dec_only.driver->slew_to_target_async(); },
+                             alpacacore::AlpacaError::InvalidOperation);
+        require_alpaca_error([&]() { dec_only.driver->sync_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
     }
-
-    // Once Dec is written too, both read back.
-    connected.set_target_declination(-30.25);
-    CHECK(connected.get_target_right_ascension() == 7.25);
-    CHECK(connected.get_target_declination() == -30.25);
 }
 
 // ── The client-clock disagreement warning (#409) ─────────────────────────────
@@ -544,9 +552,10 @@ private:
 
 // The status poll asks the mount whether it is slewing: the goto flag (L) on a hand controller, the slew-done
 // query (MC_SLEW_DONE, 0x13) on the pass-through path this canned mount takes. The canned position pair is no
-// answer to either, so these two get the "not slewing" replies.
+// answer to either, so these two get the "not slewing" replies. It tracks (t): a pulse needs that.
 std::optional<std::string> pulse_mount_idle_reply(const std::string& command) {
     if (!command.empty() && command[0] == 'L') return std::string("0#");
+    if (!command.empty() && command[0] == 't') return std::string("\x02#");
     if (command.size() > 3 && command[0] == 'P' && static_cast<unsigned char>(command[3]) == 0x13) {
         return std::string("\xFF#");
     }
@@ -641,6 +650,59 @@ TEST_CASE("Celestron Telescope Driver - a Dec pulse does not cut the chunk chain
     driver->set_connected(false);
 }
 
+// #3907: a long pulse whose later chunk fails is not a completed pulse. IsPulseGuiding raises it until the next
+// PulseGuide or a reconnect, and the position no longer includes the part the mount never got.
+TEST_CASE("Celestron Telescope Driver - a failed pulse chunk is raised by IsPulseGuiding and leaves RA and Dec",
+          "[celestron][telescope][unit][pulseguide]") {
+    const int direction = GENERATE(0, 2);  // North (Dec), East (RA)
+    CAPTURE(direction);
+    std::atomic<int> guides{0};
+    std::atomic<bool> lose_later_chunks{true};
+    alpacacore::test::FakeMountServer server([&](const std::string& command) {
+        if (const auto idle = pulse_mount_idle_reply(command)) return *idle;
+        // The echo that proves the link in step again after the lost reply.
+        if (command.size() == 2 && command[0] == 'K') return std::string{command[1], '#'};
+        const bool guide = command.size() > 5 && command[0] == 'P' && command[3] == '\x26' && command[5] != 0;
+        if (guide && guides.fetch_add(1) > 0 && lose_later_chunks.load()) return std::string();
+        return std::string("00000000,00000000#");
+    });
+    REQUIRE(server.ok());
+    alpacacore::test::FakeTaskClock clock;
+    auto driver = connect_pulse_guide_mount(server, clock);
+    alpacacore::vendor::celestron::set_status_poll_paused_for_testing(*driver, true);
+    REQUIRE(clock.wait_for_waiters(1, std::chrono::seconds(5)));
+    const std::size_t idle_waiters = clock.waiter_count();
+    guides.store(0);
+
+    driver->pulse_guide(direction, 5000);  // 255 cs now, 245 cs chained at 2.55 s
+    CHECK(driver->get_is_pulse_guiding());
+    REQUIRE(clock.wait_for_waiters(idle_waiters + 1, std::chrono::seconds(5)));
+    clock.advance(std::chrono::milliseconds(2550));
+    const auto raised = [&] { return alpacacore::test::error_code_of([&] { (void)driver->get_is_pulse_guiding(); }); };
+    REQUIRE(alpacacore::test::wait_until([&] { return raised() != 0; }, std::chrono::seconds(10)));
+    REQUIRE(guides.load() == 2);
+    lose_later_chunks.store(false);
+    CHECK(raised() == alpacacore::AlpacaError::DriverException);
+    // The canned mount stays at RA 0 h, Dec 0 degrees.
+    CHECK(driver->get_right_ascension() == 0.0);
+    CHECK(driver->get_declination() == 0.0);
+
+    SECTION("a refused PulseGuide keeps it and the next one clears it") {
+        require_alpaca_error([&] { driver->pulse_guide(7, 100); }, alpacacore::AlpacaError::InvalidValue);
+        CHECK(raised() == alpacacore::AlpacaError::DriverException);
+        driver->pulse_guide(direction, 100);
+        CHECK(driver->get_is_pulse_guiding());
+    }
+    SECTION("a reconnect clears it") {
+        driver->set_connected(false);
+        lose_later_chunks.store(false);  // the connect probes the AUX bus again
+        REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(5)));
+        REQUIRE(driver->get_can_pulse_guide());
+        CHECK_FALSE(driver->get_is_pulse_guiding());
+    }
+    driver->set_connected(false);
+}
+
 TEST_CASE("Celestron Telescope Driver - a short Dec pulse does not end IsPulseGuiding of a running RA pulse",
           "[celestron][telescope][unit][pulseguide]") {
     alpacacore::test::FakeMountServer server([](const std::string& command) {
@@ -689,7 +751,7 @@ TEST_CASE("Celestron Telescope Driver - non-finite input is rejected", "[celestr
         require_alpaca_error([&]() { mount.driver->set_target_declination(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_declination(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("TargetRightAscension") {
         require_alpaca_error([&]() { driver->set_target_right_ascension(nan); }, alpacacore::AlpacaError::InvalidValue);
@@ -697,7 +759,7 @@ TEST_CASE("Celestron Telescope Driver - non-finite input is rejected", "[celestr
         require_alpaca_error([&]() { mount.driver->set_target_right_ascension(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_right_ascension(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("SiteElevation") {
         require_alpaca_error([&]() { driver->set_site_elevation(nan); }, alpacacore::AlpacaError::InvalidValue);
@@ -909,16 +971,6 @@ TEST_CASE("Celestron Telescope Driver - AbortSlew reports a stop it could not se
     }
 
     driver->set_connected(false);
-}
-
-// #1298: the LST helper cut UTC to whole seconds.
-TEST_CASE("Celestron Telescope Driver - SiderealTime follows the clock to under a second",
-          "[celestron][telescope][unit]") {
-    alpacacore::vendor::celestron::ConnectionInfo conn;
-    conn.type = alpacacore::vendor::celestron::ConnectionType::Serial;
-    conn.port_path = "/dev/null";
-    auto driver = alpacacore::vendor::celestron::create_celestron_telescope(0, conn);
-    alpacacore::test::check_sidereal_time_follows_the_clock(*driver);
 }
 
 // Getters and DeviceState served from the polled snapshot (decision 0010, Celestron adoption; link-loss policy of
@@ -1295,7 +1347,7 @@ TEST_CASE("Celestron snapshot - getters and DeviceState make no mount transactio
     for (const auto& [name, read] : reads) {
         CAPTURE(name);
         const int transactions = st->transactions.load();
-        CHECK(timed(read) < kSnapshotGetterBudget);
+        CHECK(returns_within(kSnapshotGetterBudget, read));
         CHECK(st->transactions.load() == transactions);
     }
     CHECK(st->transactions.load() == before);
@@ -1351,14 +1403,14 @@ TEST_CASE("Celestron lifecycle - only destruction of the connected handset drive
         [&](const std::string& command) { return snapshot_reply(mount, command); });
     REQUIRE(server.ok());
     auto owner = snapshot_driver(server, clock);
-    auto& wrapper = cel::CelestronProtocolWrapper::instance();
-    REQUIRE(wrapper.is_connected());
+    const auto* const link = cel::CelestronProtocolWrapper::link_holder_for_testing();
+    REQUIRE(link != nullptr);
     auto idle = cel::create_celestron_telescope(1, {});
     idle.reset();
-    CHECK(wrapper.is_connected());
+    CHECK(cel::CelestronProtocolWrapper::link_holder_for_testing() == link);
     CHECK(owner->get_connected());
     owner.reset();
-    CHECK_FALSE(wrapper.is_connected());
+    CHECK(cel::CelestronProtocolWrapper::link_holder_for_testing() == nullptr);
 }
 
 TEST_CASE("Celestron snapshot - a tick crossing a disconnect cannot publish into the next connection",
@@ -1438,7 +1490,7 @@ TEST_CASE("Celestron snapshot - a site written during the poll's location read i
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     cel::set_status_poll_paused_for_testing(*driver, true);
-    require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::InvalidOperation);
 
     st->w_fail = false;
     st->w_delay_ms = 200;
@@ -1747,7 +1799,7 @@ TEST_CASE("Celestron PolledState - a getter returns from the frame while the mou
     };
     for (const auto& [name, read] : reads) {
         CAPTURE(name);
-        CHECK(timed(read) < std::chrono::milliseconds(20));
+        CHECK(returns_within(std::chrono::milliseconds(20), read));
     }
     CHECK(rig.fake().st->transactions.load() == before);
 }
@@ -2107,11 +2159,20 @@ bool snapshot_wait_for(const std::function<bool()>& done) {
     return true;
 }
 
+// Every case here holds its exchange for kSlowExchangeMs or longer.
+constexpr int kSlowExchangeMs = 150;
+
+// Whether `getter` answers within the budget while such an exchange is held. A busy host can stop this thread past the
+// budget, so a slow try is repeated; one that waited for the exchange is slower than half of it and fails at once.
+bool answers_during_slow_exchange(const std::function<void()>& getter) {
+    return returns_within(kSnapshotGetterBudget, getter, {}, std::chrono::milliseconds(kSlowExchangeMs) / 2);
+}
+
 // A no-device getter and a snapshot getter, each held to the budget a fake-mount exchange would overrun.
 void check_getters_do_not_wait(alpacacore::TelescopeDriver& driver) {
-    CHECK(timed([&] { (void)driver.get_name(); }) < kSnapshotGetterBudget);
-    CHECK(timed([&] { (void)driver.get_can_find_home(); }) < kSnapshotGetterBudget);
-    CHECK(timed([&] { (void)driver.get_right_ascension(); }) < kSnapshotGetterBudget);
+    CHECK(answers_during_slow_exchange([&] { (void)driver.get_name(); }));
+    CHECK(answers_during_slow_exchange([&] { (void)driver.get_can_find_home(); }));
+    CHECK(answers_during_slow_exchange([&] { (void)driver.get_right_ascension(); }));
 }
 
 }  // namespace
@@ -2167,6 +2228,10 @@ TEST_CASE("Celestron FindHome - the third failed check still sends the stops and
     REQUIRE(snapshot_wait_for([&] { return st->m_count.load() > 0; }));  // the safety stop went out
     check_getters_do_not_wait(*driver);
     tick.join();
+    // The third failure latched the link fault, which Slewing raises first; then the failure that was kept (#4146).
+    CHECK_THROWS_WITH(driver->get_slewing(), Catch::Matchers::ContainsSubstring("communications compromised"));
+    st->level_mute = false;
+    CHECK(cel::poll_status_now_for_testing(*driver));
     CHECK_THROWS_WITH(driver->get_slewing(), Catch::Matchers::ContainsSubstring("FindHome completion polling failed"));
     driver->set_connected(false);
 }
@@ -2193,10 +2258,10 @@ TEST_CASE("Celestron setters - a slow set_tracking exchange does not hold the ge
 
 namespace {
 
-// Runs `op` on its own thread with every mount exchange slowed to kSlowExchange (under the 300 ms exchange timeout, so
-// each succeeds), waits until its first exchange is on the wire and checks the getters meanwhile. A getter that waited
-// behind the exchange would pay the whole of kSlowExchange. Once they are checked the mount answers at full speed.
-constexpr int kSlowExchangeMs = 150;
+// Runs `op` on its own thread with every mount exchange slowed to kSlowExchangeMs (under the 300 ms exchange timeout,
+// so each succeeds), waits until its first exchange is on the wire and checks the getters meanwhile. A getter that
+// waited behind the exchange would pay the whole of kSlowExchangeMs. Once they are checked the mount answers at full
+// speed.
 
 // The driver runs on the fake task clock, so an op that waits on it (the blocking slew) gets virtual seconds from the
 // loop below once the getters have been checked.
@@ -2257,9 +2322,9 @@ TEST_CASE("Celestron connect - a slow handshake does not hold Connected or Name"
     st->latency_ms = kSlowExchangeMs;
     std::thread connecting([&] { driver->set_connected(true); });
     REQUIRE(snapshot_wait_for([&] { return st->transactions.load() > 0; }));
-    CHECK(timed([&] { CHECK_FALSE(driver->get_connected()); }) < kSnapshotGetterBudget);
-    CHECK(timed([&] { (void)driver->get_name(); }) < kSnapshotGetterBudget);
-    CHECK(timed([&] { (void)driver->get_can_find_home(); }) < kSnapshotGetterBudget);
+    CHECK(answers_during_slow_exchange([&] { CHECK_FALSE(driver->get_connected()); }));
+    CHECK(answers_during_slow_exchange([&] { (void)driver->get_name(); }));
+    CHECK(answers_during_slow_exchange([&] { (void)driver->get_can_find_home(); }));
     st->latency_ms = 0;  // the getters are checked: the rest of the handshake need not pay the latency (#3274)
     connecting.join();
     CHECK(driver->get_connected());
@@ -2285,8 +2350,8 @@ TEST_CASE("Celestron disconnect - a close behind an exchange in flight does not 
         mount.driver->set_connected(false);
     });
     REQUIRE(snapshot_wait_for([&] { return close_started.load(); }));
-    CHECK(timed([&] { (void)mount.driver->get_name(); }) < kSnapshotGetterBudget);
-    CHECK(timed([&] { (void)mount.driver->get_connected(); }) < kSnapshotGetterBudget);
+    CHECK(answers_during_slow_exchange([&] { (void)mount.driver->get_name(); }));
+    CHECK(answers_during_slow_exchange([&] { (void)mount.driver->get_connected(); }));
     setter.join();
     closing.join();
     mount.st->latency_ms = 0;
@@ -2406,8 +2471,10 @@ TEST_CASE("Celestron FindHome - the failure stops are skipped when a new goto to
 // stay pending and go out on a later poll tick, once the sync is done.
 TEST_CASE("Celestron FindHome - the failure stops still go out when a sync held the initiator lock",
           "[celestron][telescope][snapshot][iolock]") {
-    enum class Next { Poll, Reconnect, AbortThenRefusedPark };
-    const auto next = GENERATE(Next::Poll, Next::Reconnect, Next::AbortThenRefusedPark);
+    enum class Next : std::uint8_t { Poll, Reconnect, GotoThenReconnect, AbortThenRefusedPark };
+    const auto next = GENERATE(Next::Poll, Next::Reconnect, Next::GotoThenReconnect, Next::AbortThenRefusedPark);
+    const bool reconnects = next == Next::Reconnect || next == Next::GotoThenReconnect;
+    CAPTURE(next);
     FakeTaskClock clock;
     auto st = std::make_shared<SnapshotMount>();
     alpacacore::test::FakeMountServer server([st](const std::string& c) { return snapshot_reply(*st, c); });
@@ -2438,14 +2505,28 @@ TEST_CASE("Celestron FindHome - the failure stops still go out when a sync held 
         }
     });
     (void)cel::poll_status_now_for_testing(*driver);  // third failure: the lock is busy, the stop stays pending
+    if (next == Next::GotoThenReconnect) {            // a good poll ends the link fault, and finds the lock busy again
+        syncer.join();
+        syncer = {};
+        st->level_mute = false;
+        CHECK(cel::poll_status_now_for_testing(*driver));
+    }
     cel::nexstar_seams_for_testing(*driver).failure_stop.set(nullptr);
     REQUIRE(syncer.joinable());
     syncer.join();
+    REQUIRE(st->m_count.load() == 0);
     std::atomic<int> attempts{0};
-    if (next == Next::Reconnect) {
+    if (reconnects) {
+        if (next == Next::GotoThenReconnect) {  // the pending stop is not for this GOTO
+            st->pier = '0';                     // no pier side: no forced flip, which #2767 refuses
+            REQUIRE_NOTHROW(driver->slew_to_coordinates_async(1.5, 20.0));
+            REQUIRE(snapshot_wait_for([&] { return st->goto_last.load() > 0; }));
+        }
         driver->set_connected(false);
         st->level_mute = false;
+        const int stops = st->m_count.load();
         driver->set_connected(true);
+        CHECK(st->m_count.load() == stops + (next == Next::Reconnect ? 1 : 0));  // the pending stop is owed (#4029)
     }
     if (next == Next::AbortThenRefusedPark) {
         // Abort took the axes, so a failed Park start must not revive the deferred stop from FindHome.
@@ -2466,7 +2547,7 @@ TEST_CASE("Celestron FindHome - the failure stops still go out when a sync held 
         (void)cel::poll_status_now_for_testing(*driver);
     }
     cel::nexstar_seams_for_testing(*driver).failure_stop.set(nullptr);
-    CHECK(attempts.load() == (next == Next::Reconnect ? 0 : 1));
+    CHECK(attempts.load() == (reconnects ? 0 : 1));
     CHECK(st->m_count.load() - stops_before == (next == Next::Poll ? 1 : 0));
     driver->set_connected(false);
 }
@@ -2832,7 +2913,7 @@ struct SerialLinkRig {
                                                            cel::CelestronAlignmentSetting::Auto, clock);
     }
     ~SerialLinkRig() {
-        if (driver) CHECK_NOTHROW(driver->set_connected(false));  // the wrapper is a process-wide singleton
+        if (driver) CHECK_NOTHROW(driver->set_connected(false));  // one Celestron link per process
     }
     SerialLinkRig(const SerialLinkRig&) = delete;
     SerialLinkRig& operator=(const SerialLinkRig&) = delete;
@@ -2885,7 +2966,9 @@ std::function<bool(const std::string&)> after_goto() {
 // Rule 3: Connected false, operations NotConnected, DeviceState empty, the port released.
 void check_lost(alpacacore::TelescopeDriver& driver) {
     CHECK_FALSE(driver.get_connected());
-    CHECK_FALSE(cel::CelestronProtocolWrapper::instance().is_connected());
+    // The loss reads as Connected false before the port is closed, so a caller that saw it from outside waits here.
+    CHECK(alpacacore::test::wait_until(
+        [] { return cel::CelestronProtocolWrapper::link_holder_for_testing() == nullptr; }));
     CHECK(driver.get_device_state().empty());
     CHECK(driver.get_supported_actions().empty());  // the fake answers the GPS module probe, so it was listed
     CHECK_FALSE(driver.can_action("gps_status"));
@@ -3011,8 +3094,8 @@ TEST_CASE("Celestron Link - an acknowledged relink stop the mount ignores is not
     SECTION("control: AbortSlew") { REQUIRE_NOTHROW(driver.abort_slew()); }
     cel::set_status_poll_paused_for_testing(driver, false);  // the poll serves Dec and Slewing, as on a rig
     // The poll body and the stop check park on the fake clock before it moves; one that parks late would wait
-    // 250 ms of a clock that has already passed. Not a REQUIRE: without the fix there is no stop check.
-    (void)rig.clock.wait_for_waiters(2, std::chrono::seconds(5));
+    // 250 ms of a clock that has already passed. Not a waiter count: the MoveAxis cap's body can be one of them.
+    REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));
     const auto read_slewing = [&]() -> std::string {
         try {
             return driver.get_slewing() ? "true" : "false";
@@ -3049,11 +3132,35 @@ TEST_CASE("Celestron Link - a relink stop that takes a resend to verify ends wit
     CHECK(driver.get_slewing());  // Connect did not wait for the check, and the stop is not yet verified
     cel::set_status_poll_paused_for_testing(driver, false);
     // The poll body and the stop check park on the fake clock before it moves; one that parks late would wait
-    // 250 ms of a clock that has already passed. Not a REQUIRE: without the fix there is no stop check.
-    (void)rig.clock.wait_for_waiters(2, std::chrono::seconds(5));
+    // 250 ms of a clock that has already passed. Not a waiter count: the MoveAxis cap's body can be one of them.
+    REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));
     for (int i = 0; i < 120 && driver.get_slewing(); ++i) rig.advance(std::chrono::milliseconds(250));
     CHECK_FALSE(driver.get_slewing());  // throws if the check failed
     CHECK(rig.st->m_count.load() >= rig.st->obeys_stop_at.load());
+    driver.set_connected(false);
+}
+
+// #4014: the relink stop was answered, but the check of it did not end. A MoveAxis that takes the mount from the check
+// leaves the FindHome of the lost session its other axis.
+TEST_CASE("Celestron Link - a MoveAxis over a relink stop check still knows of the lost FindHome (#4014)",
+          "[celestron][telescope][unit][fake][link-lost][goto-safety]") {
+    const bool disconnect = GENERATE(false, true);
+    CAPTURE(disconnect);
+    SerialLinkRig rig;
+    auto& driver = *rig.driver;
+    rig.connect();
+    REQUIRE_NOTHROW(driver.find_home());
+    REQUIRE_NOTHROW(driver.move_axis(0, 0.5));
+    rig.mount->unplug_on(on_command('T'));
+    require_alpaca_error([&] { driver.set_tracking(false); }, err::NotConnected);
+    if (disconnect) driver.set_connected(false);
+    rig.replug();
+    driver.set_connected(true);
+    REQUIRE_NOTHROW(driver.move_axis(0, 0.5));
+    require_alpaca_error([&] { driver.pulse_guide(0, 100); }, err::InvalidOperation);
+    const int cancels = rig.st->m_count.load();
+    REQUIRE_NOTHROW(driver.move_axis(0, 0.0));
+    CHECK(rig.st->m_count.load() == cancels + 1);
     driver.set_connected(false);
 }
 
@@ -3074,7 +3181,7 @@ TEST_CASE("Celestron Link - a relink stop check is taken over by AbortSlew and b
         rig.st->obeys_stop_at.store(rig.st->m_count.load() + 1);  // the AbortSlew stop is obeyed
         REQUIRE_NOTHROW(driver.abort_slew());
         cel::set_status_poll_paused_for_testing(driver, false);
-        (void)rig.clock.wait_for_waiters(2, std::chrono::seconds(5));  // the poll and the AbortSlew check
+        REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));  // the poll and the AbortSlew check
         for (int i = 0; i < 120 && driver.get_slewing(); ++i) rig.advance(std::chrono::milliseconds(250));
         CHECK_FALSE(driver.get_slewing());
     }
@@ -3106,6 +3213,59 @@ TEST_CASE("Celestron Link - a relink stop that fails is raised by Slewing",
         CHECK(e.error_code() == err::DriverException);
         CHECK(std::string(e.what()).find("the mount may still be moving") != std::string::npos);
     }
+    driver.set_connected(false);
+}
+
+// #3921: the link of the new session works, so the driver sends that stop again itself. Its check verifies it, so the
+// Connect after that sends none (#4029).
+TEST_CASE("Celestron Link - a relink stop that fails is sent again in the same session (#3921)",
+          "[celestron][telescope][unit][fake][link-lost][goto-safety]") {
+    SerialLinkRig rig;
+    auto& driver = *rig.driver;
+    rig.connect();
+    REQUIRE_NOTHROW(driver.move_axis(0, 1.0));
+    rig.mount->unplug_on(on_command('T'));
+    require_alpaca_error([&] { driver.set_tracking(false); }, err::NotConnected);
+    rig.replug();
+    rig.st->m_mute.store(true);
+    driver.set_connected(true);
+    REQUIRE(driver.get_connected());
+    rig.st->m_mute.store(false);
+    const int stops = rig.st->m_count.load();
+    // The poll body and the stop check. Not a REQUIRE: without the fix there is no stop check.
+    (void)rig.clock.wait_for_waiters(2, std::chrono::seconds(5));
+    for (int i = 0; i < 40; ++i) rig.advance(std::chrono::milliseconds(250));
+    CHECK(rig.st->m_count.load() == stops + 1);
+    CHECK(alpacacore::test::alpaca_error_message([&] { (void)driver.get_slewing(); }, err::DriverException)
+              .find("the mount may still be moving") != std::string::npos);
+    driver.set_connected(false);
+    rig.replug();
+    driver.set_connected(true);
+    REQUIRE(driver.get_connected());
+    const std::string received = rig.mount->received();
+    REQUIRE_FALSE(received.empty());
+    CHECK(received.front() != 'M');
+    driver.set_connected(false);
+}
+
+// #3921: a FindHome from rest that loses the link at its second start has one axis on its way home.
+TEST_CASE("Celestron Link - a FindHome that loses the link at its second start is stopped by the next Connect (#3921)",
+          "[celestron][telescope][unit][fake][link-lost][goto-safety]") {
+    SerialLinkRig rig;
+    auto& driver = *rig.driver;
+    rig.connect();
+    auto starts = std::make_shared<int>(0);
+    rig.mount->unplug_on([starts](const std::string& chunk) { return is_aux_command(chunk, 0x0B) && ++*starts == 2; });
+    CHECK_THROWS(driver.find_home());
+    REQUIRE(rig.mount->unplugged());
+    rig.replug();
+    driver.set_connected(true);
+    REQUIRE(driver.get_connected());
+    const std::string received = rig.mount->received();
+    REQUIRE_FALSE(received.empty());
+    CHECK(received.front() == 'M');
+    CHECK(relink_stops_lead(received, 0x10));
+    CHECK(relink_stops_lead(received, 0x11));
     driver.set_connected(false);
 }
 
@@ -3390,7 +3550,7 @@ TEST_CASE("Celestron NexStar - a recovered site read provides the hemisphere or 
     rig.st->w_fail = true;
     rig.connect();
     auto& driver = *rig.driver;
-    require_alpaca_error([&] { (void)driver.get_site_latitude(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { (void)driver.get_site_latitude(); }, alpacacore::AlpacaError::InvalidOperation);
     const int w_before = rig.st->w_count.load();
     rig.st->w_fail = false;
     rig.advance(std::chrono::seconds(3));
@@ -3402,7 +3562,8 @@ TEST_CASE("Celestron NexStar - a recovered site read provides the hemisphere or 
         CHECK(driver.get_tracking());
     } else {
         // At longitude zero, a target six hours east of the meridian needs the opposite side from the handset's W.
-        const double target = std::fmod(driver.get_sidereal_time() + 6.0, 24.0);
+        const double target =
+            std::fmod(alpacacore::util::local_sidereal_hours(std::chrono::system_clock::now(), 0.0) + 6.0, 24.0);
         std::string message;
         REQUIRE(alpacacore::test::error_code_of([&] { driver.slew_to_coordinates_async(target, 20.0); }, &message) ==
                 alpacacore::AlpacaError::InvalidOperation);
@@ -3447,7 +3608,7 @@ TEST_CASE("Celestron Link - a cable pulled during the connect fails the Connect 
     rig.mount->unplug_on(on_command('V'));  // the first handshake query; the connect swallows its failure
     require_alpaca_error([&] { driver.set_connected(true); }, err::NotConnected);
     CHECK_FALSE(driver.get_connected());
-    CHECK_FALSE(cel::CelestronProtocolWrapper::instance().is_connected());
+    CHECK(cel::CelestronProtocolWrapper::link_holder_for_testing() == nullptr);
     rig.replug();
     driver.set_connected(true);
     CHECK(driver.get_connected());
@@ -3463,7 +3624,7 @@ TEST_CASE(
     rig.mount->unplug_on(on_command('V'));  // the first handshake query; the time write would meet the released port
     require_alpaca_error([&] { driver.set_connected(true); }, err::NotConnected);
     CHECK_FALSE(driver.get_connected());
-    CHECK_FALSE(cel::CelestronProtocolWrapper::instance().is_connected());
+    CHECK(cel::CelestronProtocolWrapper::link_holder_for_testing() == nullptr);
     rig.replug();
     driver.set_connected(true);
     CHECK(driver.get_connected());
@@ -4339,7 +4500,7 @@ private:
     alpacacore::test::PtyResponder device_;
 };
 
-// The NexStar wrapper (a process singleton) connected to a pty that answers every chunk with the reply set last.
+// A NexStar wrapper connected to a pty that answers every chunk with the reply set last.
 class NexStarWire {
 public:
     explicit NexStarWire(int baud_rate = 9600)
@@ -4366,7 +4527,7 @@ public:
     std::string received() const { return device_.received(); }
     int keepalive_fd() const { return device_.keepalive_fd(); }
 
-    cel::CelestronProtocolWrapper& wrapper = cel::CelestronProtocolWrapper::instance();
+    cel::CelestronProtocolWrapper wrapper;
 
 private:
     std::string answer(const std::string&) {
@@ -4423,8 +4584,7 @@ TEST_CASE("Celestron scan - by-id and raw nodes in order with held ports listed 
     tree.add_linked_port("ttyACM12", found_raw.slave_path(), "067b", "Prolific", "USB-Serial Controller");
     std::filesystem::create_symlink(not_candidate.slave_path(), tree.dev() / "ttyUSB2");
 
-    auto& holder = cel::CelestronProtocolWrapper::instance();
-    holder.disconnect();
+    cel::CelestronProtocolWrapper holder;
     cel::ConnectionInfo info;
     info.type = cel::ConnectionType::Serial;
     info.port_path = sibling.slave_path();
@@ -4513,8 +4673,7 @@ TEST_CASE("Celestron auto factory - Connect scans for the configured NexStar ind
 
 TEST_CASE("Celestron NexStar wrapper - connect refuses an empty port or host and a second connect",
           "[celestron][telescope][protocol][unit]") {
-    auto& wrapper = cel::CelestronProtocolWrapper::instance();
-    wrapper.disconnect();
+    cel::CelestronProtocolWrapper wrapper;
     cel::ConnectionInfo serial;
     serial.type = cel::ConnectionType::Serial;
     CHECK_FALSE(wrapper.connect(serial));
@@ -4673,8 +4832,7 @@ TEST_CASE("Celestron NexStar wrapper - a reply that runs past the length cap fai
     info.host = "127.0.0.1";
     info.tcp_port = server.port();
     info.response_timeout_ms = 5000;
-    auto& wrapper = cel::CelestronProtocolWrapper::instance();
-    wrapper.disconnect();
+    cel::CelestronProtocolWrapper wrapper;
     REQUIRE(wrapper.connect(info));
     CHECK_THROWS_WITH(wrapper.is_goto_in_progress(), "Celestron response too long");
     CHECK(wrapper.is_connected());
@@ -4740,6 +4898,20 @@ struct HandsetRig {
 };
 
 }  // namespace
+
+// #1298: the LST helper cut UTC to whole seconds.
+TEST_CASE("Celestron Telescope Driver - SiderealTime follows the clock to under a second",
+          "[celestron][telescope][unit]") {
+    HandsetRig rig;
+    cel::ConnectionInfo info;
+    info.type = cel::ConnectionType::Network;
+    info.host = "127.0.0.1";
+    info.tcp_port = rig.server.port();
+    const auto driver = cel::create_celestron_telescope(0, info);  // the check measures real time
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(5)));
+    alpacacore::test::check_sidereal_time_follows_the_clock(*driver);
+    driver->set_connected(false);
+}
 
 TEST_CASE("Celestron NexStar telescope - rates, pier side and Alt/Az members it does not offer refuse while connected",
           "[celestron][telescope][unit][fake]") {
@@ -4888,15 +5060,31 @@ TEST_CASE("Celestron NexStar telescope - with no site from the mount the site me
     rig.connect();
     REQUIRE(site_reads->load() == 1);  // the connect's read
     auto& d = *rig.driver;
-    require_alpaca_error([&] { (void)d.get_site_longitude(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { (void)d.get_site_longitude(); }, alpacacore::AlpacaError::InvalidOperation);
     CHECK(d.get_destination_side_of_pier(1.0, 10.0) == -1);
+    require_alpaca_error([&] { (void)d.get_sidereal_time(); }, alpacacore::AlpacaError::InvalidOperation);
 
     // Equatorial tracking needs the hemisphere: the first try reads the site again, a second one inside the retry
     // delay does not.
-    require_alpaca_error([&] { d.set_tracking(true); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { d.set_tracking(true); }, alpacacore::AlpacaError::InvalidOperation);
     CHECK(site_reads->load() == 2);
-    require_alpaca_error([&] { d.set_tracking(true); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { d.set_tracking(true); }, alpacacore::AlpacaError::InvalidOperation);
     CHECK(site_reads->load() == 2);
+}
+
+// #3909: the site a mount reported in the last session is not this session's: it may be another mount.
+TEST_CASE("Celestron NexStar telescope - SiderealTime does not use the site of the last connection",
+          "[celestron][telescope][unit][fake]") {
+    auto silent = std::make_shared<std::atomic<bool>>(false);
+    HandsetRig rig([silent](const std::string& chunk) { return chunk == "w" && silent->load(); }, 300);
+    rig.connect();
+    auto& d = *rig.driver;
+    CHECK_NOTHROW(d.get_sidereal_time());
+    d.set_connected(false);
+    require_alpaca_error([&] { (void)d.get_sidereal_time(); }, alpacacore::AlpacaError::NotConnected);
+    silent->store(true);
+    rig.connect();
+    require_alpaca_error([&] { (void)d.get_sidereal_time(); }, alpacacore::AlpacaError::InvalidOperation);
 }
 
 TEST_CASE("FakeCelestronHandset - MC_GET_POSITION answers each motor's 24 bits of the position reply",

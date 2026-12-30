@@ -45,13 +45,16 @@ This is checked here so a bad report never reaches CI in the first place, but it
 python3 scripts/check_conformu_reports.py main
 ```
 
+For a PR with `--base stable/X.Y`, pass `origin/stable/X.Y` instead of `main` (after `git fetch origin`; `upstream/stable/X.Y` from a fork).
+
 If it reports "nothing to check", skip the rest of this subsection. Otherwise it prints exactly which file and which counts/lines failed — the pass criteria are:
 
 - **JSON reports** (`*.json`) — fail if any of `ErrorCount`, `IssueCount`, `TimingIssuesCount` is non-zero.
 - **Text logs** (`*.txt`) — fail if any of these are true:
   - a line matches `OUTSIDE (FAST|STANDARD|EXTENDED) RESPONSE TIME TARGET`
   - a line matches `took longer than its target response time`
-  - the file does NOT contain any of the known ConformU success phrasings (see `SUCCESS_PATTERNS` in the script — there are two, since the per-device and protocol-level ConformU checks word it differently)
+  - the file does NOT contain any of the known ConformU success phrasings (see `SUCCESS_PATTERNS` in the script — there are two, since the per-device and protocol-level ConformU checks word it differently) and no protocol count line `Found 0 errors, 0 issues and N information messages.`
+  - it has a protocol count line with an error or an issue
 
 If it fails, **STOP**. Do NOT push. Do NOT open the PR. Tell the user exactly which file and which counts/lines failed:
 
@@ -87,15 +90,16 @@ git remote -v | grep upstream
 ### Base branch (`--base`) and merge-down mode (`--merge-down`)
 
 The base is `main` unless the user passes `--base stable/X.Y`: a fix for a release in its beta (see
-`docs/beta-channel.md`). Only a fix for a defect or regression introduced after the previous stable
-release (the last stable tag before `X.Y.0`) passes the admission test in "Rules for the stable
-branch" there: a defect that release also had, a feature, refactor, new driver, test, tooling or
-docs change targets `main`, and so does a fix that adds a new SDK seam or fake, a client-visible
-capability-flag change, a state-machine rewrite or a driver change that needs a fresh ConformU
-run, unless the maintainer admitted it by name on the promotion milestone. Say so and stop if the
-diff does not pass. With `--base stable/X.Y`, read every `main` in Steps 3-7 as `stable/X.Y` (`git log stable/X.Y..HEAD`, `gh pr
-create --base stable/X.Y`, and `PREFLIGHT_BASE=origin/stable/X.Y` for the pre-flight), and the
-changelog fragment is still required.
+`docs/beta-channel.md`). A fix passes the admission test in "Rules for the stable branch" there when
+the branch has the defect, and the defect was introduced after the previous stable release (the last
+stable tag before `X.Y.0`) or is `P1` or `P2`, whatever its age. An older `P3` to `P5` defect, a
+feature, refactor, new driver, test, tooling or docs change targets `main`, and so does a fix that
+adds a new SDK seam or fake, a client-visible capability-flag change, a state-machine rewrite or a
+driver change that needs a fresh ConformU run, unless the maintainer admitted it by name on the
+promotion milestone. Say so and stop if the diff does not pass. With `--base stable/X.Y`, read every
+`main` in Steps 3-7 as `stable/X.Y` (`git log stable/X.Y..HEAD`, `gh pr create --base stable/X.Y`,
+and `PREFLIGHT_BASE=origin/stable/X.Y` for the pre-flight), and the changelog fragment is still
+required.
 
 `--merge-down stable/X.Y [--into stable/X.Z]` opens the merge-down PR that follows each beta tag,
 the stable tag and each hotfix: `stable/X.Y` -> `main` by default, or a hotfix into a newer
@@ -105,16 +109,13 @@ a PR's head branch on merge (`delete_branch_on_merge`), and `/pr-checker`'s upda
 merges the base into the head, which on `stable/X.Y` would put `main`'s unreleased work on the
 stable branch. The head is named per receiving branch, `merge-down/X.Y-to-main` or
 `merge-down/X.Y-to-X.Z`, so merging one of a hotfix's two PRs never deletes the other's head. First
-confirm an active ruleset protects the stable branches, or stop and ask the maintainer to add one.
-The list endpoint returns no conditions, so read each active ruleset by id:
+confirm that active rules protect `stable/X.Y` itself, or stop and ask the maintainer to add them. Read
+the rules of the branch, not the include list of a ruleset: a ruleset can include `stable/**` and
+exclude this branch by name.
 
 ```bash
-for id in $(gh api repos/open-astro/AlpacaBridge/rulesets --jq '.[] | select(.enforcement=="active") | .id'); do
-  gh api "repos/open-astro/AlpacaBridge/rulesets/${id}" \
-    --jq '"\(.id) \((.conditions.ref_name.include // []) | join(",")) rules=\([.rules[].type] | join(","))"'
-done
-# one line must include refs/heads/stable/** (or refs/heads/stable/*) with rules deletion and non_fast_forward
-# (~DEFAULT_BRANCH is main's own ruleset, not this one)
+gh api "repos/open-astro/AlpacaBridge/rules/branches/stable/X.Y" \
+  --jq '[.[].type] | index("deletion") != null and index("non_fast_forward") != null'   # true
 ```
 
 Then build the head (the receiving branch is merged into it, so the version files are resolved
@@ -283,21 +284,14 @@ skip or assume the answer:
 
 ## Step 4 — Local CI pre-flight, quick set (HARD BLOCK)
 
-CI runs a strict set of gates on every PR (`.github/workflows/ci.yml`), and the review bot waits for CI's build and test jobs before it reviews, so a red build costs CI minutes, not a review round. Locally, run the **quick set** before pushing: every gate that needs no build, in about a minute.
+Run the **quick set** before pushing. The default run builds nothing.
 
 ```bash
 ./scripts/ci_preflight.sh
 ```
 
-The script prints a `[PASS]/[FAIL]/[SKIP]` summary. The quick set, in order:
-
-1. **clang-format** changed lines (CI `format`)
-2. **Python gates**: Unicode / Trojan-Source scan, stress registration, `Falsified by` and PR template (when `PR_BODY_FILE` is set), ConformU reports, docs drift, connect-error hook, layering, contract sweep (each a step of CI `static-checks`, named after its gate; `Falsified by` and the PR template run in `pr-body.yml`)
-3. **Beta VERSION split** (`cmake -P` only, no configure; CI `build-test` step)
-4. **cppcheck** changed files (CI `cppcheck`)
-5. **shellcheck** — only if shell scripts changed (CI `static-checks`)
-6. **javascript** — `node --check` of web UI JS AND `node --test AlpacaHTTP/tests/web/*.test.js` (the file form -- the directory form breaks on Node 22), if either `AlpacaHTTP/web/*.js` or `AlpacaHTTP/tests/web/*.js` changed (CI `static-checks`)
-7. **zizmor** — only if `.github/workflows/*` changed (CI `zizmor`)
+The script owns the gate list and prints a `[PASS]/[FAIL]/[SKIP]` summary. Its header names the
+checks left to CI. Set `PR_BODY_FILE` to check the draft against the PR body gates in `pr-body.yml`.
 
 The build and test gates are reported `[SKIP] ... (quick run; PREFLIGHT_FULL=1 runs it, CI always does)`: both `run_all_tests.sh` passes (CI `build-test`, and `build-vendors-shard`, whose three shards each run every third test), clang-tidy and the ASan+UBSan pass (CI `sanitizers`). `PREFLIGHT_FULL=1` runs them too on an arm64 Linux host; they are full rebuilds and the slow part. `build-vendors-shard` in CI builds instrumented for gcov with atomic counters and the full pre-flight does not, so a test that only fails instrumented can pass locally and fail CI; read the failing shard's log, since `build-vendors` only reports that a shard did not pass.
 

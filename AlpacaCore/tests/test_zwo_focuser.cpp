@@ -488,8 +488,8 @@ TEST_CASE("ZWO EAF Focuser Driver - Name and UniqueID answer while a connect hol
     driver->connect();
     REQUIRE(wait_for_flag(sdk.open_entered));
 
-    CHECK(timed([&] { (void)driver->get_name(); }) < kGetterBudget);
-    CHECK(timed([&] { (void)driver->get_unique_id(); }) < kGetterBudget);
+    CHECK(answers_while_held([&] { (void)driver->get_name(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
     CHECK(driver->get_connecting());  // the open is still in flight, so the timings above are not vacuous
 
     REQUIRE(wait_until_connected(*driver));
@@ -516,10 +516,10 @@ TEST_CASE("ZWO EAF Focuser Driver - Identity and limits answer while a status re
     });
     REQUIRE(wait_for_flag(sdk.read_entered));
 
-    CHECK(timed([&] { (void)driver->get_name(); }) < kGetterBudget);
-    CHECK(timed([&] { (void)driver->get_unique_id(); }) < kGetterBudget);
-    CHECK(timed([&] { CHECK(driver->get_max_step() == 60000); }) < kGetterBudget);
-    CHECK(timed([&] { CHECK(driver->get_max_increment() == 1000); }) < kGetterBudget);
+    CHECK(answers_while_held([&] { (void)driver->get_name(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
+    CHECK(answers_while_held([&] { CHECK(driver->get_max_step() == 60000); }));
+    CHECK(answers_while_held([&] { CHECK(driver->get_max_increment() == 1000); }));
     CHECK(sdk.busy.load() > 0);  // the refill is still in flight
 
     reader.join();
@@ -1116,7 +1116,7 @@ TEST_CASE("ZWO EAF Focuser Driver - Firmware answers while a status read is in f
         }
     });
     REQUIRE(wait_for_flag(sdk.read_entered));
-    CHECK(timed([&] { CHECK(driver->get_device_firmware().has_value()); }) < kGetterBudget);
+    CHECK(answers_while_held([&] { CHECK(driver->get_device_firmware().has_value()); }));
     reader.join();
     driver->set_connected(false);
 }
@@ -1431,4 +1431,29 @@ TEST_CASE("ZWO EAF Focuser Driver - a Disconnect racing a staleness loss is not 
     const bool default_refusal = refusal == "Focuser not connected";
     CHECK(reason_cleared);
     CHECK(default_refusal);
+}
+
+// #3922: the frame is younger than its lifetime and from before the command, so it must not answer after one whose
+// reply was lost.
+TEST_CASE("ZWO EAF Focuser Driver - a Move or a Halt whose reply is lost drops the cached frame",
+          "[zwo][focuser][unit][fake-sdk]") {
+    Eaf eaf;
+    eaf.sdk.motion_clock = &eaf.clock;
+    eaf.driver->set_connected(true);
+    SECTION("Move") {
+        REQUIRE_FALSE(eaf.driver->get_is_moving());
+        eaf.sdk.lose_command_reply = true;
+        require_alpaca_error([&] { eaf.driver->move(1500); }, alpacacore::AlpacaError::DriverException);
+        CHECK(eaf.driver->get_is_moving());
+        eaf.clock.advance(std::chrono::seconds(3));
+        CHECK_FALSE(eaf.driver->get_is_moving());
+        CHECK(eaf.driver->get_position() == 1500);
+    }
+    SECTION("Halt") {
+        eaf.sdk.moving = true;
+        REQUIRE(eaf.driver->get_is_moving());
+        eaf.sdk.lose_command_reply = true;
+        require_alpaca_error([&] { eaf.driver->halt(); }, alpacacore::AlpacaError::DriverException);
+        CHECK_FALSE(eaf.driver->get_is_moving());
+    }
 }

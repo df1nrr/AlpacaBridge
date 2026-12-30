@@ -52,10 +52,19 @@ struct BisqueTelescopeSeams {
     /// On the SlewToCoordinates thread, once IsSlewComplete has answered true and the landing gate has its outcome,
     /// before the wait applies Slewing false, with no driver lock held.
     util::TestHook<void()> slew_complete;
+    /// In AbortSlew, once it has cleared the motion state and before its first stop goes out, with only the initiator
+    /// lock held.
+    util::TestHook<void()> stopping;
     /// Once a driver stop has been sent, before the driver takes its state lock again: in AbortSlew after its first
     /// stop, sent or failed, with only the initiator lock held (so it must not start or abort a motion), and on the
     /// body of a Park, FindHome or slew deadline once its stop has verified or failed, with no driver lock held.
     util::TestHook<void()> stop_sent;
+    /// On the caller of a slew or a Park, once TheSkyX has answered the command (accepted or refused) and before the
+    /// driver applies that answer, with only the initiator lock held (#4012).
+    util::TestHook<void()> motion_answered;
+    /// On the FindHome body, once its FindHome is answered and before it checks that it still owns the home and first
+    /// asks IsSlewComplete, with no driver lock held.
+    util::TestHook<void()> home_answered;
     /// On the thread of a non-zero MoveAxis, with the driver locks released and the axis's cap body not yet started
     /// (#2651), so a case can land a second MoveAxis on the axis. Release anything the hook blocks on before clearing
     /// it.
@@ -67,6 +76,9 @@ struct BisqueTelescopeSeams {
     /// On the Park, FindHome or PulseGuide caller, after the command's state write and before its body starts on the
     /// operation slot, with no driver lock held.
     util::TestHook<void()> motion_start;
+    /// Where a motion command, SetPark or Unpark is about to wait for its turn behind another motion command (#4049),
+    /// with no driver lock held.
+    util::TestHook<void()> before_initiator_lock;
 
     /// Both MoveAxis cap slots, one per axis (#2651). Set it while no start is in flight.
     util::TestSpawn move_axis_cap_spawn;

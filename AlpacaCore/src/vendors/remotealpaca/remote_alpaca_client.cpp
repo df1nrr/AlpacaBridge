@@ -551,6 +551,11 @@ std::string RemoteAlpacaClient::encoded_locked(const RemoteParams& params) {
 }
 
 RemoteAlpacaClient::Reply RemoteAlpacaClient::call(Verb verb, std::string_view member, const RemoteParams& params) {
+    return call(verb, member, params, timeout_);
+}
+
+RemoteAlpacaClient::Reply RemoteAlpacaClient::call(Verb verb, std::string_view member, const RemoteParams& params,
+                                                   std::chrono::milliseconds timeout) {
     if (!lower_letters(member)) {
         throw AlpacaException("Alpaca member name must be lower-case letters", AlpacaError::InvalidValue);
     }
@@ -561,12 +566,14 @@ RemoteAlpacaClient::Reply RemoteAlpacaClient::call(Verb verb, std::string_view m
         std::lock_guard<std::mutex> lock(call_mutex_);
         const std::string encoded = encoded_locked(params);
         try {
-            response = verb == Verb::Get ? http_->get(member_url(member) + "?" + encoded, timeout_)
-                                         : http_->put_form(member_url(member), encoded, timeout_);
+            response = verb == Verb::Get ? http_->get(member_url(member) + "?" + encoded, timeout)
+                                         : http_->put_form(member_url(member), encoded, timeout);
         } catch (const util::HttpConnectRefused& e) {
             throw RemoteConnectRefused(prefix_ + "no reply to " + name + ": " + e.what());
-        } catch (const std::exception& e) {
+        } catch (const util::HttpNotSent& e) {
             throw RemoteTransportError(prefix_ + "no reply to " + name + ": " + e.what());
+        } catch (const std::exception& e) {
+            throw RemoteReplyLost(prefix_ + "no reply to " + name + ": " + e.what());
         }
     }
     return reply_of(response, name);
@@ -579,12 +586,12 @@ RemoteAlpacaClient::Reply RemoteAlpacaClient::reply_of(const util::HttpResponse&
     }
     auto root = JsonReader(response.body).read();
     if (!root || root->kind != Json::Kind::Object) {
-        throw RemoteTransportError(prefix_ + "the reply to " + name + " is not an Alpaca JSON object");
+        throw RemoteReplyLost(prefix_ + "the reply to " + name + " is not an Alpaca JSON object");
     }
     const Json* number = root->find("ErrorNumber");
     const auto error_number = number != nullptr ? whole_int(*number) : std::nullopt;
     if (!error_number) {
-        throw RemoteTransportError(prefix_ + "the reply to " + name + " has no whole ErrorNumber");
+        throw RemoteReplyLost(prefix_ + "the reply to " + name + " has no whole ErrorNumber");
     }
     if (*error_number != 0) {
         const Json* message = root->find("ErrorMessage");
@@ -690,7 +697,11 @@ std::vector<std::pair<double, double>> RemoteAlpacaClient::get_rate_list(std::st
                                " Value, not an array of Minimum and Maximum rates");
 }
 
-void RemoteAlpacaClient::put(std::string_view member, const RemoteParams& params) { call(Verb::Put, member, params); }
+void RemoteAlpacaClient::put(std::string_view member, const RemoteParams& params) { put(member, params, timeout_); }
+
+void RemoteAlpacaClient::put(std::string_view member, const RemoteParams& params, std::chrono::milliseconds timeout) {
+    call(Verb::Put, member, params, timeout);
+}
 
 std::chrono::system_clock::time_point RemoteAlpacaClient::get_utc_time(std::string_view member,
                                                                        const RemoteParams& params) {

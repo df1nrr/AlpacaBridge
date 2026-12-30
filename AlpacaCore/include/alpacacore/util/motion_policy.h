@@ -76,10 +76,10 @@ constexpr double kStillToleranceArcsec = 30.0;
 
 // open-astro#2405: the verified stop. The stop is sent, then the mount is read every kStopVerifyPollInterval; a
 // round that has not verified after kStopVerifyBudget / kStopResendRounds sends the stop again, and the stop fails
-// after kStopResendRounds stops (one round each) have not verified it: a stop that does not take within 3 s is a
-// mount the driver no longer controls, and the client must hear that rather than a success. Resending covers a stop
-// lost on the wire. Three rounds within 3 s leave room for a deceleration the status flag reports early (1-2 s on
-// the HAE29C, #2396) while a mount that ignores the stop is reported within seconds.
+// once the budget has passed after kStopResendRounds stops (one round each) have not verified it: a stop that does not
+// take within 3 s is a mount the driver no longer controls, and the client must hear that rather than a success.
+// Resending covers a stop lost on the wire. Three rounds within 3 s leave room for a deceleration the status flag
+// reports early (1-2 s on the HAE29C, #2396) while a mount that ignores the stop is reported within seconds.
 constexpr auto kStopVerifyPollInterval = std::chrono::milliseconds(250);
 constexpr int kStopResendRounds = 3;
 constexpr auto kStopVerifyBudget = std::chrono::seconds(3);
@@ -116,9 +116,10 @@ constexpr auto kMoveAxisDurationMin = std::chrono::seconds(5);
 constexpr auto kMoveAxisDurationMax = std::chrono::seconds(300);
 
 // open-astro#2405: the landing gate's far miss. A mount that has come to rest more than 600 arcsec (10 arcmin) from
-// its target on either axis did not land: the GOTO was refused, stopped at a limit or never ran. Smaller residuals
-// are pointing error a re-GOTO or a sync corrects, not a failure. The one copy of the 600 arcsec in every mount driver
-// (#2701), the Celestron Park arrival check and the SynScan landing refine limit included.
+// its target on the sky (util::landing_miss_arcsec, #4147) did not land: the GOTO was refused, stopped at a limit or
+// never ran. Smaller residuals are pointing error a re-GOTO or a sync corrects, not a failure. The one copy of the 600
+// arcsec in every mount driver (#2701), the Celestron Park arrival check and the SynScan landing refine limit
+// included.
 constexpr double kLandingFarMissArcsec = 600.0;
 
 // open-astro#2405: the sync bound. A sync re-defines where the mount points, so a sync far from where the mount

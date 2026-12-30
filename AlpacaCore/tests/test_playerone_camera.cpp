@@ -39,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+#include "camera_disconnected_reads.h"
 #include "camera_percent_cooler_checks.h"
 #include "camera_pulse_guide_checks.h"
 #include "catch2_compat.h"
@@ -78,6 +79,10 @@ public:
     void close_camera(int camera_id) override { record("close_camera", camera_id); }
     bool camera_replugged(int camera_id) override {
         record("camera_replugged", camera_id);
+        return false;
+    }
+    bool camera_left_usb(int camera_id) override {
+        record("camera_left_usb", camera_id);
         return false;
     }
     PlayerOneCameraInfo get_camera_properties_by_id(int camera_id) override {
@@ -233,7 +238,6 @@ TEST_CASE("Player One Camera Driver - Disconnected state", "[playerone][camera][
     CHECK(driver->get_can_abort_exposure() == true);
     CHECK(driver->get_can_stop_exposure() == false);
     CHECK(driver->get_can_asymmetric_bin() == false);
-    CHECK(driver->get_has_shutter() == false);
 }
 
 TEST_CASE("Player One Camera Driver - Actions", "[playerone][camera][unit]") {
@@ -293,10 +297,10 @@ TEST_CASE("Player One Camera Driver - an out-of-range readout mode is InvalidVal
           "[playerone][camera][unit]") {
     alpacacore::test::FakePlayerOneSDK sdk;
     auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
-    REQUIRE(driver->get_readout_modes().size() == 1);
     require_alpaca_error([&] { driver->set_readout_mode(1); }, alpacacore::AlpacaError::InvalidValue);
     require_alpaca_error([&] { driver->set_readout_mode(-1); }, alpacacore::AlpacaError::InvalidValue);
     driver->set_connected(true);
+    REQUIRE(driver->get_readout_modes() == std::vector<std::string>{"Normal"});
     require_alpaca_error([&] { driver->set_readout_mode(1); }, alpacacore::AlpacaError::InvalidValue);
     driver->set_readout_mode(0);
     CHECK(driver->get_readout_mode() == 0);
@@ -1598,6 +1602,7 @@ TEST_CASE("FakePlayerOneSDK-style recording SDK behind LockedPlayerOneSDK - forw
     sdk.init_camera(23);
     sdk.close_camera(23);
     sdk.camera_replugged(23);
+    sdk.camera_left_usb(23);
     sdk.get_camera_properties_by_id(23);
     sdk.probe_config_caps(23);
     sdk.get_config_int(23, 1);
@@ -1640,6 +1645,7 @@ TEST_CASE("FakePlayerOneSDK-style recording SDK behind LockedPlayerOneSDK - forw
                                                "init_camera",
                                                "close_camera",
                                                "camera_replugged",
+                                               "camera_left_usb",
                                                "get_camera_properties_by_id",
                                                "probe_config_caps",
                                                "get_config_int",
@@ -1967,9 +1973,11 @@ TEST_CASE("Player One Camera Driver - FullWellCapacity is not implemented, Senso
 
 TEST_CASE("Player One Camera Driver - an unknown SensorName is empty", "[playerone][camera][unit]") {
     alpacacore::test::FakePlayerOneSDK sdk;
-    sdk.set_no_cameras(true);
+    sdk.set_sensor_model("");
     auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
+    driver->set_connected(true);
     CHECK(driver->get_sensor_name().empty());
+    driver->set_connected(false);
 }
 
 // A cancelled or failed body can still be configuring the camera, so the exposure settings stay locked until it
@@ -2176,10 +2184,10 @@ TEST_CASE("Player One Camera Driver - Name and identity getters answer while a c
     std::thread connector([&] { camera->set_connected(true); });
     const bool entered = wait_for_flag(open_entered);
     if (entered) {
-        CHECK(timed([&] { (void)camera->get_name(); }) < kGetterBudget);
-        CHECK(timed([&] { (void)camera->get_unique_id(); }) < kGetterBudget);
-        CHECK(timed([&] { (void)camera->get_sensor_name(); }) < kGetterBudget);
-        CHECK(timed([&] { CHECK_FALSE(camera->get_connected()); }) < kGetterBudget);
+        CHECK(answers_while_held([&] { (void)camera->get_name(); }));
+        CHECK(answers_while_held([&] { (void)camera->get_unique_id(); }));
+        CHECK(answers_while_held([&] { alpacacore::test::check_camera_static_reads_not_connected(*camera); }));
+        CHECK(answers_while_held([&] { CHECK_FALSE(camera->get_connected()); }));
         CHECK_FALSE(info_read_during_open.load());  // the name getter does not reach the SDK behind the open
         CHECK_FALSE(release_open.load());           // the open is still held, so the timings above are not vacuous
     }
@@ -2216,7 +2224,7 @@ TEST_CASE("Player One Camera Driver - Name on a disconnected camera never enumer
         }
     };
     std::string name;
-    const bool in_budget = timed([&] { name = camera->get_name(); }) < kGetterBudget;
+    const bool in_budget = answers_while_held([&] { name = camera->get_name(); });
     release = true;
     CHECK(in_budget);
     CHECK(name == expected);
@@ -2553,10 +2561,18 @@ TEST_CASE("Player One Camera Driver - the sensor getters answer from the connect
     CHECK(driver->get_pixel_size_y() == Catch::Approx(2.9));
     CHECK(driver->get_exposure_resolution() == Catch::Approx(0.000001));
     CHECK(driver->get_image_array_variant() == "Int32");
+    CHECK_FALSE(driver->get_has_shutter());
     driver->set_connected(false);
+}
+
+TEST_CASE("Player One Camera Driver - MaxADU is 0 for a camera that reports no bit depth",
+          "[playerone][camera][unit]") {
+    FakePlayerOneSDK sdk;
+    sdk.set_bit_depth(0);
+    auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
+    driver->set_connected(true);
     CHECK(driver->get_max_adu() == 0);
-    CHECK(driver->get_camera_y_size() == 0);
-    CHECK(driver->get_pixel_size_x() == 0.0);
+    driver->set_connected(false);
 }
 
 TEST_CASE("Player One Camera Driver - the SDK version is the library's, none when it reports none",
@@ -3133,8 +3149,7 @@ TEST_CASE("Player One Camera Driver - a sync Disconnect while a connect task is 
 }
 
 // Falsified by: playerone_camera_driver.cpp:275 consume_pending_disconnect() is passed true (a held connect of a
-// disconnected camera opens it before the recorded Disconnect runs); also passed false (a no-op connect of a
-// connected camera eats the recorded Disconnect and the camera stays connected).
+// disconnected camera opens it before the recorded Disconnect runs).
 TEST_CASE("Player One Camera Driver - a Disconnect recorded against a held connect wins", "[playerone][camera][unit]") {
     for (const bool connected_before : {false, true}) {
         CAPTURE(connected_before);
@@ -3293,16 +3308,6 @@ TEST_CASE("Player One Camera Driver - Gain and Offset accept the ends of their r
     CHECK(driver->get_gain() == 100);
     CHECK_NOTHROW(driver->set_offset(0));
     driver->set_connected(false);
-}
-
-// Falsified by: playerone_camera_driver.cpp:763 `supported_bins.empty()` reads false (MaxBinX dereferences the end of
-// an empty bin list).
-TEST_CASE("Player One Camera Driver - MaxBinX is 1 when no camera is found", "[playerone][camera][unit]") {
-    FakePlayerOneSDK sdk;
-    sdk.set_no_cameras(true);
-    auto driver = alpacacore::vendor::playerone::create_playerone_camera(0, 0, sdk);
-    CHECK(driver->get_max_bin_x() == 1);
-    CHECK(driver->get_max_bin_y() == 1);
 }
 
 // Falsified by: playerone_camera_driver.cpp:879 `temperature < target_temp_min` becomes `<=` (-50 is refused); :880
@@ -3741,6 +3746,7 @@ TEST_CASE("Player One Camera Driver - a -300 CCDTemperature is a lost link, neve
     CHECK(driver->get_link_fault() == reason);
     CHECK(not_connected_text([&] { (void)driver->get_camera_state(); }) == reason);
     CHECK(sdk.close_count() == 1);  // the dead handle is closed at the loss
+    alpacacore::test::check_camera_static_reads_not_connected(*driver);
 
     clock.advance(5s);
     (void)not_connected_text([&] { (void)driver->get_ccd_temperature(); });
@@ -4053,6 +4059,74 @@ TEST_CASE("Player One Camera Driver - an exposure that never readies after a sil
     sdk.set_replugged_silently(false);
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
+    driver->set_connected(false);
+}
+
+// Issue #3897: the rig's silent replug with no exposure to find it. Gain and Offset reads on the old open answer
+// success, so the camera read Connected with stale values for ever. Each device call now asks first whether the camera
+// left USB.
+// Falsified by: playerone_camera_driver.cpp on_camera_locked() losing its left_usb_reason() step.
+TEST_CASE("Player One Camera Driver - a call the old open would answer finds a silent replug (#3897)",
+          "[playerone][camera][unit][link][issue3897]") {
+    struct Row {
+        const char* name;
+        const char* sdk_call;
+        std::function<void(alpacacore::CameraDriver&)> call;
+    };
+    const std::vector<Row> rows = {
+        {"Gain read", "get_config_int", [](alpacacore::CameraDriver& d) { (void)d.get_gain(); }},
+        {"Offset read", "get_config_int", [](alpacacore::CameraDriver& d) { (void)d.get_offset(); }},
+        {"Gain write", "set_config_int", [](alpacacore::CameraDriver& d) { d.set_gain(10); }},
+        {"Offset write", "set_config_int", [](alpacacore::CameraDriver& d) { d.set_offset(2); }},
+    };
+    for (const auto& row : rows) {
+        INFO(row.name);
+        alpacacore::test::FakePlayerOneSDK sdk;
+        alpacacore::test::FakeTaskClock clock;
+        auto driver = make_clocked_driver(sdk, clock);
+        CHECK_NOTHROW(row.call(*driver));
+
+        sdk.set_left_usb(true);
+        int reached = 0;
+        sdk.before_call = [&](const std::string& fn) { reached += fn == row.sdk_call ? 1 : 0; };
+        const std::string reason = not_connected_text([&] { row.call(*driver); });
+        sdk.before_call = nullptr;
+        CHECK(reason.find("left USB since it was connected") != std::string::npos);
+        CHECK(reached == 0);  // refused before the SDK
+        CHECK_FALSE(driver->get_connected());
+        CHECK(driver->get_link_fault() == reason);
+        CHECK(driver->get_device_state().empty());
+        CHECK(sdk.close_count() == 1);  // the dead open is closed at the loss
+
+        sdk.set_left_usb(false);
+        driver->set_connected(true);  // only the client's Connect relinks
+        REQUIRE(driver->get_connected());
+        CHECK_NOTHROW(row.call(*driver));
+        driver->set_connected(false);
+        CHECK(sdk.open_count() == sdk.close_count());
+    }
+}
+
+// Another Player One device's replug (a guide camera, a Phoenix wheel) and a check that fails are no evidence against
+// a camera whose calls still answer.
+// Falsified by: left_usb_reason() asking camera_replugged() instead of camera_left_usb(), or reading a throwing check
+// as a pull.
+TEST_CASE("Player One Camera Driver - a working camera keeps the link without certain evidence (#3897)",
+          "[playerone][camera][unit][link][issue3897]") {
+    alpacacore::test::FakePlayerOneSDK sdk;
+    alpacacore::test::FakeTaskClock clock;
+    auto driver = make_clocked_driver(sdk, clock);
+    SECTION("another device was replugged") { sdk.set_replugged_silently(true); }
+    SECTION("the check fails") {
+        sdk.before_call = [](const std::string& fn) {
+            if (fn == "camera_left_usb") throw std::runtime_error("scripted USB check failure");
+        };
+    }
+    CHECK_NOTHROW((void)driver->get_gain());
+    CHECK_NOTHROW((void)driver->get_offset());
+    CHECK(driver->get_connected());
+    CHECK(driver->get_link_fault().empty());
+    sdk.before_call = nullptr;
     driver->set_connected(false);
 }
 
@@ -4508,7 +4582,7 @@ TEST_CASE("Player One Camera Driver - a relink joins the body of a loss found af
     CHECK(sdk.open_count() == sdk.close_count());
 }
 
-// Falsified by: playerone_camera_driver.cpp apply_connected() returning when consume_pending_disconnect() is true.
+// Falsified by: async_connectable.h consume_pending_disconnect() clearing pending_disconnect_ on every call.
 TEST_CASE("Player One Camera Driver - a Disconnect that overtakes a lost camera's Connect clears the loss (#3922)",
           "[playerone][camera][unit][link][issue3922]") {
     alpacacore::test::FakePlayerOneSDK sdk;

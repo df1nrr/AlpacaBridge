@@ -80,7 +80,7 @@ namespace alpacacore::test {
  * Motion safety (#2410): Abort() ends a slew in flight unless `ignore_aborts` > 0 (each Abort then drops the count
  * by one and the slew goes on); `fail_abort` answers Abort() with a TheSkyX error. `drop_slew_reply` takes a
  * SlewToRaDec and starts the slew but sends no reply; `reject_slew` answers it with a TheSkyX error and starts
- * nothing. DoCommand(9) (MoveAxis start) and DoCommand(10)
+ * nothing, and `reject_park` a Park. DoCommand(9) (MoveAxis start) and DoCommand(10)
  * (its stop) are counted; `fail_move_stop` answers the stop with a TheSkyX error. `ledger()` lists the motion and
  * park commands in the order they came, as "Abort", "SlewToRaDec", "MoveStart", "MoveStop" and "IsParked".
  *
@@ -187,6 +187,8 @@ public:
     std::atomic<double> ra_hours{5.5};
     std::atomic<double> dec_degrees{20.0};
     std::atomic<bool> land_on_target{false};
+    /// With land_on_target: the slew ends this far past its target in RA (#4147).
+    std::atomic<double> landing_ra_offset_hours{0.0};
     /// Added to the reported RA by every DirectGuide pulse, as a guide pulse moves the mount.
     std::atomic<double> guide_ra_step_hours{0.0};
     /// Added to the reported RA by every GetRaDec read, as a mount that keeps moving through a stop does (#2651).
@@ -196,6 +198,7 @@ public:
     std::atomic<bool> fail_abort{false};
     std::atomic<bool> drop_slew_reply{false};
     std::atomic<bool> reject_slew{false};
+    std::atomic<bool> reject_park{false};
     std::atomic<int> move_starts{0};
     std::atomic<int> move_stops{0};
     std::atomic<bool> fail_move_stop{false};
@@ -302,6 +305,7 @@ private:
         }
         if (has(command, "ParkAndDoNotDisconnect")) {
             ++park_commands;
+            if (reject_park) return "|No error. Error = 1.Park refused#";
             park_polls = 0;
             parking_ = true;
             return "|No error. Error = 0.OK#";
@@ -364,7 +368,7 @@ private:
             if (slewing && ++slew_polls > slew_polls_needed.load()) {
                 slewing = false;
                 if (land_on_target) {
-                    ra_hours = target_ra_;
+                    ra_hours = target_ra_ + landing_ra_offset_hours.load();
                     dec_degrees = target_dec_;
                 }
             }

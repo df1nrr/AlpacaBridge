@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // The shared telescope motion guards (#2405): protocol-neutral checks that make motion fail closed, the same on every
 // mount. Every threshold is in util/motion_policy.h. A guard is a clock-free decision object (the caller passes the
@@ -61,16 +62,26 @@ struct MotionStatusReading {
     MotionTime measured_at;
 };
 
-/// The larger per-axis difference in arcsec: RA as the shortest wrapped hour difference x 15, unprojected (no
-/// cos(Dec)), and Dec (#2396 AB-7). +inf when a position is not finite, so a guard that compares it with `>` fails
+/// Axis movement: how far an axis turned between two reads, in arcsec. The larger per-axis difference: RA as the
+/// shortest wrapped hour difference x 15, unprojected (no cos(Dec)), and Dec (#2396 AB-7). It tells whether a mount is
+/// at rest: near the pole a turning RA axis hardly changes the pointing. Not the distance from a target, which is
+/// landing_miss_arcsec() (#4147). +inf when a position is not finite, so a guard that compares it with `>` fails
 /// closed: std::max would keep a NaN, and `NaN > tolerance` is false (#2464).
-inline double axis_miss_arcsec(const MountPosition& a, const MountPosition& b) {
+inline double axis_movement_arcsec(const MountPosition& a, const MountPosition& b) {
     const double ra = std::abs(shortest_ra_delta_hours(a.ra_hours, b.ra_hours)) * kPointingHoursToDegrees * 3600.0;
     const double dec = std::abs(a.dec_degrees - b.dec_degrees) * 3600.0;
     if (!std::isfinite(ra) || !std::isfinite(dec)) {
         return std::numeric_limits<double>::infinity();
     }
     return std::max(ra, dec);
+}
+
+/// Landing miss: how far a mount came to rest from its target, in arcsec, as the distance on the sky (great circle).
+/// Near the pole a large difference in RA is a short distance (#4147). The fields can also hold azimuth / 15 and
+/// altitude. 180 degrees when a position is not finite, so a guard that compares it with `>` fails closed.
+inline double landing_miss_arcsec(const MountPosition& at, const MountPosition& target) {
+    return angular_separation_arcsec(at.ra_hours * kPointingHoursToDegrees, at.dec_degrees,
+                                     target.ra_hours * kPointingHoursToDegrees, target.dec_degrees);
 }
 
 /**
@@ -89,7 +100,7 @@ public:
         if (!reading || reading->measured_at < not_before_) {
             return false;
         }
-        if (!have_anchor_ || axis_miss_arcsec(anchor_.position, reading->position) > kStillToleranceArcsec) {
+        if (!have_anchor_ || axis_movement_arcsec(anchor_.position, reading->position) > kStillToleranceArcsec) {
             anchor_ = *reading;
             have_anchor_ = true;
             return false;
@@ -132,15 +143,24 @@ inline constexpr const char* kStopNotVerifiedText = "AbortSlew: the mount still 
 /**
  * The decision of a verified stop, clock-free. Verified when the status read shows no motion and the positions show
  * the mount still (StillnessCheck), all read after the latest stop was sent; a failed, unknown or stale read is never
- * verified. Each round lasts kStopVerifyBudget / kStopResendRounds; a round that ends unverified asks for a resend,
- * and the round after the kStopResendRounds-th stop fails. A round that ends while this round's status reads stopped
- * and the last position read agreed with the kept one waits for the next read instead, until kStillPairGrace after
- * the kept read: only the spacing between the two is missing (slow reads, kStillPairGrace).
+ * verified. Each round lasts kStopVerifyBudget / kStopResendRounds, whatever the budget; a round that ends unverified
+ * asks for a resend, until kStopResendRounds stops have gone out. After the last stop nothing more is sent: the check
+ * keeps reading until the mount is verified, and fails when its round and `budget` since the first stop have both
+ * passed. A round end (a resend or the failure) that falls while this round's status reads stopped and the last
+ * position read agreed with the kept one waits for the next read instead, until kStillPairGrace after the kept read:
+ * only the spacing between the two is missing (slow reads, kStillPairGrace). A driver whose mount decelerates for
+ * longer than kStopVerifyBudget passes its own `budget` (OnStep, from its base slew rate): a longer budget only moves
+ * the failure, the stops stay at about 0, 1 and 2 s.
  */
 class StopVerifier {
 public:
-    /// `first_stop_sent`: when the first stop went out.
-    explicit StopVerifier(MotionTime first_stop_sent) : round_started_(first_stop_sent), still_(first_stop_sent) {}
+    /// `first_stop_sent`: when the first stop went out. `budget`: how long after it the check may keep watching
+    /// before it fails (never less than the last round).
+    explicit StopVerifier(MotionTime first_stop_sent, std::chrono::milliseconds budget = kStopVerifyBudget)
+        : first_stop_sent_(first_stop_sent),
+          round_started_(first_stop_sent),
+          still_(first_stop_sent),
+          budget_(budget) {}
 
     StopStep feed(MotionTime now, const std::optional<MotionStatusReading>& status,
                   const std::optional<PositionReading>& position) {
@@ -150,13 +170,14 @@ public:
             return StopStep::Verified;
         }
         // In milliseconds: seconds divided by a round count would truncate (4 s / 3 is 1 s in whole seconds).
-        if (now - round_started_ < std::chrono::milliseconds(kStopVerifyBudget) / kStopResendRounds) {
+        const bool last_stop = stops_sent_ >= kStopResendRounds;
+        if (now - round_started_ < round_ || (last_stop && now - first_stop_sent_ < budget_)) {
             return StopStep::Wait;
         }
         if (status_stopped && still_.last_read_agreed() && now - still_.anchor_measured_at() < kStillPairGrace) {
             return StopStep::Wait;
         }
-        return stops_sent_ >= kStopResendRounds ? StopStep::Failed : StopStep::Resend;
+        return last_stop ? StopStep::Failed : StopStep::Resend;
     }
 
     /// The stop went out again at `now`: a new round, and reads from before it prove nothing.
@@ -169,8 +190,11 @@ public:
     int stops_sent() const { return stops_sent_; }
 
 private:
+    static constexpr std::chrono::milliseconds round_ = kStopVerifyBudget / kStopResendRounds;
+    MotionTime first_stop_sent_;
     MotionTime round_started_;
     StillnessCheck still_;
+    std::chrono::milliseconds budget_;
     int stops_sent_ = 1;
 };
 
@@ -188,6 +212,21 @@ struct StopVerifyHooks {
     std::function<bool()> resend_deferred = nullptr;
 };
 
+/**
+ * For the send_stop hook of a check that follows a stop its caller sent itself: true on the first call, which then
+ * sends nothing. Throws there when that stop failed (`went_out` false), so run_verified_stop() verifies nothing before
+ * a resend went out. False on each later call: the hook sends the stop. `first_call` starts true.
+ */
+inline bool caller_sent_first_stop(bool& first_call, bool went_out) {
+    if (!std::exchange(first_call, false)) {
+        return false;
+    }
+    if (!went_out) {
+        throw AlpacaException("the stop before this check was not sent", AlpacaError::DriverException);
+    }
+    return true;
+}
+
 namespace detail {
 template <typename Read>
 auto read_or_unknown(const Read& read) -> decltype(read()) {
@@ -201,31 +240,38 @@ auto read_or_unknown(const Read& read) -> decltype(read()) {
     return std::nullopt;
 }
 
-inline void send_stop_logged(const StopVerifyHooks& hooks) {
+/// False when the hook threw: the stop may not have gone out.
+inline bool send_stop_logged(const StopVerifyHooks& hooks) {
     try {
         hooks.send_stop();
+        return true;
     } catch (const std::exception& ex) {
         ALPACA_LOG_WARN("MotionGuards", std::string("stop verify: the stop failed: ") + ex.what());
     } catch (...) {
         ALPACA_LOG_WARN("MotionGuards", "stop verify: the stop failed: unknown exception");
     }
+    return false;
 }
 }  // namespace detail
 
 /**
  * Runs a verified stop inside a slot body: sends the stop, polls every kStopVerifyPollInterval through `ctx`, and
- * resends as StopVerifier asks. `clock` must be the slot's own TaskClock, the one `ctx` waits on: the poll times come
- * from `clock` and the waits from `ctx`, so two different clocks would desynchronise them. Returns true when the
- * stop is verified. Returns false, sending nothing more, as soon as the body is cancelled or superseded: the canceller
- * (AbortSlew, Disconnect) or the newer owner owns the mount from then on (decision 0006 rule 6). Throws
+ * resends as StopVerifier asks. While every send has thrown, no read verifies: an axis slower than the still tolerance
+ * reads as stopped although no stop reached it. `clock` must be the slot's own TaskClock, the one `ctx` waits on: the
+ * poll times come from `clock` and the waits from `ctx`, so two different clocks would desynchronise them. Returns true
+ * when the stop is verified. Returns false, sending nothing more, as soon as the body is cancelled or superseded: the
+ * canceller (AbortSlew, Disconnect) or the newer owner owns the mount from then on (decision 0006 rule 6). Throws
  * AlpacaException(DriverException, kStopNotVerifiedText) when the stop did not verify; the driver keeps it for Slewing.
+ * `budget` is StopVerifier's: the stops stay at about 0, 1 and 2 s, and a longer budget only moves the failure (default
+ * kStopVerifyBudget, so every other vendor is unchanged).
  */
-inline bool run_verified_stop(OperationContext& ctx, TaskClock& clock, const StopVerifyHooks& hooks) {
+inline bool run_verified_stop(OperationContext& ctx, TaskClock& clock, const StopVerifyHooks& hooks,
+                              std::chrono::milliseconds budget = kStopVerifyBudget) {
     if (ctx.stop_reason() != StopReason::None) {
         return false;
     }
-    detail::send_stop_logged(hooks);
-    StopVerifier verifier(clock.now());
+    bool stop_went_out = detail::send_stop_logged(hooks);
+    StopVerifier verifier(clock.now(), budget);
     while (true) {
         if (!ctx.wait_for(kStopVerifyPollInterval)) {
             return false;
@@ -235,7 +281,7 @@ inline bool run_verified_stop(OperationContext& ctx, TaskClock& clock, const Sto
         if (ctx.stop_reason() != StopReason::None) {
             return false;
         }
-        switch (verifier.feed(clock.now(), status, position)) {
+        switch (verifier.feed(clock.now(), stop_went_out ? status : std::nullopt, position)) {
             case StopStep::Verified:
                 return true;
             case StopStep::Failed:
@@ -245,7 +291,7 @@ inline bool run_verified_stop(OperationContext& ctx, TaskClock& clock, const Sto
                     ALPACA_LOG_DEBUG("MotionGuards", "stop verify: a motion command waits for the wire; resend held");
                     break;
                 }
-                detail::send_stop_logged(hooks);
+                stop_went_out = detail::send_stop_logged(hooks) || stop_went_out;
                 verifier.stop_resent(clock.now());
                 break;
             case StopStep::Wait:
@@ -273,6 +319,10 @@ inline std::chrono::nanoseconds slew_time_budget(double distance_degrees,
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(seconds));
 }
 
+/// How long a mount that stopped at the end of a Park or FindHome may take to report parked or home (#3907). The status
+/// can follow the end of the motion by a poll or two. Past this the mount stopped short of the position.
+constexpr auto kArrivalStatusGrace = std::chrono::seconds(3);
+
 /// The deadline of a Park (#2824): slew_time_budget() with no known rate, which is the kMaxSlewDuration cap. No mount
 /// driver knows its slew rate, so the way to the park position does not shorten it.
 inline std::chrono::nanoseconds park_time_budget() { return slew_time_budget(0.0, std::nullopt); }
@@ -298,11 +348,12 @@ inline std::chrono::nanoseconds validate_move_axis_time_limit(double seconds) {
  * body was cancelled or superseded during the stop (run_verified_stop()).
  */
 inline bool enforce_motion_deadline(OperationContext& ctx, TaskClock& clock, HoldWindow deadline,
-                                    const StopVerifyHooks& hooks, const std::string& expired_text) {
+                                    const StopVerifyHooks& hooks, const std::string& expired_text,
+                                    std::chrono::milliseconds stop_budget = kStopVerifyBudget) {
     if (deadline.active(clock.now())) {
         return true;
     }
-    if (!run_verified_stop(ctx, clock, hooks)) {
+    if (!run_verified_stop(ctx, clock, hooks, stop_budget)) {
         return false;
     }
     throw AlpacaException(expired_text, AlpacaError::DriverException);
@@ -330,7 +381,7 @@ enum class Landing : std::uint8_t { Settling, Landed, FarMiss };
 /**
  * Decides when a slew has landed, fed the position reads that follow the device's own slew-end (which may come early:
  * #2396). Settling until the mount is still (StillnessCheck); then Landed, or FarMiss when the still position is
- * more than kLandingFarMissArcsec from `target` on either axis (axis_miss_arcsec). A moving mount is never a far
+ * more than kLandingFarMissArcsec from `target` on the sky (landing_miss_arcsec). A moving mount is never a far
  * miss, however far it still is. Holds the earlier read and its time, never waits, takes no lock; the driver keeps
  * Slewing true while it is Settling.
  */
@@ -342,8 +393,8 @@ public:
         if (!reading || !still_.feed(reading)) {
             return Landing::Settling;
         }
-        return axis_miss_arcsec(reading->position, target_) > kLandingFarMissArcsec ? Landing::FarMiss
-                                                                                    : Landing::Landed;
+        return landing_miss_arcsec(reading->position, target_) > kLandingFarMissArcsec ? Landing::FarMiss
+                                                                                       : Landing::Landed;
     }
 
 private:
@@ -406,17 +457,40 @@ inline void check_sync_bound(std::string_view label, const MountPosition& curren
  * The stop a relink owes (#2405, #2396 AB-9): a link lost while a GoTo or a MoveAxis was running leaves the mount
  * moving with nobody in control, so the next Connect sends the stop before any other command. The driver notes each
  * loss with whether it owned such a motion then, asks stop_owed() at Connect and calls stop_sent() once the stop went
- * out. Only a sent stop clears it: a Disconnect leaves it owed (decision 0009, alternative E), and a failed stop is
- * tried again at the next Connect. Not thread-safe: the driver guards it with its state lock.
+ * out, or, where a check follows it, once the check has verified it. A Disconnect leaves it owed (decision 0009,
+ * alternative E), and a failed stop is tried again at the next Connect. A driver that checks its stops also calls
+ * owe() for each stop of a running session, so that a session which ends before the check has verified the stop leaves
+ * it to the next Connect, and stop_sent() when the mount accepts a new GOTO, Park or FindHome, which that stop is not
+ * for (#4029). Another command can end the check with no verdict, so the driver also gives each status poll to
+ * note_poll(). Not thread-safe: the driver guards it with its state lock.
  */
 class RelinkMotionStop {
 public:
-    void note_link_lost(bool goto_or_move_axis_active) { owed_ = owed_ || goto_or_move_axis_active; }
+    void note_link_lost(bool goto_or_move_axis_active) {
+        if (goto_or_move_axis_active) owe();
+    }
+    /// `sent_at`: when the stop went out; absent while none is known to have, and then no poll ends the record: a
+    /// motion slower than the still tolerance reads as stopped (#3905). Each call starts the test of note_poll() again,
+    /// so only polls after the last stop end the record.
+    void owe(std::optional<MotionTime> sent_at = std::nullopt) {
+        owed_ = true;
+        went_out_ = sent_at.has_value();
+        still_.restart(sent_at.value_or(MotionTime{}));
+    }
     bool stop_owed() const { return owed_; }
     void stop_sent() { owed_ = false; }
 
+    /// One status poll, whose reads began at `began`. The record ends when the polls after the stop show the mount at
+    /// rest, by the test of the stop check: no motion, and two still positions. `moving`: the mount's own flag.
+    void note_poll(bool moving, const MountPosition& position, MotionTime began) {
+        if (!owed_ || !went_out_) return;
+        if (still_.feed(PositionReading{position, began}) && !moving) owed_ = false;
+    }
+
 private:
     bool owed_ = false;
+    bool went_out_ = false;
+    StillnessCheck still_{MotionTime{}};
 };
 
 }  // namespace alpacacore::util

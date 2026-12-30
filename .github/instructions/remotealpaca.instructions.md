@@ -92,10 +92,14 @@ Config (`remotealpaca_fields.h`, the same four fields for every proxied device t
 - **A command that a Disconnect overtook is never sent, a stop always is** (every device, issue #3918). A body sends its
   PUT with `UpstreamProxy::checked_put()`, which refuses it (`NotConnected`) from the start of a Disconnect
   (`DisconnectScope`), and in a later connect session than the one the command came in. A command that needs two PUTs
-  checks before the first only. A stop uses a plain `client().put()`: AbortSlew, Halt, HaltCover, AbortExposure,
-  StopExposure, `MoveAxis(axis, 0)` and CancelAsync. A stop that arrives while the Disconnect joins the slot waits for
-  the join (`slot_gate_`) and then goes out. A new command uses `checked_put()` unless it only stops something, and gets
-  a row in `test_remotealpaca_commands_after_disconnect.cpp`.
+  checks before the first only. HaltCover, the Focuser's and Rotator's Halt, the Dome's AbortSlew and the Telescope
+  destructor's jog stops use `UpstreamProxy::put_stop()`, which sends a stop with no usable reply again, three tries of
+  2 s in all, because nothing repeats those later (#4013, #4074): an upstream error answer is an answer and is not
+  tried again, and a refused connection is a lost link and is not tried again. The other stops use a plain
+  `client().put()`: the Telescope's AbortSlew and `MoveAxis(axis, 0)`, AbortExposure, StopExposure and CancelAsync. A stop
+  that arrives while the Disconnect joins the slot waits for the join (`slot_gate_`) and then goes out. A new command
+  uses `checked_put()` unless it only stops something, and gets a row in
+  `test_remotealpaca_commands_after_disconnect.cpp`.
 - Actions and `Command*` are not forwarded (`ActionNotImplemented`, `NotImplemented`).
 
 #### The SafetyMonitor proxied device (issue #1753 slice 4)
@@ -143,13 +147,17 @@ bound.
   `MoveAbsolute` and `MoveMechanical` always (the frame's angle can be a poll period old, so it cannot say the rotator
   is already there), a relative `Move` unless its offset is 0 (that one leaves the polled value: an earlier move may
   still run). Then it reads the upstream's `TargetPosition` and writes it through. A read with no usable reply leaves `TargetPosition` to the next
-  poll and does not fail the move. `Position` stays the measured one until the next poll.
+  poll and does not fail the move. A move whose own reply is lost (`RemoteReplyLost`) throws and also writes `IsMoving`
+  through (#3922); one that was not sent (`util::HttpNotSent`), or that the upstream answered with an error, writes
+  nothing. `Position` stays the measured one until the next poll.
 - **Sync** is forwarded (the upstream keeps the offset; this driver stores none, so decision 0018 rule 4 has nothing to
   move) and writes `Position` through. The **Reverse** write is forwarded and written through. Both are refused while
-  faulted.
+  faulted. The upstream decides what Reverse does to `MechanicalPosition`
+  ([ascom-contract](ascom-contract.instructions.md#rotator-reverse-and-mechanicalposition-all-rotator-drivers)).
 - **Halt** is forwarded even while the link is faulted: the safety stop is refused only for a lost link
-  (`NotConnected`). Its body writes `IsMoving` false through. A Halt sent while a move's body runs waits for it (the
-  caller order above), so it reaches the upstream after the move.
+  (`NotConnected`). One with no usable reply is sent again (`put_stop()`), three tries of 2 s in all, then raised; an
+  upstream error answer or a refused connection is not tried again. Its body writes `IsMoving` false through. A Halt
+  sent while a move's body runs waits for it (the caller order above), so it reaches the upstream after the move.
 - The `TargetPosition` PUT (this server's extension; IRotatorV4 has it read-only) is `NotImplemented` (0x400) once connected:
   the upstream has no member to take it.
 - A refused connection on any command is a lost link at once; another call with no reply is `DriverException`.
@@ -242,7 +250,8 @@ bound. The mount rules apply on top (AGENTS.md: ConformU telescope runs on a bar
   while disconnected (the last Connect's answer, false before any) under one state-lock hold.
 - **Snapshot.** The frame is the twelve ITelescopeV4 `DeviceState` members, twelve GETs per poll: `RightAscension`,
   `Declination`, `Altitude`, `Azimuth`, `SiderealTime`, `UTCDate`, `Slewing`, `Tracking`, `AtPark`, `AtHome`,
-  `SideOfPier`, `IsPulseGuiding`. `UTCDate` is a `util::UtcOffset` anchored where the poll read it, or where this
+  `SideOfPier`, `IsPulseGuiding`. With the upstream's `CanPulseGuide` false, `IsPulseGuiding` is never asked (eleven
+  GETs) and is `PropertyNotImplemented` here, whatever the upstream would say, as for the Camera (#4022). `UTCDate` is a `util::UtcOffset` anchored where the poll read it, or where this
   server wrote it (decision 0014). An upstream `UTCDate` outside the years 1678 to 2261 (the span of the int64
   nanosecond `system_clock`, #3215) is refused with `DriverException`, as any malformed date; `SiderealTime` is served advanced by the frame's age. A stale frame
   is served; a latched fault refuses it; `DeviceState` is the telescope base's, its `TimeStamp` the frame's age.
@@ -252,7 +261,8 @@ bound. The mount rules apply on top (AGENTS.md: ConformU telescope runs on a bar
   `DeviceState` with them) serve the shared rate-offset model (`util::RateOffsetModel`, `util/rate_offset_model.h`):
   the frame's position at its `RightAscension` GET (`Frame::position_at`) plus the offsets times the time since.
   `RightAscensionRate` is seconds of RA per sidereal second and `DeclinationRate` arcseconds per SI second. The model
-  runs only while the frame says `Tracking` true, `Slewing`, `IsPulseGuiding` and `AtPark` false, no GoTo, Park,
+  runs only while the frame says `Tracking` true, `Slewing`, `IsPulseGuiding` and `AtPark` false (an upstream whose
+  `CanPulseGuide` is false is never guiding), no GoTo, Park,
   FindHome, flip or `MoveAxis` of this server runs, `TrackingRate` is sidereal, and the frame is not stale (decision
   0010 rule 6: a stale frame is served as it is); otherwise the frame is served as read. Before a
   `RightAscensionRate`, `DeclinationRate` or `TrackingRate` write goes out, the model re-anchors at the position the
@@ -268,8 +278,9 @@ bound. The mount rules apply on top (AGENTS.md: ConformU telescope runs on a bar
 - **Commands** refuse in the gate's order (`util/telescope_command_gate.h`): the argument ranges every telescope
   shares (`InvalidValue`), connected, the link fault; the upstream judges parked, Tracking and its own ranges, and its
   error passes through. The async slews, `Park`, `FindHome`, a `SideOfPier` write and a non-zero `MoveAxis` write
-  `Slewing` true through; only a poll writes it false, never a fault or a loss. `PulseGuide` writes `IsPulseGuiding`
-  true, `Unpark` `AtPark` false, the syncs the synced position; a coordinate slew or sync reads the upstream's targets
+  `Slewing` true through; only a poll writes it false, never a fault or a loss. `PulseGuide` is `MethodNotImplemented`
+  after the connection check, with nothing sent, where the Connect read `CanPulseGuide` false (#4022; one that did not
+  read is forwarded); else it writes `IsPulseGuiding` true, `Unpark` `AtPark` false, the syncs the synced position; a coordinate slew or sync reads the upstream's targets
   back (a read with no reply leaves them). `DestinationSideOfPier` is a live upstream GET in the command slot, so it
   can queue behind a slow motion PUT (each call is bounded by the 5 s per-call timeout).
 - **Stops.** `AbortSlew` and `MoveAxis(axis, 0)` are forwarded even while the link is faulted (refused only for a lost
@@ -278,25 +289,51 @@ bound. The mount rules apply on top (AGENTS.md: ConformU telescope runs on a bar
   `NotImplemented` after their argument and connection checks, and `CanSlew` and `CanSlewAltAz` read false
   (ITelescopeV4 deprecates them, and an Alpaca mount should not implement them). The optics setters (config
   injection) are `NotImplemented`: the optics are the upstream's.
-- **MoveAxis cap.** A non-zero `MoveAxis` starts a per-axis slot body (`util::run_motion_deadline()`,
+- **MoveAxis cap.** A non-zero `MoveAxis` starts a per-axis slot body (`util::run_verified_stop()`,
   `util::kMaxMoveAxisDuration`), because the upstream may cap nothing. Its verified stop sends `MoveAxis(axis, 0)` as
   a command (caller order) and reads `Slewing`, `RightAscension` and `Declination` live from its own thread; while
   the other axis runs this server's `MoveAxis`, `Slewing` reads stopped for it and the other coordinate is pinned. The
   outcome is kept for `Slewing` until the next motion command or Connect. It starts inside the move's command body
   and stops at its deadline only an axis this server still moves. A renewal supersedes it, a stop or `AbortSlew` the
   upstream took cancels it, Connect and Disconnect join it before the command slot. A cap that cannot start fails the
-  `MoveAxis` after a stop; the axis stays this server's only when the upstream did not take that stop.
+  `MoveAxis` after a stop. When its stop is refused and a live `AtPark` reads true, the cap ends the jog with no outcome
+  (#4022): a parked mount runs no `MoveAxis`, so another client stopped it.
+- **An axis stays this server's jog until a stop of it is taken** (#3905, #4013). `axis_moving_` and the lease book
+  entry end together, in `end_jog_locked()` only: after `MoveAxis(axis, 0)` or `AbortSlew` with no error answer, a
+  cap stop that verified, a command that replaced the jog, or a relink or cap stop refused by a mount whose live
+  `AtPark` reads true. Any other cap stop that did not verify keeps both and stores
+  only the error for `Slewing`; so does an emergency stop, a client's stop or the stop after a `MoveAxis` with no
+  reply that gets an error answer or none. There is no cap after a failed cap stop or emergency stop: the next
+  `MoveAxis`, stop, replacing command, Disconnect, removal or relink ends the jog. The end of a session clears
+  `axis_moving_` too, after the Disconnect's stops or with the relink stop owed.
 - **Relink stop.** A link lost while this server's GoTo, Park, FindHome, flip or `MoveAxis` ran (and no poll since
   read `Slewing` false), or while any axis ran this server's `MoveAxis`, owes the stop (`util::RelinkMotionStop`,
   kept across a Disconnect): the next Connect sends `AbortSlew` and `MoveAxis(axis, 0)` on every movable axis before
   the first frame, whatever `Slewing` reads. An upstream error answer counts as sent; a call with no reply fails the
-  Connect and keeps it owed. A motion PUT makes the motion this server's before it goes out (a PUT with no reply may
+  Connect and keeps it owed. An axis that was this server's jog (`relink_axes_`) and whose `AbortSlew` and
+  `MoveAxis(axis, 0)` were both refused stays its jog in the new session, with the normal cap, which the Connect starts
+  (#4022), unless a live `AtPark` then reads true (an error or no reply is not parked): the axis is then no jog, and no
+  cap starts. A cap that cannot start fails the Connect, and a Connect that fails after the refused stops still owes them.
+  A stop the upstream took takes the axis out of `relink_axes_` at once, and a Disconnect's stop that was taken ends the
+  jog although another axis's stop owes the relink stop, so no later relink takes it for a jog. A motion PUT makes the motion this server's before it goes out (a PUT with no reply may
   have started the mount); only an upstream error answer gives it back. A `MoveAxis` PUT with no reply also gets a
-  best-effort stop at once, and stays capped when that stop gets no reply either.
+  best-effort stop at once, and stays capped when that stop is refused or gets no reply either.
 - **Disconnect** stops each axis this server's `MoveAxis` still runs, before the forwarded Disconnect. The stops run
   as a command, so they queue behind a move already sent; from the Disconnect's start every other body refuses its
   PUT (`checked_put()`, `require_sendable()` in `owned_motion()`), and the caps are joined after the stops. The first stop with no reply owes the relink stop. `AbortSlew` and
-  `MoveAxis(axis, 0)` cancel a cap only once the upstream answered the stop.
+  `MoveAxis(axis, 0)` cancel a cap only once the upstream took the stop.
+- **Removal and service shutdown** reach the driver only through its destructor (#4013). After it joined the
+  connection task, the caps, the poll and the command slot, it stops each axis this server's `MoveAxis` still runs, on
+  its own thread and only while connected (a latched fault does not hold the stop back). No Connect follows that could
+  send a lost stop again, so it uses `put_stop()`: three tries for the first axis with no reply, then one for each axis
+  after it, so at most 10 s for three axes, after the calls the joins waited for. It forwards no Disconnect, as the
+  other proxied devices do not.
+- **A command that replaces a jog stops it first** (#3905): a GoTo, `Park`, `FindHome` or `SideOfPier` write sends
+  `MoveAxis(axis, 0)` for each axis this server moves and ends its cap, then its own PUT (`replacing_motion()`). So no
+  cap, Disconnect or removal sends a jog's stop during the new motion. A stop with no reply fails the
+  command, and the jog stays as it was. So does a stop the upstream refuses, unless a live `Slewing` then reads false:
+  some upstreams may refuse to stop an axis that no longer moves, and that must not refuse every later command. The
+  jog then ends only when the upstream takes the command.
 
 #### The Focuser proxied device (issue #1753 slice 5, #2707)
 
@@ -316,10 +353,12 @@ bound.
   step as given. It is refused while the link is faulted. Its body forwards `Move` and writes `IsMoving` true through:
   always for an absolute Move (the frame's `Position` can be a poll period old, so it is no evidence the target is
   reached), and for a relative step that is not 0. A step of 0 leaves the polled value, since an earlier move may still
-  run. `Position` stays the measured one until the next poll.
+  run. A lost reply is as for the rotator's moves. `Position` stays the measured one until the next poll.
 - **Halt** is forwarded even while the link is faulted: the safety stop is refused only for a lost link
-  (`NotConnected`). Its body writes `IsMoving` false through. A Halt sent while a Move's body runs waits for it (the
-  caller order of `run_command()`), so it reaches the upstream after the Move.
+  (`NotConnected`). One with no usable reply is sent again (`put_stop()`), three tries of 2 s in all, then raised; an
+  upstream error answer or a refused connection is not tried again. Its body writes `IsMoving` false through. A Halt
+  sent while a Move's body runs waits for it (the caller order of `run_command()`), so it reaches the upstream after the
+  Move.
 - **TempComp write** is forwarded (the upstream refuses it with its own error when it has no compensation), refused
   while faulted, and written through on success.
 - A refused connection on any of the three is a lost link at once; another call with no reply is `DriverException`.
@@ -366,7 +405,9 @@ bound. The upstream runs the exposure: no exposure body runs here, so there is n
   `ElectronsPerADU` and `FullWellCapacity`; the image bounds follow the new sensor size. A `Gain` write reads the last two only. The first read-back with no reply ends
   it: the values not read stay as held, and the write does not fail. **PulseGuide** (direction 0 to 3, a duration of 0 to
   `kDefaultMaxPulseGuideMs`, #2292) writes `IsPulseGuiding` true through, as the Telescope's does; the next poll
-  serves the upstream's answer. An `IsPulseGuiding` that is not polled keeps its error.
+  serves the upstream's answer. An `IsPulseGuiding` that is not polled keeps its error. With the upstream's
+  `CanPulseGuide` false it is `MethodNotImplemented` after the connection check, with nothing sent (#4022); a
+  `CanPulseGuide` that did not read is forwarded.
 - **AbortExposure and StopExposure** are forwarded even while the link is faulted (refused only for a lost link) and
   read `CameraState` back. They reach the upstream after an earlier command (the caller order), and they end an image
   download that runs (next bullet), also when the upstream then refuses the command.
@@ -383,8 +424,9 @@ bound. The upstream runs the exposure: no exposure body runs here, so there is n
   slot while a stop still waits for it. The reader gets `NotConnected` when the link went, else `InvalidOperation` (not
   "asked too early": there was an image). An ended download is never a link fault, and the next exposure downloads as
   usual. Nothing else ends one: a slow download that still moves keeps its whole timeout, with no low-speed limit.
-  AlpacaHTTP calls `set_image_downloads_allowed(false)` when a camera is removed (the request inside `ImageArray` holds
-  the last reference to the driver) and before `Server::stop()` joins its workers; a server start allows downloads again.
+  AlpacaHTTP calls `set_image_downloads_allowed(false)` when it removes or replaces a camera (#4170). An `ImageArray`
+  request can still hold the old driver. A refused edit restores the camera with downloads still enabled.
+  `Server::stop()` also disables downloads before joining its workers. A server start allows them again.
 - A refused connection on any command or on the image download is a lost link at once; another call with no reply is
   `DriverException`. Actions and `Command*` are not forwarded.
 
@@ -414,9 +456,10 @@ bound. No Dome member is missing by version: every one the driver calls is in `I
   too before its `DriverException` reaches the caller (the upstream may have acted); an upstream error answer writes
   nothing.
 - **AbortSlew** is forwarded even while the link is faulted: the safety stop is refused only for a lost link
-  (`NotConnected`). It writes nothing: a dome coasts after the stop, so `Slewing` (and `Slaved`, which the stop ends)
-  reads the upstream's answer at the next poll. An AbortSlew sent while a slew's body runs waits for it (the caller
-  order above), so it reaches the upstream after the slew.
+  (`NotConnected`). One with no usable reply is sent again (`put_stop()`), three tries of 2 s in all, then raised; an
+  upstream error answer or a refused connection is not tried again. It writes nothing: a dome coasts after the stop, so
+  `Slewing` (and `Slaved`, which the stop ends) reads the upstream's answer at the next poll. An AbortSlew sent while a
+  slew's body runs waits for it (the caller order above), so it reaches the upstream after the slew.
 - **The other commands**, each refused while the link is faulted and judged by the upstream (its `NotImplemented` for a
   capability it lacks, its `InvalidValue` for an angle out of range, both unchanged): `SyncToAzimuth` reads the
   upstream's `Azimuth` back and writes it through (a read with no reply leaves it to the next poll and does not fail the
@@ -461,7 +504,8 @@ bound.
   command and writes `CalibratorState` `NotReady` through, and `CalibratorChanging` true from a V2 upstream; CalibratorOn
   also writes `Brightness` as sent. Only the poll writes the calibrator `Ready` or `Off`.
 - **HaltCover** is forwarded even while the link is faulted: the safety stop is refused only for a lost link
-  (`NotConnected`). Its body writes `CoverMoving` false through and then reads the upstream's `CoverState` and writes it
+  (`NotConnected`). One with no usable reply is sent again (`put_stop()`, decision 0030 rule 2); after the third try it
+  throws `DriverException` with the move still reported. Its body writes `CoverMoving` false through and then reads the upstream's `CoverState` and writes it
   through (only the upstream knows where the cover stopped); a read with no usable reply leaves it to the next poll and
   does not fail the Halt. A HaltCover sent while an OpenCover's body runs waits for it (the caller order above).
 - A refused connection on any command is a lost link at once; another call with no reply is `DriverException`.

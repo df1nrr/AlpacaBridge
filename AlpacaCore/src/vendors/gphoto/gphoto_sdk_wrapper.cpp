@@ -12,6 +12,7 @@
 
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/logging.h>
+#include <alpacacore/util/usb_replug.h>
 #include <alpacacore/vendor/gphoto/gphoto_sdk_wrapper.h>
 #include <gphoto2/gphoto2-camera.h>
 #include <gphoto2/gphoto2-context.h>
@@ -19,6 +20,7 @@
 #include <gphoto2/gphoto2-list.h>
 #include <gphoto2/gphoto2-version.h>
 
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +32,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace alpacacore::vendor::gphoto {
 
@@ -53,6 +56,26 @@ int clamp_to_timeout_ms(std::chrono::steady_clock::duration remaining) {
 }
 
 }  // namespace
+
+std::function<bool()> make_usb_loss_check(const std::string& port, const std::filesystem::path& sysfs_root) {
+    // Only a concrete usb:BBB,DDD address identifies the opened camera. In particular "usb:" does not.
+    if (!port.starts_with("usb:")) return {};
+    const char* end = port.data() + port.size();
+    unsigned bus = 0;
+    unsigned device = 0;
+    const auto first = std::from_chars(port.data() + 4, end, bus);
+    if (first.ec != std::errc{} || first.ptr == end || *first.ptr != ',' || bus == 0) return {};
+    const auto second = std::from_chars(first.ptr + 1, end, device);
+    if (second.ec != std::errc{} || second.ptr != end || device == 0) return {};
+
+    auto snapshot = util::UsbDevnumSnapshot::take_address(sysfs_root, bus, device);
+    if (snapshot.empty()) return {};
+    return [snapshot = std::move(snapshot)] { return snapshot.changed(); };
+}
+
+std::function<bool()> GPhotoSDKWrapper::make_usb_loss_check(const std::string& port) {
+    return gphoto::make_usb_loss_check(port, "/sys");
+}
 
 class GPhotoSDKWrapper::Impl {
 public:
@@ -297,10 +320,14 @@ public:
             int result = gp_camera_wait_for_event(camera, clamp_to_timeout_ms(deadline - now), &event_type, &event_data,
                                                   context_);
             if (result != GP_OK) {
-                // Never throw from the hold loop: the shutter is open and a
-                // throw here would leave nobody to close it. Sleep out the
-                // rest of the slice so the caller's timing still holds.
                 if (event_data != nullptr) free(event_data);
+                // A camera that left the USB bus is a lost link (#4174). The caller's hold still tries to close the
+                // shutter on this way out.
+                if (result == GP_ERROR_IO_USB_FIND) {
+                    throw_gp_error("Event poll during the exposure failed", result);
+                }
+                // Any other failure can pass while the exposure runs on, so it does not end the hold. Sleep out the
+                // rest of the slice so the caller's timing still holds.
                 ALPACA_LOG_DEBUG(kLogTag, std::string("Event poll during bulb hold failed (ignored): ") +
                                               gp_result_as_string(result));
                 const auto remaining = deadline - std::chrono::steady_clock::now();

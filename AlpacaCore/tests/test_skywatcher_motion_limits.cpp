@@ -13,7 +13,7 @@
 // open-astro#436: the Sky-Watcher direct driver had no altitude limit, and a
 // ConformU run drove a Wave 150i OTA into a tripod leg. These cases pin the
 // goto target check over the loopback fake mount: with a floor configured, a
-// goto whose target sits below it is refused with InvalidValue BEFORE any
+// goto whose target sits below it is refused with InvalidOperation BEFORE any
 // motion command reaches the board; with the floor off (the default) or the
 // target above it, nothing changes; Park and FindHome are the recovery moves
 // and stay exempt.
@@ -287,14 +287,15 @@ struct MotionFrames {
     }
 };
 
-// The refusal the ASCOM vocabulary requires: InvalidValue (an out-of-range
-// argument for THIS device), with a message that names the setting.
+// The refusal ITelescopeV4 requires for a valid RA and Dec that a mount limit
+// forbids: InvalidOperation (#3921), with a message that names the setting.
 std::string require_below_floor_refusal(const std::function<void()>& fn) {
     try {
         fn();
-        FAIL("Expected InvalidValue for a target below the altitude floor");
+        FAIL("Expected InvalidOperation for a target below the altitude floor");
     } catch (const alpacacore::AlpacaException& ex) {
-        REQUIRE(ex.error_code() == alpacacore::AlpacaError::InvalidValue);
+        REQUIRE(ex.error_code() == alpacacore::AlpacaError::InvalidOperation);
+        CHECK(std::string_view(ex.what()).find("below the Minimum altitude limit") != std::string_view::npos);
         return ex.what();
     }
     return {};
@@ -325,8 +326,8 @@ TEST_CASE("SkyWatcher limits - a synchronous goto below the floor is refused and
     // And no driver state either: Slewing stays false and the target
     // properties were not seeded by the refused call.
     CHECK_FALSE(driver->get_slewing());
-    require_alpaca_error([&] { driver->get_target_right_ascension(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&] { driver->get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { driver->get_target_right_ascension(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&] { driver->get_target_declination(); }, alpacacore::AlpacaError::InvalidOperation);
     driver->set_connected(false);
 }
 
@@ -352,9 +353,13 @@ TEST_CASE("SkyWatcher limits - an asynchronous goto below the floor is refused a
     CHECK_FALSE(mount.axis_running(1));
     CHECK_FALSE(mount.axis_running(2));
     CHECK_FALSE(driver->get_slewing());
-    require_alpaca_error([&] { driver->get_target_right_ascension(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&] { driver->get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { driver->get_target_right_ascension(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&] { driver->get_target_declination(); }, alpacacore::AlpacaError::InvalidOperation);
     driver->set_connected(false);
+    // The connection check comes before the limit, and the range check before both.
+    require_alpaca_error([&] { driver->slew_to_coordinates_async(ra, kNearPoleDec); },
+                         alpacacore::AlpacaError::NotConnected);
+    require_alpaca_error([&] { driver->slew_to_coordinates_async(ra, 95.0); }, alpacacore::AlpacaError::InvalidValue);
 }
 
 TEST_CASE("SkyWatcher limits - a refused goto leaves a goto in flight running", "[skywatcher][telescope][limits]") {
@@ -372,9 +377,8 @@ TEST_CASE("SkyWatcher limits - a refused goto leaves a goto in flight running", 
     // below the floor at any time of day.
     const double low_ra = ra;
     // Not pumped: the refusal is validation before any clock wait, and a pump jumps the goto in flight.
-    require_alpaca_error([&] { driver->slew_to_coordinates(low_ra, -60.0); }, alpacacore::AlpacaError::InvalidValue);
-    require_alpaca_error([&] { driver->slew_to_coordinates_async(low_ra, -60.0); },
-                         alpacacore::AlpacaError::InvalidValue);
+    require_below_floor_refusal([&] { driver->slew_to_coordinates(low_ra, -60.0); });
+    require_below_floor_refusal([&] { driver->slew_to_coordinates_async(low_ra, -60.0); });
     CHECK(driver->get_slewing());
     REQUIRE(step_pump_until(clock, mount, [&] { return !driver->get_slewing(); }, std::chrono::seconds(30)));
     CHECK(std::abs(driver->get_declination() - kNearPoleDec) < 0.05);
@@ -544,9 +548,8 @@ TEST_CASE("SkyWatcher limits - a refused goto leaves a pulse guide in flight run
     const auto before = MotionFrames::snapshot(mount);
 
     const double ra = near_pole_ra(*driver);
-    require_alpaca_error([&] { step_pumped(clock, mount, [&] { driver->slew_to_coordinates(ra, -60.0); }); },
-                         alpacacore::AlpacaError::InvalidValue);
-    require_alpaca_error([&] { driver->slew_to_coordinates_async(ra, -60.0); }, alpacacore::AlpacaError::InvalidValue);
+    require_below_floor_refusal([&] { step_pumped(clock, mount, [&] { driver->slew_to_coordinates(ra, -60.0); }); });
+    require_below_floor_refusal([&] { driver->slew_to_coordinates_async(ra, -60.0); });
     // A reap would have stopped the pulse early and written stop frames.
     CHECK(driver->get_is_pulse_guiding());
     CHECK(mount.axis_running(2));
@@ -746,6 +749,9 @@ TEST_CASE("SkyWatcher limits - MoveAxis carrying the tube below the floor is sto
     REQUIRE(std::abs(driver->get_altitude() - kGuardAltitudeDeg) < 0.2);
 
     driver->move_axis(1, -kMaxMoveAxisRate);
+    // The guard's polls count from here: a body that parked later polled at another phase, up to a poll's lead of the
+    // extrapolated position (0.1 deg) before the axis itself was past the floor.
+    REQUIRE(clock.wait_for_waiters(alpacacore::test::skywatcher_clock::kIdleWaiters, std::chrono::seconds(5)));
     REQUIRE(follow_until(clock, [&] { return mount.axis_running(2); }, std::chrono::milliseconds(2000)));
     // About 1.4 deg of altitude per second: the floor is reached in about a
     // second, and nothing but the guard stops the axis before the timeout.
@@ -1079,7 +1085,9 @@ TEST_CASE("SkyWatcher limits - AbortSlew restoring tracking after a MoveAxis kee
     REQUIRE(driver->get_tracking());
     REQUIRE(step_pump_until(clock, mount, [&] { return mount.axis_running(1); }, std::chrono::seconds(3)));
     step_pump_for(clock, mount, std::chrono::milliseconds(500));
-    CHECK(sw::detail::limit_guard_bodies_running() == 1);
+    // The restore may have started a new guard body, whose thread starts in real time.
+    CHECK(follow_until(
+        clock, [&] { return sw::detail::limit_guard_bodies_running() == 1; }, std::chrono::milliseconds(2000)));
     step_pumped(clock, mount, [&] { driver->set_tracking(false); });
     driver->set_connected(false);
 }
@@ -1312,7 +1320,9 @@ TEST_CASE("SkyWatcher limits - a guard body superseded inside its Dec stop leave
     });
 
     REQUIRE(pump_until(clock, mount, [&] { return held.load(); }, std::chrono::seconds(10)));
-    pumped(clock, mount, [&] { driver->move_axis(0, kMaxMoveAxisRate / 10.0); });  // supersedes the old body
+    // Supersedes the old body. This way the altitude goes on down: the other way carries the tube back above the floor
+    // when the new body starts late, and it then rightly has nothing to stop.
+    pumped(clock, mount, [&] { driver->move_axis(0, -kMaxMoveAxisRate / 10.0); });
     const int ra_stops = mount.stop_count(1);
     release_old.set_value();
     REQUIRE(pump_until(
@@ -1660,7 +1670,7 @@ TEST_CASE("SkyWatcher limits - a guard body superseded in its last stop leaves t
         });
     });
     REQUIRE(pump_until(clock, mount, [&] { return held.load(); }, std::chrono::seconds(10)));
-    driver->move_axis(0, kMaxMoveAxisRate / 10.0);
+    driver->move_axis(0, -kMaxMoveAxisRate / 10.0);  // further down: see the Dec-stop case above
     REQUIRE(mount.axis_running(1));
     dec_stop.release();
     REQUIRE(pump_until(

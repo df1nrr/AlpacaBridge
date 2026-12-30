@@ -29,6 +29,7 @@
 
 #include <alpacacore/alpaca_defs.h>
 #include <alpacacore/catalog/device_catalog.h>
+#include <alpacacore/device_registry.h>
 #include <alpacahttp/config.h>
 #include <alpacahttp/server.h>
 
@@ -233,6 +234,12 @@ const std::vector<ConformuHost> kHosts = {
      "QHY Q-Focuser (fake, test only)", "ALPACACORE_ENABLE_QHY",
      "FakeQhyQFocuser (simulated Q-Focuser over a pseudo-terminal)",
      [] { return !cu::qhy_qfocuser().slave_path().empty(); }, driver_of(cu::make_qhy_focuser)},
+#endif
+#ifdef FAKE_CONFORMU_SVBONY_FOCUSER
+    {"svbony", "focuser", "fake_svbony_sv242.h", alpacacore::DeviceType::Focuser, "svbony-fake",
+     "SVBONY SV242 focuser (fake, test only)", "ALPACACORE_ENABLE_SVBONY_FOCUSER",
+     "FakeSvbonySv242 (simulated SV242 over a pseudo-terminal)",
+     [] { return !cu::svbony_sv242().slave_path().empty(); }, driver_of(cu::make_svbony_sv242_focuser)},
 #endif
 #ifdef FAKE_CONFORMU_ZWO
     {"zwo", "filterwheel", "fake_zwo_efw_sdk.h", alpacacore::DeviceType::FilterWheel, "zwo-fake",
@@ -574,6 +581,9 @@ int main(int argc, char** argv) {
     config.set_http_port(static_cast<std::uint16_t>(port));
     config.set_discovery_enabled(false);
     config.set_server_name("FakeConformU");
+    // ConformU's protocol check runs from one address and leaves connections open until the server's idle limit, so a
+    // fast fake mount can bring it over the default cap, and the refused requests fail the check.
+    config.set_max_connections_per_ip(0);
 
     alpacahttp::Server server(config);
     auto& router = server.router_for_test();
@@ -588,5 +598,8 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     server.stop();
+    // Destroy the driver while its fake still exists. Both are statics: the registry is built before the fake, so it
+    // is destroyed after it, and the destructor of a driver that is still connected would call a dead fake (#4305).
+    alpacacore::management::DeviceRegistry::instance().clear();
     return 0;
 }

@@ -166,7 +166,7 @@ struct SiteInfo {
 
 /**
  * @brief Local date/time as reported by/sent to the mount over LX200 commands
- *        (:GL#/:GC#/:GG# and :SL#/:SC#/:SG#). The driver converts to/from UTC.
+ *        (:GL#/:GC#/:GG# and :SG#/:SL#/:SC#). The driver converts to/from UTC.
  */
 struct TimeInfo {
     int hour = 0;
@@ -509,6 +509,10 @@ public:
      */
     void start_tracking(bool use_enable_command = false);
 
+    /// @brief OnStepX :Td# (tracking off, as :ST0# does), sent blind. Undoes a start_tracking(true) whose reply is not
+    /// read.
+    void stop_tracking();
+
     /**
      * @brief Start or stop tracking and read the mount's answer.
      *
@@ -683,7 +687,7 @@ public:
     /**
      * @brief Set local date/time and UTC offset on the mount.
      *
-     * Sends :SL#, :SC#, :SG#.
+     * Sends :SG#, :SL#, :SC#.
      */
     void set_time(const TimeInfo& info);
 
@@ -729,8 +733,9 @@ public:
     std::optional<bool> focuser_temp_comp(int focuser);
     /// :F<n>c0# / :F<n>c1#: a bare '1' accepted or '0' refused (get_last_command_error() says why).
     bool set_focuser_temp_comp(int focuser, bool enabled);
-    /// :F<n>s<steps>#: an absolute goto in steps; a bare '1' accepted or '0' refused.
-    bool focuser_goto(int focuser, long steps);
+    /// :F<n>s<steps>#: an absolute goto in steps; a bare '1' accepted or '0' refused. std::nullopt when no usable
+    /// answer came.
+    std::optional<bool> focuser_goto(int focuser, long steps);
     /// :F<n>Q#: stop. No reply (sent blind).
     void focuser_halt(int focuser);
 
@@ -751,8 +756,8 @@ public:
     /// :rD#: degrees per step ("%7.5f"). std::nullopt for anything that is not a number above 0.
     std::optional<double> rotator_degrees_per_step();
     /// :rS<sDDD*MM:SS>#: an absolute goto to `degrees` (inside the travel limits); a bare '1' accepted or '0' refused
-    /// (get_last_command_error() says why).
-    bool rotator_goto(double degrees);
+    /// (get_last_command_error() says why). std::nullopt when no usable answer came.
+    std::optional<bool> rotator_goto(double degrees);
     /// :rQ#: stop. No reply (sent blind).
     void rotator_halt();
 
@@ -803,6 +808,11 @@ void run_connection_check_hook();
 void run_link_read_hook();
 /// The live registered link on @p info's key, or null; opens nothing. For tests that inspect a driver's link.
 std::shared_ptr<OnStepProtocolWrapper> registered_link_for_testing(const ConnectionInfo& info);
+/// Test seam, the shape of the iOptron and SynScan ones (#2753): @p hook sees each command before it is written and
+/// returns 0 to write it or an errno to fail that write with, nothing written and the link left up, as a send timeout
+/// or EHOSTUNREACH fails on a live link. An empty function clears it. The hook runs under the link's exchange lock and
+/// must not call the link.
+void set_send_fault_for_testing(std::function<int(const std::string& command)> hook);
 /// The read slice over TCP: the drain after a blind command waits it for a first byte and ends after one quiet slice,
 /// so each blind command costs at least one slice. Production keeps 200 ms (the socket timeout); a test binary that
 /// connects thousands of times sets a shorter one (#3274). Zero puts the production slice back. Real time throughout

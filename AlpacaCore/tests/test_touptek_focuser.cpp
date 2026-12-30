@@ -36,6 +36,7 @@
 #include "driver_rig.h"
 #include "fake_task_clock.h"
 #include "fake_touptek_sdk.h"
+#include "getter_stall_probe.h"
 
 namespace {
 
@@ -98,7 +99,11 @@ std::chrono::microseconds elapsed_of(Fn&& fn) {
 }
 
 constexpr std::chrono::milliseconds kDeviceDelay{300};
-constexpr std::chrono::milliseconds kGetterBound{20};
+
+// answers_while_held() for a getter that may throw an AlpacaException: only the latency matters.
+bool answers_while_held(const std::function<void()>& getter) {
+    return alpacacore::test::answers_while_held([&] { (void)elapsed_of(getter); }, kDeviceDelay);
+}
 
 } // namespace
 
@@ -112,11 +117,11 @@ TEST_CASE("ToupTek AAF Focuser Driver - no-I/O getters do not wait on a status r
     std::thread refill([&] { (void)elapsed_of([&] { (void)driver->get_position(); }); });
     wait_entered(entered);
 
-    CHECK(elapsed_of([&] { (void)driver->get_name(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_max_step(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_max_increment(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_connected(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_unique_id(); }) < kGetterBound);
+    CHECK(answers_while_held([&] { (void)driver->get_name(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_max_step(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_max_increment(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_connected(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
 
     refill.join();
     fake.before_call = nullptr;
@@ -135,9 +140,9 @@ TEST_CASE("ToupTek AAF Focuser Driver - no-I/O getters do not wait on a connect"
     std::thread connect([&] { (void)elapsed_of([&] { driver->set_connected(true); }); });
     wait_entered(entered);
 
-    CHECK(elapsed_of([&] { (void)driver->get_name(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_connected(); }) < kGetterBound);
-    CHECK(elapsed_of([&] { (void)driver->get_unique_id(); }) < kGetterBound);
+    CHECK(answers_while_held([&] { (void)driver->get_name(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_connected(); }));
+    CHECK(answers_while_held([&] { (void)driver->get_unique_id(); }));
 
     connect.join();
     fake.before_call = nullptr;
@@ -1007,7 +1012,7 @@ TEST_CASE("ToupTek AAF Focuser Driver - the test seams refuse another vendor's d
 #endif
 
 // Issue #3922: the newer Disconnect wins, and of a lost link it still drops the reason (decision 0009 rule 5).
-// Falsified by: touptek_focuser_driver.cpp set_connected() returning when consume_pending_disconnect() is true.
+// Falsified by: async_connectable.h consume_pending_disconnect() clearing pending_disconnect_ on every call.
 TEST_CASE("ToupTek AAF Focuser Driver - a Disconnect that overtakes a lost focuser's Connect clears the loss (#3922)",
           "[touptek][focuser][unit][link][issue3922]") {
     alpacacore::test::FakeTaskClock clock;  // first: it and the SDK outlive the driver
@@ -1026,4 +1031,30 @@ TEST_CASE("ToupTek AAF Focuser Driver - a Disconnect that overtakes a lost focus
     alpacacore::test::disconnect_overtakes_connect(*driver);
     CHECK(driver->get_link_fault().empty());
     CHECK(fake.call_count("close_focuser") == closes);
+}
+
+// #3922: the frame is younger than its lifetime and from before the command, so it must not answer after one whose
+// reply was lost.
+TEST_CASE("ToupTek AAF Focuser Driver - a Move or a Halt whose reply is lost drops the cached frame",
+          "[touptek][focuser][unit]") {
+    alpacacore::test::FakeTaskClock clock;  // first: it and the SDK outlive the driver
+    alpacacore::test::FakeToupTekSDK fake;
+    fake.aaf_moving_reads = 2;
+    auto driver = make_connected_on(fake, clock);
+    REQUIRE_FALSE(driver->get_is_moving());
+    SECTION("Move") {
+        fake.aaf_lose_set_reply = true;
+        require_alpaca_error([&] { driver->move(1500); }, alpacacore::AlpacaError::DriverException);
+        CHECK(driver->get_is_moving());
+        clock.advance(std::chrono::milliseconds(150));
+        CHECK(driver->get_is_moving());
+        clock.advance(std::chrono::milliseconds(150));
+    }
+    SECTION("Halt") {
+        driver->move(1500);
+        REQUIRE(driver->get_is_moving());
+        fake.aaf_lose_set_reply = true;
+        require_alpaca_error([&] { driver->halt(); }, alpacacore::AlpacaError::DriverException);
+    }
+    CHECK_FALSE(driver->get_is_moving());
 }

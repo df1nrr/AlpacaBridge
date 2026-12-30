@@ -222,8 +222,9 @@ TEST_CASE("iOptron telescope - CommandBool and CommandString send a motion comma
 // ── Range checks ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 TEST_CASE("iOptron telescope - SiteElevation accepts both ends of its range", "[ioptron][telescope][unit]") {
-    io::ConnectionInfo info = serial_endpoint("/dev/null");
-    auto driver = io::create_ioptron_telescope(0, info);
+    FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
+    FakeTaskClock clock;
+    auto driver = connected_driver(mount, clock);  // the read needs a connection (#3921)
     REQUIRE_NOTHROW(driver->set_site_elevation(-300.0));
     CHECK(driver->get_site_elevation() == -300.0);
     REQUIRE_NOTHROW(driver->set_site_elevation(10000.0));
@@ -431,9 +432,9 @@ TEST_CASE("iOptron telescope - a Dec pulse with no Declination read since Connec
     driver->set_connected(false);
 }
 
-// The client read RA and Dec, then the mount moved and the poll sampled it. An RA pulse holds Dec at the Dec the
-// client read and predicts RA from the RA it read, not from the newer frame.
-TEST_CASE("iOptron telescope - an RA pulse starts from the position the client last read",
+// #3921: the client read RA and Dec, then the mount moved (a slew, say) and the poll sampled it. A pulse starts from
+// the polled position, on both axes, not from the one the client read before the move.
+TEST_CASE("iOptron telescope - a pulse starts from the polled position, not the one the client last read",
           "[ioptron][telescope][unit][fake][pulse-guide]") {
     FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
     mount.set_position(6.0, 10.0);
@@ -445,9 +446,18 @@ TEST_CASE("iOptron telescope - an RA pulse starts from the position the client l
 
     mount.set_position(6.5, 11.0);
     advance_polling(clock, seconds(1));  // the poll samples the move
-    driver->pulse_guide(2, 1000);        // East
-    CHECK(driver->get_right_ascension() == Catch::Approx(6.0 + kHalfGuideRate / 15.0).margin(1e-9));
-    CHECK(driver->get_declination() == Catch::Approx(10.0).margin(1e-9));
+    double ra = 6.5;
+    double dec = 11.0;
+    SECTION("East") {
+        driver->pulse_guide(2, 1000);
+        ra += kHalfGuideRate / 15.0;
+    }
+    SECTION("North") {
+        driver->pulse_guide(0, 1000);
+        dec += kHalfGuideRate;
+    }
+    CHECK(driver->get_right_ascension() == Catch::Approx(ra).margin(1e-9));
+    CHECK(driver->get_declination() == Catch::Approx(dec).margin(1e-9));
     driver->set_connected(false);
 }
 
@@ -616,7 +626,7 @@ TEST_CASE("iOptron telescope - a Connect over a lost link that fails at the open
 TEST_CASE("iOptron telescope - a failed Connect with no wrapper reason ends its message after the mount",
           "[ioptron][telescope][unit][fake][connect]") {
     {
-        // A successful open clears any reason an earlier case left in the shared wrapper.
+        // A successful open clears any reason an earlier case left in the wrapper.
         FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
         FakeTaskClock clock;
         auto driver = connected_driver(mount, clock);
@@ -1163,8 +1173,8 @@ TEST_CASE("iOptron telescope - landing stability sees a Dec move", "[ioptron][te
     driver->set_connected(false);
 }
 
-// The far-miss failure names both misses: RA on the sky (0.1 h at Dec 20, 5074 arcsec) and Dec (0.5 degree).
-TEST_CASE("iOptron telescope - a far-miss failure names the RA and Dec misses",
+// The far-miss failure names the distance on the sky: 0.1 h of RA at Dec 20 and 0.5 degree of Dec.
+TEST_CASE("iOptron telescope - a far-miss failure names the distance on the sky",
           "[ioptron][telescope][unit][fake][goto-safety]") {
     FakeIoptronMount mount("0025", /*landing_ra_error_arcsec=*/0.0);
     mount.set_system_status(1);
@@ -1177,7 +1187,7 @@ TEST_CASE("iOptron telescope - a far-miss failure names the RA and Dec misses",
     poll_ticks(clock, 2);
     const std::string failure = slewing_failure(*driver);
     CAPTURE(failure);
-    CHECK(contains(failure, "the mount stopped 5074 arcsec (RA) and 1800 arcsec (Dec) from the target"));
+    CHECK(contains(failure, "the mount stopped 5376 arcsec from the target"));
     // The failed GOTO is over: AbortSlew clears the failure and turns no Tracking back on (#2000 is for a GOTO it
     // stops).
     const int tracking_writes = mount.count(":ST1#");

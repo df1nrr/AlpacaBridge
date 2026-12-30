@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <exception>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -201,8 +202,12 @@ TEST_CASE("Celestron async - a park deadline stop the mount ignores raises the n
     std::string message;
     REQUIRE(advance_until(
         clock,
-        [&] { return read_slewing_error(*driver, &message) && message == alpacacore::util::kStopNotVerifiedText; },
+        [&] {
+            return read_slewing_error(*driver, &message) &&
+                   message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
+        },
         100ms));
+    CHECK(message.find("Park") == 0);          // the failure stays first
     CHECK(st->cancel_goto_count.load() == 3);  // the guard's three stops, no endless retry
     CHECK_FALSE(driver->get_at_park());
     st->ignore_cancels.store(0);
@@ -365,11 +370,14 @@ TEST_CASE("Celestron FindHome - refuses during Park without replacing the park t
 
 TEST_CASE("Celestron FindHome - dispatch failure persists through Slewing and AtHome",
           "[celestron][telescope][async][homefailure]") {
-    auto st = make_handset();
+    const bool still_moving = GENERATE(false, true);  // the stop of the failure is answered, but the mount moves on
+    CAPTURE(still_moving);
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
     st->reject_level_start.store(true);
     alpacacore::test::FakeMountServer server(st->responder());
     REQUIRE(server.ok());
-    auto driver = alpacacore::vendor::celestron::create_celestron_telescope(0, endpoint(server.port()));
+    auto driver = make_driver(server.port(), clock);
     REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
 
     try {
@@ -381,6 +389,16 @@ TEST_CASE("Celestron FindHome - dispatch failure persists through Slewing and At
     }
     CHECK(st->level_start_count.load() == 1);
     CHECK(read_slewing_error(*driver));
+    if (still_moving) {
+        st->unsettled.store(true);
+        std::string message;
+        CHECK(advance_until(clock, [&] {
+            return read_slewing_error(*driver, &message) &&
+                   message.find(alpacacore::util::kStopNotVerifiedText) != std::string::npos;
+        }));
+        CHECK(message.find("FindHome dispatch failed") != std::string::npos);
+        st->unsettled.store(false);
+    }
     try {
         static_cast<void>(driver->get_at_home());
         FAIL("AtHome returned normally after its FindHome dispatch failed");
@@ -391,7 +409,8 @@ TEST_CASE("Celestron FindHome - dispatch failure persists through Slewing and At
 
     REQUIRE_NOTHROW(driver->abort_slew());
     CHECK_FALSE(driver->get_at_home());
-    CHECK_FALSE(driver->get_slewing());
+    // The home search may have started with its reply lost, so the stop is checked (#4014).
+    CHECK(advance_until(clock, [&] { return !driver->get_slewing(); }));
     driver->set_connected(false);
 }
 
@@ -527,16 +546,22 @@ TEST_CASE("Celestron FindHome - invalid home-status replies persist through Slew
     alpacacore::vendor::celestron::poll_status_now_for_testing(*driver);
     CHECK(driver->get_slewing());  // the second consecutive failure still keeps homing in progress
     alpacacore::vendor::celestron::poll_status_now_for_testing(*driver);
-    try {
-        static_cast<void>(driver->get_at_home());
-        FAIL("AtHome returned normally after three consecutive completion polls failed");
-    } catch (const alpacacore::AlpacaException& ex) {
-        CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
-        CHECK(std::string(ex.what()).find("FindHome completion polling failed") != std::string::npos);
-    }
+    const auto at_home = [&] { (void)driver->get_at_home(); };
+    const auto fault = driver->get_link_fault();
+    REQUIRE_FALSE(fault.empty());
+    const auto [code, message] = alpacacore::test::thrown_by(at_home);
+    CHECK(code == alpacacore::AlpacaError::DriverException);
+    CHECK(message == "Celestron mount communications compromised: " + fault);
     CHECK(st->home_status_polls.load() == 3);
     CHECK(st->cancel_goto_count.load() == 1);
     CHECK(read_slewing_error(*driver));
+
+    st->invalid_home_status.store(false);
+    REQUIRE(alpacacore::vendor::celestron::poll_status_now_for_testing(*driver));
+    REQUIRE(driver->get_link_fault().empty());
+    const auto [kept_code, kept] = alpacacore::test::thrown_by(at_home);
+    CHECK(kept_code == alpacacore::AlpacaError::DriverException);
+    CHECK(kept.find("FindHome completion polling failed") != std::string::npos);
     driver->set_connected(false);
 }
 
@@ -621,6 +646,7 @@ TEST_CASE("Celestron sync slew - superseded by AbortSlew, Park or MoveAxis throw
         c.supersede(*driver);
         const int t_after_supersede = st->t_count.load();
         // The slewer sleeps on the task clock between polls; step it until it has noticed.
+        CHECK(alpacacore::test::wait_for_caller(clock, slewer.get_id(), [&] { return done.load(); }));
         const bool finished = advance_until(clock, [&] { return done.load(); });
         if (!finished &&
             !clock.drain_until([&] { return done.load(); }, std::chrono::seconds(1), std::chrono::seconds(10))) {
@@ -840,15 +866,16 @@ TEST_CASE("Celestron initiator supersede - a superseded slew body sends nothing 
     REQUIRE(wait_until([&] { return rig.st->goto_count.load() == 1; }, 5s));
     REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
     if (during_settle) {
-        const int reads_before_settle = rig.st->position_reads.load();
-        // The GOTO has landed by 3 s. The body remains in the configured settle and cannot start its landing reads.
-        for (int step = 0; step < 16; ++step) {
+        const int tracking_writes = rig.st->t_count.load();
+        // The GOTO has landed by 3 s and its landing check ends within a second. The body then waits in the settle.
+        for (int step = 0; step < 24; ++step) {
             REQUIRE(rig.clock.wait_for_waiters(2, 5s));
             rig.clock.advance(250ms);
             REQUIRE(rig.clock.wait_for_woken_settled(2s));
         }
         CHECK_FALSE(rig.st->goto_in_progress());
-        CHECK(rig.st->position_reads.load() == reads_before_settle);
+        CHECK(rig.st->t_count.load() == tracking_writes + 1);  // the tracking restore came before the settle (#4015)
+        CHECK(rig.driver->get_slewing());
         CHECK(rig.bodies_done.load() == 0);
     }
     rig.driver->move_axis(0, 0.5);
@@ -1080,15 +1107,16 @@ TEST_CASE("Celestron initiator supersede - AbortSlew during a held Park GOTO lea
     auto held = std::make_shared<HeldBody>();
     CHECK(second_initiator_with_held_body([](auto& d) { d.park(); }, [](auto& d) { d.abort_slew(); }, rig, held) ==
           kSuperseded);
-    // The superseded dispatch wrote no target: the getters throw ValueNotSet, not some other failure.
+    // The superseded dispatch wrote no target: the getters throw InvalidOperation, not some other failure.
     CHECK(error_code_of([&] { (void)rig.driver->get_target_right_ascension(); }) ==
-          alpacacore::AlpacaError::ValueNotSet);
-    CHECK(error_code_of([&] { (void)rig.driver->get_target_declination(); }) == alpacacore::AlpacaError::ValueNotSet);
+          alpacacore::AlpacaError::InvalidOperation);
+    CHECK(error_code_of([&] { (void)rig.driver->get_target_declination(); }) ==
+          alpacacore::AlpacaError::InvalidOperation);
 }
 
 // ---- The Park body's dispatch writes state around two reads (decision 0006, rule 6) ----
 //
-// do_slew_to_coordinates() reads J and the pier side with mutex_ free, then publishes Slewing, clears the stored
+// The Park body reads J and the pier side with mutex_ free, then publishes Slewing, clears the stored
 // errors and sends the GOTO. The dispatch hook sits after both reads and the publish, just before the GOTO. An
 // initiator that takes the Park over while the body is there owns the state: after the release the body sends no GOTO
 // and leaves Slewing, AtPark and the stored error as the claimer left them.
@@ -1185,8 +1213,11 @@ TEST_CASE("Celestron GOTO - MoveAxis takes over while the failed GOTO is waiting
     CHECK(rig.st->command_count('M') == 1);
     CHECK(obsolete_errors.load() == 0);
     CHECK(rig.driver->get_slewing());
+    // The GOTO may have started, and no stop of it was answered: the end of the jog stops Dec too (#4014).
+    rig.st->reject_stop = false;
     rig.driver->move_axis(0, 0.0);
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(rig.st->command_count('M') == 2);
+    REQUIRE(alpacacore::test::step_until(rig.clock, [&] { return !rig.driver->get_slewing(); }));
 }
 
 // AbortSlew supersedes the Park body, which then leaves the park state alone, so a failed stop must end the park
@@ -1209,10 +1240,10 @@ TEST_CASE("Celestron initiator supersede - a failed AbortSlew during a Park ends
 
 // ---- The Park body inside its J read (decision 0006, rule 6) ----
 //
-// The J read is the first thing do_slew_to_coordinates() does, before it publishes Slewing and clears the stored
-// errors. A claim that lands there must leave all of that alone: after the J answer the body checks it still owns the
-// park and returns without a write or a GOTO. The hold is on the wire (the fake answers the second J read late), so
-// the takeover waits out the one exchange in flight and nothing else.
+// The J read is the first thing the Park body does, before do_slew_to_coordinates() publishes Slewing and clears the
+// stored errors. A claim that lands there must leave all of that alone: after the J answer the body checks it still
+// owns the park and returns without a write or a GOTO. The hold is on the wire (the fake answers the second J read
+// late), so the takeover waits out the one exchange in flight and nothing else.
 namespace {
 
 struct JHeldOutcome {
@@ -1439,13 +1470,27 @@ TEST_CASE("Celestron Park - Unpark during the final position reads keeps the mou
     rig.keep_first_body_thread_alive(0);
     rig.driver->set_park();
     rig.st->no_motion.store(true);
-    // Tracking is stopped before verify_at_target reads the equatorial pair. The next position read is
-    // complete's final snapshot. Neither delayed read may republish AtPark after the client unparks.
-    rig.st->e_hold_skip = GENERATE(0, 1);
-    rig.st->e_hold_after_tracking_ms = 1500;
+    // verify_at_target reads the equatorial pair before tracking is stopped (#4015); the position reads after that stop
+    // are complete's final snapshot. No delayed read may republish AtPark after the client unparks.
+    const bool in_check = GENERATE(true, false);
+    const int tracking_writes = rig.st->t_count.load();
+    if (in_check) {
+        // The poll that finds the GOTO ended reads the position too. The body's next read is the check.
+        cel::nexstar_seams_for_testing(*rig.driver)
+            .slewing_read.set(
+                [st = rig.st, reads = rig.st->position_reads.load(), armed = false](cel::SlewingReadStep) mutable {
+                    if (armed || st->goto_requests.load() == 0 || st->position_reads.load() == reads) return;
+                    armed = true;
+                    st->e_hold_ms = 1500;
+                });
+    } else {
+        rig.st->e_hold_skip = GENERATE(0, 1);
+        rig.st->e_hold_after_tracking_ms = 1500;
+    }
     rig.driver->park();
     std::jthread stepper([&] { (void)advance_until(rig.clock, [&] { return rig.st->e_hold_entered.load() != 0; }); });
     REQUIRE(wait_until([&] { return rig.st->e_hold_entered.load() != 0; }, 10s));
+    CHECK(rig.st->t_count.load() == tracking_writes + (in_check ? 0 : 1));
     rig.driver->unpark();
     stepper.join();
     REQUIRE(wait_until([&] { return rig.bodies_done.load() != 0; }, 5s));
@@ -1781,6 +1826,7 @@ TEST_CASE("Celestron MoveAxis - a one-axis stop during a blocking slew stops bot
     CHECK(st->cancel_goto_count.load() == cancels + 1);
     CHECK(zero_rate_stops(*st, 0) > ra_stops);
     CHECK(zero_rate_stops(*st, 1) > dec_stops);
+    CHECK(alpacacore::test::wait_for_caller(clock, slewer.get_id(), [&] { return done.load(); }));
     const bool finished = advance_until(clock, [&] { return done.load(); });
     if (!finished &&
         !clock.drain_until([&] { return done.load(); }, std::chrono::seconds(1), std::chrono::seconds(10))) {
@@ -1897,10 +1943,9 @@ TEST_CASE("Celestron motion owner - a refused Park or async slew leaves a runnin
     rig.driver->abort_slew();
 }
 
-// A blocking SlewToCoordinates owns the mount until it returns, its settle and tracking restore included: Slewing reads
-// false once it lands, but a PulseGuide in the settle is refused and does not supersede the slew (#2263), so the call
-// returns success and restores tracking, as it did before the motion owner. A PulseGuide after the call returns is
-// accepted.
+// A blocking SlewToCoordinates owns the mount until it returns, its tracking restore and settle included: Slewing reads
+// true, and a PulseGuide in the settle is refused and does not supersede the slew (#2263), so the call returns success.
+// A PulseGuide after the call returns is accepted.
 TEST_CASE(
     "Celestron motion owner - a PulseGuide during a blocking slew's settle is refused and the slew completes (#2263)",
     "[celestron][telescope][pulseguide][motion-owner]") {
@@ -1916,6 +1961,10 @@ TEST_CASE(
     driver->set_slew_settle_time(2);
     REQUIRE(driver->get_can_pulse_guide());
     const int t_before = st->t_count.load();
+    std::atomic<bool> landed{false};
+    cel::nexstar_seams_for_testing(*driver).slewing_read.set([&](cel::SlewingReadStep step) {
+        if (step == cel::SlewingReadStep::BlockingLanding) landed.store(true);
+    });
     std::atomic<bool> done{false};
     std::atomic<bool> threw{false};
     std::thread slewer([&] {
@@ -1926,6 +1975,8 @@ TEST_CASE(
         }
         done.store(true);
     });
+    // The clock does not know the slewer before its first wait: stepping sooner spends the whole bound without it.
+    CHECK(alpacacore::test::wait_for_caller(clock, slewer.get_id(), [&] { return done.load(); }));
     const auto finish = [&] {
         const bool finished = advance_until(clock, [&] { return done.load(); });
         if (!finished &&
@@ -1936,12 +1987,12 @@ TEST_CASE(
         return finished;
     };
     if (leg == 0) {
-        // The GOTO is on the wire and reported moving; then it lands: Slewing reads false while the call is still in
-        // its landing read or its settle.
+        // The GOTO is on the wire and lands: the call waits out its settle time, and Slewing stays true (#3909).
         REQUIRE(wait_until([&] { return st->goto_seen.load(); }, 5s));
-        REQUIRE(advance_until(clock, [&] { return done.load() || driver->get_slewing(); }));
-        REQUIRE(advance_until(clock, [&] { return done.load() || !driver->get_slewing(); }));
+        REQUIRE(advance_until(clock, [&] { return done.load() || landed.load(); }));
+        REQUIRE(clock.wait_for_waiter_thread(slewer.get_id(), 5s));
         REQUIRE_FALSE(done.load());
+        CHECK(driver->get_slewing());
         bool refused = false;
         try {
             driver->pulse_guide(0, 500);
@@ -2012,7 +2063,7 @@ TEST_CASE("Celestron Park without SetPark - a northern GEM parks at the pole at 
         REQUIRE_NOTHROW(driver->park());
         REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
         CHECK(st->goto_count.load() == 1);
-        check_park_goto(*driver, st->goto_text(), pier_side == 'W' ? 6.0 : -6.0, 90.0);
+        check_park_goto(*driver, st->goto_text(), pier_side == 'W' ? 6.0 : -6.0, 89.5);
         driver->set_connected(false);
     }
 }
@@ -2028,7 +2079,7 @@ TEST_CASE("Celestron Park without SetPark - a southern GEM parks at the south po
 
     REQUIRE_NOTHROW(driver->park());
     REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
-    check_park_goto(*driver, st->goto_text(), 6.0, -90.0);
+    check_park_goto(*driver, st->goto_text(), 6.0, -89.5);
     driver->set_connected(false);
 }
 
@@ -2091,8 +2142,203 @@ TEST_CASE("Celestron Park without SetPark - a second Park after a slew elsewhere
     st->set_position("10000500,08000500#");  // the mount now reads RA 1.5 h, Dec 11.25
     REQUIRE_NOTHROW(driver->park());
     REQUIRE(wait_until([&] { return st->goto_count.load() == 2; }, 5s));
-    check_park_goto(*driver, st->goto_text(), 6.0, 90.0);
+    check_park_goto(*driver, st->goto_text(), 6.0, 89.5);
     driver->set_connected(false);
+}
+
+namespace {
+
+// #4114: a CPC (Alt-Az) at latitude 40 that tracks, whose UTCDate runs on the fake clock, so the sky turns with it.
+struct AltAzParkRig {
+    alpacacore::test::FakeTaskClock clock;
+    std::shared_ptr<FakeCelestronHandset> st = make_gem_handset(clock, '0');
+    std::unique_ptr<alpacacore::test::FakeMountServer> server;
+    std::unique_ptr<alpacacore::TelescopeDriver> driver;
+
+    explicit AltAzParkRig(bool tracks = true) {
+        st->model_id.store(FakeCelestronHandset::kCpcModel);
+        st->tracking_on.store(tracks);
+        st->tracking_follows_writes.store(true);
+        server = std::make_unique<alpacacore::test::FakeMountServer>(
+            [this, answer = st->responder()](const std::string& command) {
+                before_answer(command);
+                return answer(command);
+            });
+        REQUIRE(server->ok());
+        driver = make_driver(server->port(), clock);
+        REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+        driver->set_site_latitude(40.0);
+        driver->set_utc_date(std::chrono::system_clock::now());
+        REQUIRE(driver->get_tracking() == tracks);
+    }
+    ~AltAzParkRig() { driver->set_connected(false); }
+
+    AltAzParkRig(const AltAzParkRig&) = delete;
+    AltAzParkRig& operator=(const AltAzParkRig&) = delete;
+
+    bool step_until(const std::function<bool()>& pred, std::chrono::milliseconds step = 1s) {
+        return advance_until(clock, pred, step, 1200);
+    }
+    // While `race_tracking_off` is set, the second axis stop of an AbortSlew and a T 0 are each answered late (real
+    // time), so a Tracking=false sent during that stop is on the wire when the AbortSlew restores the tracking.
+    std::atomic<bool> race_tracking_off{false};
+    std::atomic<int> axis_stops{0};
+    void before_answer(const std::string& command) {
+        if (!race_tracking_off.load() || command.size() < 2) return;
+        const bool last_stop = command[0] == 'P' && ++axis_stops == 2;
+        if (last_stop || (command[0] == 'T' && command[1] == 0)) std::this_thread::sleep_for(200ms);
+    }
+
+    // Parks with a settle time of 60 s and steps to the tracking stop on arrival.
+    void park_to_settle_time() {
+        driver->set_slew_settle_time(60);
+        driver->park();
+        const int stops = st->command_count('T');
+        REQUIRE(step_until([&] { return st->command_count('T') > stops && !driver->get_tracking(); }, 250ms));
+        REQUIRE(driver->get_slewing());
+    }
+};
+
+}  // namespace
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - tracking stops on arrival, before the settle time (#4114)",
+          "[celestron][telescope][park]") {
+    AltAzParkRig rig;
+    rig.park_to_settle_time();
+    const auto arrived = rig.clock.now();
+    CHECK_FALSE(rig.st->tracking_on.load());
+    CHECK(rig.driver->get_slewing());
+    REQUIRE(rig.step_until([&] { return rig.driver->get_at_park(); }));
+    CHECK(rig.clock.now() - arrived >= 59s);
+    CHECK(rig.st->goto_count.load() == 1);
+    CHECK_FALSE(rig.driver->get_tracking());
+}
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - a long slew ends with a GOTO to the target at its arrival (#4114)",
+          "[celestron][telescope][park]") {
+    const double latitude = GENERATE(40.0, -30.0);
+    CAPTURE(latitude);
+    AltAzParkRig rig;
+    rig.driver->set_site_latitude(latitude);
+    rig.driver->set_slew_settle_time(60);
+    rig.st->goto_never_ends.store(true);
+    rig.driver->park();
+    REQUIRE(wait_until([&] { return rig.st->goto_count.load() == 1; }, 5s));
+    const auto [first_ra, first_dec] = celestron_goto_ra_dec(rig.st->goto_text());
+    const auto sent = rig.clock.now();
+    REQUIRE(rig.step_until([&] { return rig.clock.now() - sent >= 120s; }));
+    rig.st->goto_never_ends.store(false);
+    // The second stop of tracking follows the arrival of the second GOTO.
+    REQUIRE(rig.step_until([&] { return rig.st->command_count('T') == 2; }, 250ms));
+    CHECK(rig.st->goto_count.load() == 2);
+    const auto [ra, dec] = celestron_goto_ra_dec(rig.st->goto_text());
+    // 120 s of the sky, and the seconds of the landing.
+    const double moved_hours = alpacacore::util::shortest_ra_delta_hours(ra, first_ra);
+    CHECK(moved_hours * 3600.0 >= 120.0);
+    CHECK(moved_hours * 3600.0 < 140.0);
+    CHECK(dec == Catch::Approx(first_dec).margin(0.01));
+    check_park_goto(*rig.driver, rig.st->goto_text(), latitude > 0.0 ? 12.0 : 0.0, latitude > 0.0 ? 50.0 : 60.0);
+    CHECK_FALSE(rig.driver->get_tracking());
+    if (latitude > 0.0) {
+        REQUIRE(rig.step_until([&] { return rig.driver->get_at_park(); }));
+        CHECK(rig.st->goto_count.load() == 2);
+    } else {
+        rig.driver->abort_slew();  // both arrivals stopped tracking; the mode is that of the first
+        CHECK(abort_verified(rig.clock, *rig.driver));
+        CHECK(rig.driver->get_tracking());
+    }
+}
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - a mount that did not reach the GOTO target gets no second GOTO (#4114)",
+          "[celestron][telescope][park]") {
+    AltAzParkRig rig;
+    rig.st->miss_landing.store(true);
+    rig.driver->park();
+    std::string text;
+    REQUIRE(rig.step_until([&] { return read_slewing_error(*rig.driver, &text); }, 250ms));
+    CHECK(text.find("the mount did not reach it; the GOTO was not repeated") != std::string::npos);
+    CHECK(rig.st->goto_count.load() == 1);
+    CHECK_FALSE(rig.driver->get_at_park());
+}
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - AbortSlew in the settle time gives back the tracking (#4114)",
+          "[celestron][telescope][park]") {
+    const bool tracks = GENERATE(true, false);
+    CAPTURE(tracks);
+    AltAzParkRig rig(tracks);
+    rig.park_to_settle_time();
+    rig.driver->abort_slew();
+    CHECK(abort_verified(rig.clock, *rig.driver));  // the tracking comes back after the check of the stop (#4068)
+    CHECK(rig.driver->get_tracking() == tracks);
+    CHECK(rig.st->tracking_on.load() == tracks);
+    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK_FALSE(rig.driver->get_at_park());
+}
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - AbortSlew leaves tracking off after Tracking=false or Unpark (#4114)",
+          "[celestron][telescope][park]") {
+    const bool unpark = GENERATE(true, false);
+    CAPTURE(unpark);
+    AltAzParkRig rig;
+    rig.park_to_settle_time();
+    if (unpark) {
+        rig.driver->unpark();
+        CHECK_FALSE(rig.driver->get_tracking());
+        rig.park_to_settle_time();  // the next Park finds tracking off
+    } else {
+        rig.driver->set_tracking(false);
+    }
+    rig.driver->abort_slew();
+    CHECK(abort_verified(rig.clock, *rig.driver));  // the check would give the tracking back (#4068)
+    CHECK_FALSE(rig.driver->get_tracking());
+    CHECK_FALSE(rig.st->tracking_on.load());
+}
+
+// #4115: Tracking=false took no turn at the send gate, so the mode that AbortSlew restores could follow its T 0.
+TEST_CASE("Celestron Park at Az 0, Alt 0 - Tracking=false during an AbortSlew leaves tracking off (#4115)",
+          "[celestron][telescope][park]") {
+    // Which thread gets the wire after the last stop is up to the host: one of these runs meets the wrong order.
+    static_cast<void>(GENERATE(range(0, 6)));
+    AltAzParkRig rig;
+    rig.park_to_settle_time();
+    rig.race_tracking_off.store(true);
+    auto aborted = std::async(std::launch::async, [&] { rig.driver->abort_slew(); });
+    const bool stopping = wait_until([&] { return rig.axis_stops.load() == 2; }, 5s);
+    CHECK_NOTHROW(rig.driver->set_tracking(false));
+    CHECK_NOTHROW(aborted.get());
+    rig.race_tracking_off.store(false);
+    REQUIRE(stopping);
+    CHECK(abort_verified(rig.clock, *rig.driver));  // the tracking comes back after the check of the stop (#4068)
+    CHECK_FALSE(rig.st->tracking_on.load());
+    CHECK_FALSE(rig.driver->get_tracking());
+}
+
+TEST_CASE("Celestron Park at Az 0, Alt 0 - AbortSlew reports a tracking command with no answer (#4114)",
+          "[celestron][telescope][park]") {
+    AltAzParkRig rig;
+    rig.park_to_settle_time();
+    rig.st->reject_next_tracking_write.store(true);
+    rig.driver->abort_slew();
+    std::string text;
+    REQUIRE(rig.step_until([&] { return read_slewing_error(*rig.driver, &text); }, 250ms));
+    CHECK(text.find("the tracking command failed") != std::string::npos);
+    CHECK(rig.step_until([&] { return !rig.driver->get_tracking(); }, 250ms));  // the next poll reads the mount
+}
+
+TEST_CASE("Celestron Park after SetPark - an Alt-Az mount tracks its RA and Dec until the settle time ends (#4114)",
+          "[celestron][telescope][park]") {
+    AltAzParkRig rig;
+    rig.driver->set_park();
+    rig.driver->set_slew_settle_time(60);
+    rig.driver->park();
+    const int reads = rig.st->position_reads.load();
+    const auto sent = rig.clock.now();
+    REQUIRE(rig.step_until([&] { return rig.clock.now() - sent >= 30s; }));
+    CHECK(rig.st->position_reads.load() > reads);
+    CHECK(rig.st->tracking_on.load());
+    REQUIRE(rig.step_until([&] { return rig.driver->get_at_park(); }));
+    CHECK(rig.st->goto_count.load() == 1);
+    CHECK_FALSE(rig.st->tracking_on.load());
 }
 
 TEST_CASE("Celestron Park after SetPark - Park goes to the SetPark position, not the default",

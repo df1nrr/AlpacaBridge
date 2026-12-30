@@ -78,6 +78,11 @@
 #include "fake_touptek_sdk.h"
 #include "locked_touptek_sdk.h"
 #endif
+#ifdef FAKE_CONFORMU_SVBONY_FOCUSER
+#include <alpacacore/vendor/svbony/svbony_sv242_focuser_driver.h>
+
+#include "fake_svbony_sv242.h"
+#endif
 
 namespace alpacacore::test::conformu {
 
@@ -131,7 +136,7 @@ inline std::unique_ptr<FocuserDriver> make_celestron_focuser(int device_number) 
 struct OnStepFocuserHost {
     std::shared_ptr<onstep_controller::OnStepXController> state =
         std::make_shared<onstep_controller::OnStepXController>();
-    FakeMountServer server{[s = state](const std::string& chunk) { return s->reply(chunk); }};
+    FakeMountServer server{state->responder()};
 };
 inline OnStepFocuserHost& onstep_controller_host() {
     static OnStepFocuserHost host;
@@ -206,6 +211,16 @@ inline FakeQhyQFocuser& qhy_qfocuser() {
 }
 inline std::unique_ptr<FocuserDriver> make_qhy_focuser(int device_number) {
     return vendor::qhy::create_qhy_focuser(device_number, qhy_qfocuser().slave_path());
+}
+#endif
+
+#ifdef FAKE_CONFORMU_SVBONY_FOCUSER
+inline FakeSvbonySv242& svbony_sv242() {
+    static FakeSvbonySv242 fake;
+    return fake;
+}
+inline std::unique_ptr<FocuserDriver> make_svbony_sv242_focuser(int device_number) {
+    return vendor::svbony::create_svbony_sv242_focuser(device_number, svbony_sv242().slave_path());
 }
 #endif
 

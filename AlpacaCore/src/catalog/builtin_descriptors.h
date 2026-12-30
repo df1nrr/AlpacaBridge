@@ -73,6 +73,7 @@ void register_svbony_factory(DeviceCatalog& catalog);
 // (defined in svbony_catalog.cpp, so only with ALPACACORE_ENABLE_SVBONY).
 void register_svbony_camera_factory(DeviceCatalog& catalog, vendor::svbony::SVBSDK& sdk);
 void register_svbony_power_factory(DeviceCatalog& catalog);
+void register_svbony_focuser_factory(DeviceCatalog& catalog);
 void register_gphoto_schema(DeviceCatalog& catalog);
 void register_gphoto_factory(DeviceCatalog& catalog);
 void register_playerone_schema(DeviceCatalog& catalog);
@@ -89,6 +90,9 @@ void register_qhy_schema(DeviceCatalog& catalog);
 void register_qhy_factory(DeviceCatalog& catalog, const AttachedDeviceRoots& roots = {});
 void register_touptek_schema(DeviceCatalog& catalog);
 void register_touptek_factory(DeviceCatalog& catalog);
+// The camera and switch factories over `sdk`. register_touptek_factory() passes the process-wide SDK; a test passes a
+// fake (defined in touptek_catalog.cpp, so only with ALPACACORE_ENABLE_TOUPTEK).
+void register_touptek_camera_factories(DeviceCatalog& catalog, vendor::touptek::ToupTekSDK& sdk);
 void register_gemini_schema(DeviceCatalog& catalog);
 void register_gemini_factory(DeviceCatalog& catalog);
 void register_wandererastro_schema(DeviceCatalog& catalog);

@@ -20,6 +20,8 @@
 #include <toupcam.h>
 
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "../src/catalog/builtin_descriptors.h"
 #include "../src/vendors/touptek/toupcam_family_sdk.h"
@@ -132,6 +134,10 @@ TEST_CASE("Toupcam C API - temperature, serial, version texts, pixel size and SD
     cases::metadata_reads_and_their_refusals<ToupcamBrand>();
 }
 
+TEST_CASE("Toupcam C API - the serial number is read once per open", "[touptek][touptek-c-api]") {
+    cases::serial_is_read_once_per_open<ToupcamBrand>();
+}
+
 TEST_CASE("Toupcam C API - ST4 pulse guide sends its direction, and the guide state reads S_OK as guiding",
           "[touptek][touptek-c-api]") {
     cases::st4_guide_and_its_state<ToupcamBrand>();
@@ -150,6 +156,21 @@ TEST_CASE("Toupcam C API - a pulled AAF reads 0 with success and only the device
 TEST_CASE("Toupcam C API - filter wheel slot count, home and position use the wheel options",
           "[touptek][touptek-c-api]") {
     cases::filter_wheel_slot_home_and_position<ToupcamBrand>();
+}
+
+// SDK 62 gave ToupTek's CAA its own flag (#4119). A CAA that EnumV2 lists first must not take camera index 0.
+TEST_CASE("Toupcam C API - a CAA is not listed as a camera, a focuser or a wheel", "[touptek][touptek-c-api]") {
+    fake::reset();
+    cases::add_unit("ToupTek CAA", "id-caa", TOUPCAM_FLAG_CAA);
+    cases::add_unit("ToupTek ATR2600M", "id-cam", TOUPCAM_FLAG_MONO);
+    ToupTekSDK& sdk = ToupTekSDKWrapper::instance();
+
+    const auto cameras = sdk.enumerate_cameras();
+    REQUIRE(cameras.size() == 1);
+    CHECK(cameras[0].index == 0);
+    CHECK(cameras[0].id == "id-cam");
+    CHECK(sdk.enumerate_focusers().empty());
+    CHECK(sdk.enumerate_filter_wheels().empty());
 }
 
 // attachedcameras?vendor=touptek (#2313): the lister reads Toupcam_EnumV2 only, so it lists a camera another holder
@@ -189,6 +210,41 @@ TEST_CASE("Toupcam C API - the camera lister lists every camera by displayname a
     CHECK(held.open);
     CHECK(held.streaming);
     sdk.stop(cam.h);
+}
+
+// #4138: the serial of a camera a driver has open comes from the value the wrapper kept, so the listing still opens
+// nothing and makes one SDK call. A closed camera, and a serial that names no camera, are listed without one.
+TEST_CASE("Toupcam C API - the camera lister gives the serial of an open camera without an SDK read",
+          "[touptek][touptek-c-api]") {
+    fake::reset();
+    cases::add_unit("ATR2600M", "id-a", TOUPCAM_FLAG_MONO).serial = "TP2026";
+    cases::add_unit("ATR2600M", "id-b", TOUPCAM_FLAG_MONO).serial = "TP2027";
+    cases::add_unit("G3M662C", "id-c", TOUPCAM_FLAG_MONO).serial = "0000";
+    ToupTekSDK& sdk = ToupTekSDKWrapper::instance();
+    alpacacore::catalog::DeviceCatalog catalog;
+    alpacacore::catalog::register_touptek_camera_lister(catalog, sdk);
+    const auto serials = [&catalog] {
+        std::vector<std::string> found;
+        const auto cameras = catalog.list_cameras("touptek");
+        REQUIRE(cameras.has_value());
+        for (const auto& camera : *cameras) {
+            CHECK(camera.serial_needs_open);
+            found.push_back(camera.serial);
+        }
+        return found;
+    };
+    {
+        cases::Held open_a(sdk, "id-a");
+        cases::Held open_c(sdk, "id-c");
+        CHECK(serials() == std::vector<std::string>{"", "", ""});  // open, but no driver has read it yet
+        CHECK(sdk.get_serial_number(open_a.h) == "TP2026");
+        CHECK(sdk.get_serial_number(open_c.h) == "0000");
+        const std::size_t calls = fake::lib().calls.size();
+        CHECK(serials() == std::vector<std::string>{"TP2026", "", ""});
+        CHECK(fake::lib().calls.size() == calls + 1);
+        CHECK(fake::lib().calls.back().fn == "EnumV2");
+    }
+    CHECK(serials() == std::vector<std::string>{"", "", ""});  // closed again
 }
 
 // --- Mutation survivors (#2959) ---

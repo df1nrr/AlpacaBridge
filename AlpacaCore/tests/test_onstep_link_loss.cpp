@@ -1226,6 +1226,7 @@ TEST_CASE("OnStep link loss - the reads that ask the mount nothing throw the fau
           "[onstep][serial][connected]") {
     alpacacore::test::FakeTaskClock clock;
     FakeOnStepSerialMount mount;
+    mount.set_reply(":GU#", "NpHEo190#");  // tracking: the pulse needs it
     PortLink link(mount.slave_path());
     auto driver = alpacacore::vendor::onstep::create_onstep_telescope(0, quick_serial_info(link), clock);
     driver->set_connected(true);
@@ -1301,6 +1302,40 @@ TEST_CASE("OnStep link loss - Slewing within the slew grace throws the fault", "
         CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
         CHECK(std::string(ex.what()).find("communications compromised") != std::string::npos);
     }
+    driver->set_connected(false);
+}
+
+// #4146: a kept failure must not hide that the link is down (decision 0009 rule 1), and it outlives the fault.
+TEST_CASE("OnStep link loss - Slewing raises the link fault first, then the kept failure (#4146)",
+          "[onstep][serial][connected]") {
+    alpacacore::test::FakeTaskClock clock;
+    FakeOnStepSerialMount mount;
+    mount.set_reply(":GU#", "NpEo190#");  // tracking, idle: the slew goes out
+    PortLink link(mount.slave_path());
+    auto driver = alpacacore::vendor::onstep::create_onstep_telescope(0, quick_serial_info(link), clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    pause_poll(*driver);
+    REQUIRE_NOTHROW(driver->slew_to_coordinates_async(2.0, 20.0));
+    alpacacore::vendor::onstep::seams_for_testing(*driver).abort_verify.set([](const char* where) {
+        if (std::string(where) == "before_start") throw std::runtime_error("no thread");
+    });
+    REQUIRE_NOTHROW(driver->abort_slew());
+    const auto slewing_error = [&] {
+        std::string message;
+        CHECK(alpacacore::test::error_code_of([&] { (void)driver->get_slewing(); }, &message) ==
+              alpacacore::AlpacaError::DriverException);
+        return message;
+    };
+    const std::string kept = slewing_error();
+    REQUIRE(kept.find("the stop check did not start") != std::string::npos);
+
+    latch_fault(*driver, mount);
+    CHECK(slewing_error().find("communications compromised") != std::string::npos);
+    mount.mute(false);
+    CHECK(tick(*driver));
+    REQUIRE(driver->get_link_fault().empty());
+    CHECK(slewing_error() == kept);
     driver->set_connected(false);
 }
 
@@ -1686,11 +1721,10 @@ TEST_CASE("OnStep link loss - a link lost during the connect's first reads keeps
     driver->set_connected(false);
 }
 
-// open-astro#2419: a relink whose loss the pre-lock link check missed (the adapter re-enumerated while
-// Connected=true waited for the operation lock) skips set_connected()'s drain. The host clock re-sync the old
-// session left waiting out a slew must end with that session, not write into the new one: the relink's own
+// open-astro#2419: the adapter re-enumerates while Connected=true waits for the operation lock. The host clock re-sync
+// the old session left waiting out a slew must end with that session, not write into the new one: the relink's own
 // connect is the only time write.
-TEST_CASE("OnStep host clock - a relink the pre-lock link check missed ends the old session's re-sync",
+TEST_CASE("OnStep host clock - a loss while Connect waits for the lock ends the old session's re-sync",
           "[onstep][serial][clock]") {
     LossHookReset hook_reset;
     alpacacore::test::HostClockTrustGuard trusted(true);
@@ -1717,7 +1751,7 @@ TEST_CASE("OnStep host clock - a relink the pre-lock link check missed ends the 
     REQUIRE(alpacacore::vendor::onstep::clock_resync_running_for_testing(*driver));
     mount.set_reply(":GU#", "nNpHEo190#");  // the slew has ended by the relink's seed
 
-    // Connected=true finds the link alive before the lock and lost under it; the node is back by the reopen.
+    // Connected=true finds the link lost under the lock; the node is back by the reopen.
     std::atomic<bool> removed{false};
     std::atomic<bool> repointed{false};
     alpacacore::vendor::onstep::seams_for_testing(*driver).connect_before_state_lock.set([&] {
@@ -1886,6 +1920,56 @@ TEST_CASE("OnStep network - a refused connect fails at once, naming the host and
     CHECK(t.message.find("could not connect to 127.0.0.1:" + std::to_string(port)) != std::string::npos);
     CHECK(t.message.find("refused") != std::string::npos);
     CHECK_FALSE(driver->get_connected());
+}
+
+// The poll latches a loss while Connect waits for the lock (#3921). The poll body still owes its declaration to the
+// link, so the relink must end it first: left running, it declares the new session's link lost, or finds no link at
+// all.
+TEST_CASE("OnStep link loss - a loss while Connect waits for the lock ends the old session's poll first",
+          "[onstep][network][connected]") {
+    std::atomic<bool> poll_held{false};
+    std::atomic<bool> relinked{false};
+    std::atomic<bool> poll_released{false};
+    std::atomic<bool> outlived{false};  // the new session was up while the old poll still ran
+    std::atomic<bool> raced{false};
+    NetworkRig mount;
+    REQUIRE(mount.server.ok());
+    alpacacore::test::FakeTaskClock clock;
+    auto driver = alpacacore::vendor::onstep::create_onstep_telescope(0, network_info(mount.port(), 300), clock);
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    REQUIRE(clock.wait_for_waiters(1, std::chrono::seconds(5)));  // the poll is parked
+
+    auto& seams = alpacacore::vendor::onstep::seams_for_testing(*driver);
+    seams.poll_loss_before_declare.set([&] {
+        if (poll_held.exchange(true)) return;  // the relink's own declaration
+        // Until the relink cancels this poll, or the new session is up without having done so.
+        (void)alpacacore::test::wait_until(
+            [&] { return relinked.load() || !alpacacore::vendor::onstep::status_poll_running_for_testing(*driver); },
+            std::chrono::seconds(10));
+        outlived = relinked.load();
+        poll_released = true;
+    });
+    seams.connect_before_state_lock.set([&] {
+        if (raced.exchange(true)) return;
+        mount.mount->mute = true;
+        clock.advance(alpacacore::util::kLinkStalenessBound + std::chrono::seconds(1));
+        CHECK(alpacacore::test::wait_until([&] { return poll_held.load(); }, std::chrono::seconds(10)));
+        mount.mount->mute = false;
+        mount.mount->set_on_command([&](const std::string& c) {
+            if (c == ":GU#") relinked = true;  // the driver reads the status of the new session
+        });
+    });
+    CHECK_NOTHROW(driver->set_connected(true));
+    REQUIRE(poll_held.load());
+    REQUIRE(alpacacore::test::wait_until([&] { return poll_released.load(); }, std::chrono::seconds(10)));
+    seams.connect_before_state_lock.set(nullptr);
+    CHECK_FALSE(outlived.load());
+    CHECK(driver->get_connected());
+    CHECK(driver->get_link_fault().empty());
+    driver->set_connected(false);
+    seams.poll_loss_before_declare.set(nullptr);
+    mount.mount->set_on_command({});
 }
 
 // Decision 0009 rule 2a and #521/#1289 over TCP: the hangup is a loss stamped at once, a reconnect the controller
@@ -2323,6 +2407,25 @@ TEST_CASE("OnStep protocol wrapper - a set command the mount rejects throws", "[
             CHECK(std::string(e.what()) == text);
         }
     }
+    // :SG# goes first (the firmware reads :SL#/:SC# through the stored zone): refused, nothing else is sent.
+    fake.answer(":SG+0#", "0");
+    const std::size_t sent_before_zone = fake.received();
+    try {
+        wrapper.set_time(time);
+        FAIL("no throw");
+    } catch (const alpacacore::AlpacaException& e) {
+        CHECK(std::string(e.what()) == "Mount rejected UTC offset");
+    }
+    CHECK(fake.received() == sent_before_zone + 1);
+    fake.answer(":SG+0#", "1");
+    // :SG# accepted, :SL# refused.
+    fake.answer(":SL00:00:00#", "0");
+    try {
+        wrapper.set_time(time);
+        FAIL("no throw");
+    } catch (const alpacacore::AlpacaException& e) {
+        CHECK(std::string(e.what()) == "Mount rejected local time");
+    }
     // :SL# accepted, :SC# with no reply at all: the date is refused.
     fake.answer(":SL00:00:00#", "1");
     fake.answer(":SC11/29/26#", "");
@@ -2331,14 +2434,6 @@ TEST_CASE("OnStep protocol wrapper - a set command the mount rejects throws", "[
         FAIL("no throw");
     } catch (const alpacacore::AlpacaException& e) {
         CHECK(std::string(e.what()) == "Mount rejected local date");
-    }
-    // :SC# accepted (any reply), :SG# not.
-    fake.answer(":SC11/29/26#", "1");
-    try {
-        wrapper.set_time(time);
-        FAIL("no throw");
-    } catch (const alpacacore::AlpacaException& e) {
-        CHECK(std::string(e.what()) == "Mount rejected UTC offset");
     }
 }
 

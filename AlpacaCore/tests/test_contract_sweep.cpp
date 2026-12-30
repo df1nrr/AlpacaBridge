@@ -47,12 +47,14 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "camera_disconnected_reads.h"
 #include "camera_percent_cooler_checks.h"
 #include "catch2_compat.h"
 #include "connect_hold_gate.h"
@@ -251,6 +253,11 @@
 
 #include "fake_svbony_sv241.h"
 #endif
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+#include <alpacacore/vendor/svbony/svbony_sv242_focuser_driver.h>
+
+#include "fake_svbony_sv242.h"
+#endif
 #ifdef ALPACACORE_ENABLE_PLAYERONE
 #include <alpacacore/vendor/playerone/playerone_camera_driver.h>
 #include <alpacacore/vendor/playerone/playerone_filterwheel_driver.h>
@@ -298,6 +305,7 @@ std::vector<Probe> invalid_value_probes(AlpacaDriver& d, DeviceType type) {
             p.push_back({"get_can_move_axis(-1)", [&] { (void)t.get_can_move_axis(-1); }});
             p.push_back({"get_can_move_axis(3)", [&] { (void)t.get_can_move_axis(3); }});
             p.push_back({"set_slew_settle_time(-1)", [&] { t.set_slew_settle_time(-1); }});
+            p.push_back({"set_slew_settle_time(301)", [&] { t.set_slew_settle_time(301); }});
             // #2257: arguments invalid for every vendor; no probe depends on a vendor's own maximum.
             p.push_back({"pulse_guide(9, 100)", [&] { t.pulse_guide(9, 100); }});
             p.push_back({"pulse_guide(0, -1)", [&] { t.pulse_guide(0, -1); }});
@@ -511,6 +519,8 @@ enum class ProbeState { Disconnected, Connected, Parked, Exposing };
 //   so a fix that lands without deleting its lines fails the sweep.
 // - Permanent: a member the driver does not implement. It keeps today's answer (NotConnected while
 //   disconnected, NotImplemented once connected) and is never deleted.
+// - Upstream: a proxy passes the value on, and the device behind it owns the limit. The proxy itself must not answer
+//   InvalidValue, and the row is never deleted.
 // One block per driver, so parallel driver PRs each delete their own hunk.
 struct ProbeExemption {
     const char* id;
@@ -522,6 +532,7 @@ struct ProbeExemption {
 
 constexpr bool kKnown = false;
 constexpr bool kPermanent = true;
+constexpr bool kUpstream = false;  // judged as a known row
 constexpr ProbeState kOff = ProbeState::Disconnected;
 constexpr ProbeState kOn = ProbeState::Connected;
 constexpr ProbeState kParked = ProbeState::Parked;
@@ -552,6 +563,11 @@ const std::vector<ProbeExemption> kProbeExemptions = {
     // PrimaLuceLab ALTO: a cover motor with no calibrator, so CalibratorOn is not implemented and keeps its answer.
     {"primalucelab_covercalibrator", kOff, "calibrator_on(-1)", kPermanent, "no calibrator: CalibratorOn is not implemented"},
     {"primalucelab_covercalibrator", kOn, "calibrator_on(-1)", kPermanent, "no calibrator: CalibratorOn is not implemented"},
+
+    // remotealpaca: the upstream mount decides the longest SlewSettleTime (#3909).
+    {"remotealpaca_telescope", kOff, "set_slew_settle_time(301)", kUpstream, "the upstream mount owns the limit"},
+    {"remotealpaca_telescope", kOn, "set_slew_settle_time(301)", kUpstream, "the upstream mount owns the limit"},
+    {"remotealpaca_telescope", kParked, "set_slew_settle_time(301)", kUpstream, "the upstream mount owns the limit"},
 
     // Celestron NexStar: the guide rate needs the autoguider port, known only once connected.
     {"celestron_telescope", kOff, "set_guide_rate_right_ascension(-1)", kPermanent,
@@ -905,6 +921,12 @@ std::vector<Probe> not_connected_probes(AlpacaDriver& d, DeviceType type, const 
             p.push_back({"get_focal_length", [&] { (void)t.get_focal_length(); }});
             p.push_back({"get_slew_settle_time", [&] { (void)t.get_slew_settle_time(); }});
             p.push_back({"set_slew_settle_time(1)", [&] { t.set_slew_settle_time(1); }});
+            // #3921: the reads only. The site setters are config injection too (the catalogs set SiteElevation before
+            // a connect).
+            p.push_back({"get_site_latitude", [&] { (void)t.get_site_latitude(); }});
+            p.push_back({"get_site_longitude", [&] { (void)t.get_site_longitude(); }});
+            p.push_back({"get_site_elevation", [&] { (void)t.get_site_elevation(); }});
+            p.push_back({"get_sidereal_time", [&] { (void)t.get_sidereal_time(); }});
             break;
         }
         case DeviceType::Switch: {
@@ -1457,7 +1479,6 @@ struct Tier2Host {
     // handshake at once), so it states why and the source here; the case then asserts only that the first
     // sample after connect() is Connecting or Connected. Never left empty for such a row.
     const char* connecting_unobservable = nullptr;
-    int target_unset_error = err::ValueNotSet;
     // Telescope rows whose fake cannot reach a parked state (CanPark false, or a park the fake cannot answer)
     // say why and where here, and case_t2_async_initiators then skips the Park leg. Null on every row that parks.
     const char* park_unavailable = nullptr;
@@ -1663,18 +1684,28 @@ Hosted connected_host(const Tier2Host& h) {
     CHECK_FALSE(d.get_connected());
 }
 
-// Case 2, telescope rows only. New implementations follow Master Interfaces 1.0.27
-// (InvalidOperation); legacy drivers retain ValueNotSet until their separate migration.
+// Case 2, telescope rows only. An unset target is InvalidOperation (Master Interfaces 1.0.27, #3921), of
+// the asked-too-early kind, which the router logs at DEBUG. remotealpaca passes the upstream's error on without it.
 [[maybe_unused]] void case_t2_target_flags(const Tier2Host& h) {
     // Registered over telescope hosts only (kind TEL below); the guard case pins that.
     REQUIRE(h.type == DeviceType::Telescope);
     Hosted hosted = connected_host(h);
     auto& t = dynamic_cast<alpacacore::TelescopeDriver&>(*hosted.driver);
-    CHECK(error_code_of([&] { (void)t.get_target_right_ascension(); }) == h.target_unset_error);
-    CHECK(error_code_of([&] { (void)t.get_target_declination(); }) == h.target_unset_error);
+    const auto check_unset = [&](const std::function<void()>& call) {
+        try {
+            call();
+            FAIL_CHECK("an unset target was answered");
+        } catch (const alpacacore::AlpacaException& e) {
+            CHECK(e.error_code() == err::InvalidOperation);
+            CHECK(e.is_asked_too_early() == (std::string_view(h.vendor) != "remotealpaca"));
+        }
+    };
+    check_unset([&] { (void)t.get_target_right_ascension(); });
+    check_unset([&] { (void)t.get_target_declination(); });
+    check_unset([&] { t.sync_to_target(); });
     t.set_target_right_ascension(5.5);
     CHECK(t.get_target_right_ascension() == 5.5);
-    CHECK(error_code_of([&] { (void)t.get_target_declination(); }) == h.target_unset_error);
+    check_unset([&] { (void)t.get_target_declination(); });
     t.set_target_declination(20.25);
     CHECK(t.get_target_right_ascension() == 5.5);
     CHECK(t.get_target_declination() == 20.25);
@@ -2057,6 +2088,46 @@ const std::map<std::string, StateType>* ascom_device_state_types(DeviceType type
     const std::string name = hosted.driver->get_name();
     CAPTURE(sensor, name);
     CHECK((sensor.empty() || name.find(sensor) == std::string::npos));
+}
+
+// #4019, camera rows only: the sensor, frame and readout mode reads are NotConnected before a Connect, while one runs
+// and after a Disconnect, and answer while connected. ReadoutMode, BinX and BinY are also NotConnected to write, with a
+// value every camera takes, so a camera with one mode or one bin does not report success for a write it dropped.
+[[maybe_unused]] void case_t2_static_reads_need_a_connection(const Tier2Host& h) {
+    alpacacore::test::CaseWatchdog watchdog(std::chrono::seconds(120));
+    REQUIRE(h.type == DeviceType::Camera);
+    INFO(h.id << " over " << h.fake_header);
+    alpacacore::test::ConnectHoldGate gate;
+    Hosted hosted = h.connectable(h.can_hold_connect);
+    REQUIRE(hosted.driver != nullptr);
+    auto& c = dynamic_cast<alpacacore::CameraDriver&>(*hosted.driver);
+    const auto check_refused = [&c](const char* when) {
+        INFO(when);
+        alpacacore::test::check_camera_static_reads_not_connected(c);
+        CHECK(error_code_of([&c] { c.set_readout_mode(0); }) == err::NotConnected);
+        CHECK(error_code_of([&c] { c.set_bin_x(1); }) == err::NotConnected);
+        CHECK(error_code_of([&c] { c.set_bin_y(1); }) == err::NotConnected);
+    };
+    check_refused("before the first Connect");
+    c.connect();
+    if (h.can_hold_connect) {
+        REQUIRE(gate.wait_entered(kGateEntryBound));
+        const auto t0 = Clock::now();
+        check_refused("during a Connect");
+        // A read that waits for the connect waits for the gate's ConnectHoldGate::kCap.
+        CHECK(Clock::now() - t0 < alpacacore::test::ConnectHoldGate::kCap / 2);
+        CHECK(c.get_connecting());
+    }
+    gate.release();
+    REQUIRE(alpacacore::test::wait_until([&] { return !c.get_connecting(); }));
+    REQUIRE(c.get_connected());
+    for (const auto& r : alpacacore::test::camera_static_reads(c)) {
+        INFO(r.name << " while connected");
+        CHECK(error_code_of(r.read) == 0);
+    }
+    c.set_connected(false);
+    REQUIRE_FALSE(c.get_connected());
+    check_refused("after a Disconnect");
 }
 
 // #3922, camera rows only: IsPulseGuiding follows CanPulseGuide (ICameraV4). Where it is false the read is
@@ -2534,8 +2605,7 @@ Tier2Host tier2_host_celestron_cgx_telescope() {
             return {fake, make(0)};
         },
         "",
-        "Firmware replies are immediate; Connecting may complete before its first poll (fake protocol timing)",
-        err::InvalidOperation};
+        "Firmware replies are immediate; Connecting may complete before its first poll (fake protocol timing)"};
     // #2584: the parked case runs on a FakeTaskClock, so a clock wait added to the Park body cannot fall back to
     // real time.
     host.connectable_on_clock = [fake, make_on](alpacacore::util::TaskClock& clock) -> Hosted {
@@ -2578,8 +2648,7 @@ Tier2Host tier2_host_celestron_cgx_tcp_telescope() {
                    },
                    "",
                    "The adapter answers at once; the connect's 200 ms backlog drain may end before the first poll "
-                   "(fake_celestron_aux_tcp_adapter.h)",
-                   err::InvalidOperation};
+                   "(fake_celestron_aux_tcp_adapter.h)"};
     // #2584: as the USB row, the parked case runs on a FakeTaskClock.
     host.connectable_on_clock = [adapter, make_on](alpacacore::util::TaskClock& clock) -> Hosted {
         return {adapter, make_on(*adapter, 0, clock)};
@@ -2744,8 +2813,10 @@ struct OnStepFocuserFake {
 
 alpacacore::test::FakeMountServer::Responder onstep_focuser_responder(const OnStepFocuserFake& fake, bool hold) {
     auto first = std::make_shared<std::atomic<bool>>(hold);
-    return [first, silent = fake.silent, garbled = fake.garbled, moving = fake.moving,
-            endless = fake.endless](const std::string& c) {
+    // Framed: the blind stop and the status read after it can arrive in one chunk on a busy host.
+    return alpacacore::test::FakeMountServer::hash_terminated([first, silent = fake.silent, garbled = fake.garbled,
+                                                               moving = fake.moving,
+                                                               endless = fake.endless](const std::string& c) {
         if (silent->load()) return std::string();
         if (garbled->load()) return std::string(kOnStepGarbledReply);
         if (first->exchange(false)) alpacacore::test::connect_hold(kHold);
@@ -2772,7 +2843,7 @@ alpacacore::test::FakeMountServer::Responder onstep_focuser_responder(const OnSt
         }
         if (c.rfind(":GE", 0) == 0) return std::string("00#");
         return std::string("0");
-    };
+    });
 }
 
 std::unique_ptr<AlpacaDriver> onstep_focuser_over(int port, bool hold, alpacacore::util::TaskClock& clock) {
@@ -2833,8 +2904,10 @@ struct OnStepRotatorFake {
 
 alpacacore::test::FakeMountServer::Responder onstep_rotator_responder(const OnStepRotatorFake& fake, bool hold) {
     auto first = std::make_shared<std::atomic<bool>>(hold);
-    return [first, silent = fake.silent, garbled = fake.garbled, moving = fake.moving,
-            endless = fake.endless](const std::string& c) {
+    // Framed: the blind stop and the status read after it can arrive in one chunk on a busy host.
+    return alpacacore::test::FakeMountServer::hash_terminated([first, silent = fake.silent, garbled = fake.garbled,
+                                                               moving = fake.moving,
+                                                               endless = fake.endless](const std::string& c) {
         if (silent->load()) return std::string();
         if (garbled->load()) return std::string(kOnStepGarbledReply);
         if (first->exchange(false)) alpacacore::test::connect_hold(kHold);
@@ -2860,7 +2933,7 @@ alpacacore::test::FakeMountServer::Responder onstep_rotator_responder(const OnSt
         }
         if (c.rfind(":GE", 0) == 0) return std::string("00#");
         return std::string("0");
-    };
+    });
 }
 
 std::unique_ptr<AlpacaDriver> onstep_rotator_over(int port, bool hold, alpacacore::util::TaskClock& clock) {
@@ -3175,7 +3248,6 @@ Tier2Host tier2_host_rainbowastro_telescope() {
                 true,
                 {},
                 ""};
-    h.target_unset_error = err::InvalidOperation;  // a new driver follows Master Interfaces 1.0.27 (ascom-contract)
     h.connectable = [](bool hold) {
         return rainbowastro_telescope_hosted(hold, alpacacore::util::default_task_clock(),
                                              alpacacore::test::FakeRainbowAstroMount::conformu_motion_config());
@@ -3768,7 +3840,6 @@ Tier2Host tier2_host_remotealpaca_telescope() {
                 true,
                 {},
                 ""};
-    h.target_unset_error = err::InvalidOperation;
     auto make = [](bool hold, bool refuse) {
         auto upstream = std::make_shared<RemoteUpstreamFake>(alpacacore::test::AlpacaUpstreamScript::Kind::Telescope);
         if (hold) upstream->http.set_delay(std::chrono::milliseconds(10));
@@ -4674,6 +4745,34 @@ Tier2Host tier2_host_svbony_switch() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+Tier2Host tier2_host_svbony_focuser() {
+    Tier2Host h{"svbony_focuser",
+                "svbony",
+                "focuser",
+                "fake_svbony_sv242.h",
+                DeviceType::Focuser,
+                "svbony_focuser",
+                {},
+                true,
+                {},
+                ""};
+    h.connectable = [](bool hold) {
+        auto fake = std::make_shared<alpacacore::test::FakeSvbonySv242>();
+        if (hold) fake->hold_next_reply(kHold);
+        return host_over(fake, [](const alpacacore::test::FakeSvbonySv242& f) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::svbony::create_svbony_sv242_focuser(0, f.slave_path());
+        });
+    };
+    h.failing = []() {
+        Hosted hosted;
+        hosted.driver = alpacacore::vendor::svbony::create_svbony_sv242_focuser(0, kAbsentPort);
+        return hosted;
+    };
+    return h;
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_GPHOTO
 struct GPhotoSdkHold {
     alpacacore::test::FakeGPhotoSDK fake;
@@ -5028,6 +5127,11 @@ Tier2Host tier2_host_jackery_switch() { return tier2_host_jackery("jackery_switc
 #else
 #define CS2_SVBONY_POWER(X)
 #endif
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+#define CS2_SVBONY_FOCUSER(X) X(svbony_focuser, NPR)
+#else
+#define CS2_SVBONY_FOCUSER(X)
+#endif
 #ifdef ALPACACORE_ENABLE_PLAYERONE
 #define CS2_PLAYERONE(X) X(playerone_camera, CAM) X(playerone_filterwheel, PRB) X(playerone_switch, PRB) X(ioptron_camera, CAM)
 #else
@@ -5070,6 +5174,7 @@ Tier2Host tier2_host_jackery_switch() { return tier2_host_jackery("jackery_switc
     CS2_ALTAIR(X) \
     CS2_SVBONY(X) \
     CS2_SVBONY_POWER(X) \
+    CS2_SVBONY_FOCUSER(X) \
     CS2_PLAYERONE(X) \
     CS2_GPHOTO(X) \
     CS2_WANDERERASTRO(X) \
@@ -5734,6 +5839,8 @@ Tier3Recipe tier3_recipe_bisque_telescope() {
     };
     return t3_on_clock({[mount](Hosted& hosted) {
                             mount(hosted).slew_polls_needed = 1000000;
+                            // TheSkyX is not asked for the site, and SiderealTime needs it.
+                            dynamic_cast<alpacacore::TelescopeDriver&>(*hosted.driver).set_site_longitude(0.0);
                             t3_start_slew_at_hour_angle(hosted, 1.0, 30.0);
                         },
                         [mount](Hosted& hosted) { mount(hosted).mute = true; },
@@ -6315,6 +6422,28 @@ Tier3Recipe tier3_recipe_qhy_focuser() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+// One step per poll, so the move never ends; then the focuser goes silent. Falsified by: IsMoving answering false when
+// the poll gets no reply.
+Tier3Recipe tier3_recipe_svbony_focuser() {
+    using Fake = alpacacore::test::FakeSvbonySv242;
+    auto clock = std::make_shared<alpacacore::test::FakeTaskClock>();
+    return t3_on_clock(
+        {[](Hosted& hosted) {
+             t3_fake<Fake>(hosted).set_steps_per_poll(1);
+             t3_start_focuser_move(hosted, 500);
+         },
+         [](Hosted& hosted) { t3_fake<Fake>(hosted).set_muted(true); },
+         [](Hosted& hosted) { t3_fake<Fake>(hosted).set_muted(false); }, "FakeSvbonySv242::set_muted(true) mid-move",
+         [clock](bool) {
+             return host_over(std::make_shared<Fake>(), [&](const Fake& f) -> std::unique_ptr<AlpacaDriver> {
+                 return alpacacore::vendor::svbony::create_svbony_sv242_focuser(0, f.slave_path(), *clock);
+             });
+         }},
+        DeviceType::Focuser, clock);
+}
+#endif
+
 #if defined(ALPACACORE_ENABLE_TOUPTEK) || defined(ALPACACORE_ENABLE_ALTAIR)
 // The frame wait is armed to block (hold_next_wait_image, which the stream restart inside StartExposure does not
 // spend); `fail` releases it with no frame delivered, so the camera reports no frame. The failed exposure keeps its
@@ -6530,6 +6659,11 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
 #else
 #define CT3_SVBONY(X)
 #endif
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+#define CT3_SVBONY_FOCUSER(X) X(svbony_focuser, OK)
+#else
+#define CT3_SVBONY_FOCUSER(X)
+#endif
 #ifdef ALPACACORE_ENABLE_PLAYERONE
 #define CT3_PLAYERONE(X) X(playerone_camera, OK) X(playerone_filterwheel, OK) X(ioptron_camera, OK)
 #else
@@ -6562,6 +6696,7 @@ Tier3Recipe tier3_recipe_gphoto_camera() {
     CT3_TOUPTEK(X) \
     CT3_ALTAIR(X) \
     CT3_SVBONY(X) \
+    CT3_SVBONY_FOCUSER(X) \
     CT3_PLAYERONE(X) \
     CT3_GPHOTO(X) \
     CT3_RAINBOWASTRO(X)
@@ -6802,6 +6937,13 @@ TEST_CASE("Contract sweep - filter wheels - names and offsets while disconnected
 #define CS2_SENSORNAME_TEL(id)
 #define CS2_SENSORNAME_PRB(id)
 #define CS2_SENSORNAME_NPR(id)
+// The sensor and frame reads while disconnected (#4019): cameras only.
+#define CS2_STATICREADS(id, kind) CS2_STATICREADS_##kind(id)
+#define CS2_STATICREADS_CAM(id) \
+    CS2_CASE(id, "sensor and frame reads need a connection", case_t2_static_reads_need_a_connection)
+#define CS2_STATICREADS_TEL(id)
+#define CS2_STATICREADS_PRB(id)
+#define CS2_STATICREADS_NPR(id)
 #define CS2_PULSEGUIDING(id, kind) CS2_PULSEGUIDING_##kind(id)
 #define CS2_PULSEGUIDING_CAM(id) \
     CS2_CASE(id, "IsPulseGuiding follows CanPulseGuide", case_t2_is_pulse_guiding_follows_can)
@@ -6819,6 +6961,7 @@ CONTRACT_SWEEP_TIER2_HOSTS(CS2_EXPOSING)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_LASTEXP)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_KEEPIMAGE)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_SENSORNAME)
+CONTRACT_SWEEP_TIER2_HOSTS(CS2_STATICREADS)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_PULSEGUIDING)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_HOOKS)
 CONTRACT_SWEEP_TIER2_HOSTS(CS2_DISCONNECT)
@@ -7018,12 +7161,16 @@ void check_tier3_hosts_have_a_recipe() {
     }
 }
 
+// The same for the lost link cases (issue #4020), at the end of this file with their lists.
+void check_link_loss_hosts();
+
 // Non-vacuity guard for tier 2. The roster stays a literal three-field array (docs-drift check 13 parses
 // it), so the connect recipes live in CONTRACT_SWEEP_TIER2_HOSTS; this pins the two to each other in both
 // directions. A roster row without a host would be a fake no case ever connects to, and a host without a
 // row would be a fake that check 13 never sees.
 TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contract][tier2][contract-sweep-guard]") {
     check_tier3_hosts_have_a_recipe();
+    check_link_loss_hosts();
     using alpacacore::test::contract::kFakeConnectableRoster;
     std::vector<Tier2Host> hosts;
     std::vector<std::string> kinds;
@@ -7098,7 +7245,8 @@ TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contra
 #ifdef ALPACACORE_ENABLE_ALTAIR
     CS2_ENABLED("altair")
 #endif
-#if defined(ALPACACORE_ENABLE_SVBONY) || defined(ALPACACORE_ENABLE_SVBONY_POWER)
+#if defined(ALPACACORE_ENABLE_SVBONY) || defined(ALPACACORE_ENABLE_SVBONY_POWER) || \
+    defined(ALPACACORE_ENABLE_SVBONY_FOCUSER)
     CS2_ENABLED("svbony")
 #endif
 #ifdef ALPACACORE_ENABLE_PLAYERONE
@@ -7117,12 +7265,16 @@ TEST_CASE("Contract sweep tier 2 - hosts match kFakeConnectableRoster", "[contra
     // The iCAM is catalogued as iOptron but compiled by the Player One option in either partial build.
     const auto compiled_id = [&](const std::string& id) {
         if (id == "ioptron_camera") return enabled.contains("playerone");
-            // The SVBONY cameras and the SV241 power box are built by two options under one catalog vendor.
+            // The SVBONY cameras and the SV241 power box and the SV242 focuser are built by three options under one
+            // catalog vendor.
 #ifndef ALPACACORE_ENABLE_SVBONY
         if (id == "svbony_camera") return false;
 #endif
 #ifndef ALPACACORE_ENABLE_SVBONY_POWER
         if (id == "svbony_switch") return false;
+#endif
+#ifndef ALPACACORE_ENABLE_SVBONY_FOCUSER
+        if (id == "svbony_focuser") return false;
 #endif
         return std::any_of(enabled.begin(), enabled.end(),
                            [&](const std::string& vendor) { return id.starts_with(vendor + "_"); });
@@ -7399,6 +7551,9 @@ TEST_CASE("Contract sweep - registry is not vacuous", "[contract][contract-sweep
 #endif
 #ifdef ALPACACORE_ENABLE_SVBONY_POWER
     CS_EXPECT_VENDOR("SVBONY_POWER", "svbony");
+#endif
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+    CS_EXPECT_VENDOR("SVBONY_FOCUSER", "svbony");
 #endif
 #ifdef ALPACACORE_ENABLE_CELESTRON
     CS_EXPECT_VENDOR("CELESTRON", "celestron");
@@ -8030,6 +8185,20 @@ std::unique_ptr<SnapshotRig> snapshot_rig_qhy_focuser() {
 }
 #endif
 
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+std::unique_ptr<SnapshotRig> snapshot_rig_svbony_focuser() {
+    auto rig_owner = std::make_unique<SnapshotRig>();
+    SnapshotRig& rig = *rig_owner;
+    auto fake = std::make_shared<alpacacore::test::FakeSvbonySv242>();
+    rig.fake = fake;
+    rig.driver = alpacacore::vendor::svbony::create_svbony_sv242_focuser(0, fake->slave_path(), *rig.clock);
+    rig.driver->set_connected(true);
+    rig.await_poll();
+    rig.hold_frame = [fake] { fake->set_muted(true); };
+    return rig_owner;
+}
+#endif
+
 #ifdef ALPACACORE_ENABLE_DEEPSKYDAD
 // Recipe of test_deepskydad_covercalibrator.cpp: a muted panel holds the frame (each poll waits out its reply timeout).
 std::unique_ptr<SnapshotRig> snapshot_rig_deepskydad_covercalibrator() {
@@ -8514,6 +8683,11 @@ std::unique_ptr<SnapshotRig> snapshot_rig_jackery_switch() {
 #else
 #define CS3_QHY(X)
 #endif
+#ifdef ALPACACORE_ENABLE_SVBONY_FOCUSER
+#define CS3_SVBONY_FOCUSER(X) X(svbony_focuser, snapshot_focuser_getters())
+#else
+#define CS3_SVBONY_FOCUSER(X)
+#endif
 #ifdef ALPACACORE_ENABLE_ASTROASIS
 #define CS3_ASTROASIS(X) X(astroasis_focuser, snapshot_focuser_getters())
 #else
@@ -8545,7 +8719,7 @@ std::unique_ptr<SnapshotRig> snapshot_rig_jackery_switch() {
 #define CS3_RAINBOWASTRO(X)
 #endif
 #define CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(X) \
-    CS3_ZWO(X) CS3_SKYWATCHER(X) CS3_CELESTRON(X) CS3_BISQUE(X) CS3_SYNSCAN(X) CS3_IOPTRON(X) CS3_ONSTEP(X) CS3_GEMINI(X) CS3_QHY(X) \
+    CS3_ZWO(X) CS3_SKYWATCHER(X) CS3_CELESTRON(X) CS3_BISQUE(X) CS3_SYNSCAN(X) CS3_IOPTRON(X) CS3_ONSTEP(X) CS3_GEMINI(X) CS3_QHY(X) CS3_SVBONY_FOCUSER(X) \
         CS3_ASTROASIS(X) CS3_REMOTEALPACA(X) CS3_DEEPSKYDAD(X) CS3_PRIMALUCELAB(X) CS3_JACKERY(X) CS3_RAINBOWASTRO(X)
 // clang-format on
 
@@ -8585,9 +8759,7 @@ std::vector<double> snapshot_baseline(SnapshotRig& rig, const std::vector<Snapsh
     CHECK(snapshot_has_time_stamp(*rig.driver));
 }
 
-[[maybe_unused]] void snapshot_past_bound_stops_serving(SnapshotRig& rig, const std::vector<SnapshotGetter>& getters) {
-    REQUIRE(rig.driver != nullptr);
-    const auto baseline = snapshot_baseline(rig, getters);
+[[maybe_unused]] void snapshot_lose_link(SnapshotRig& rig) {
     if (rig.lose_link) {
         rig.lose_link();
     } else {
@@ -8596,6 +8768,12 @@ std::vector<double> snapshot_baseline(SnapshotRig& rig, const std::vector<Snapsh
     for (int i = 0; i < kSnapshotLatchPolls; ++i) rig.pass(snap_chrono::seconds(1));
     rig.pass(kSnapshotLostStep);
     if (rig.tick) rig.tick();
+}
+
+[[maybe_unused]] void snapshot_past_bound_stops_serving(SnapshotRig& rig, const std::vector<SnapshotGetter>& getters) {
+    REQUIRE(rig.driver != nullptr);
+    const auto baseline = snapshot_baseline(rig, getters);
+    snapshot_lose_link(rig);
     CHECK_FALSE(rig.driver->get_connected());
     CHECK(rig.driver->get_device_state().empty());
     for (std::size_t i = 0; i < getters.size(); ++i) {
@@ -8635,3 +8813,582 @@ std::vector<double> snapshot_baseline(SnapshotRig& rig, const std::vector<Snapsh
     }
 CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(CS3_CASE)
 #undef CS3_CASE
+
+// ---------------------------------------------------------------------------
+// Lost link (issue #4020): a client's Connect relinks a lost device, and a Disconnect recorded before that Connect ran
+// is newer. The Disconnect wins and does what a Disconnect of a lost link does: LinkFault, the loss reason, is empty
+// after it (decision 0009 rule 5). Every tier-2 host is in one of three lists: the snapshot adopters lose the link
+// through their rig, CONTRACT_SWEEP_LINK_LOSS_HOSTS names the recipe of each other host, and
+// CONTRACT_SWEEP_NO_LINK_HOSTS the hosts with no link to lose. check_link_loss_hosts() pins the lists to the
+// tier-2 hosts.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// The loss of a driver whose poll is held: a getter finds the frame past the loss bound and latches the loss, so
+// Connected reads false before the poll's on_lost() has run.
+[[maybe_unused]] void getter_finds_the_loss(SnapshotRig& rig, const std::vector<SnapshotGetter>& getters) {
+    rig.hold_frame();
+    rig.pass(kSnapshotLostStep);
+    for (const auto& g : getters) {
+        try {
+            (void)g.read(*rig.driver);
+        } catch (const AlpacaException&) {
+        }
+    }
+    REQUIRE_FALSE(rig.driver->get_connected());
+}
+
+[[maybe_unused]] void overtaking_disconnect_wins(AlpacaDriver& driver, const std::function<void()>& step) {
+    alpacacore::test::disconnect_overtakes_connect(driver, step);
+    CHECK(driver.get_link_fault().empty());
+    CHECK(driver.get_last_connect_error().empty());  // the Connect stood down; it did not try the lost device first
+}
+
+[[maybe_unused]] void disconnect_wins_over_a_lost_link(AlpacaDriver& driver, const std::function<void()>& step) {
+    REQUIRE(alpacacore::test::wait_until([&] {
+        step();
+        return !driver.get_connected();
+    }));
+    INFO("the loss: " << driver.get_link_fault());
+    REQUIRE_FALSE(driver.get_link_fault().empty());
+    overtaking_disconnect_wins(driver, step);
+}
+
+struct LinkLoss {
+    std::function<Hosted()> host;  // a connectable driver over its fake
+    std::function<void(Hosted&)> lose;
+    // One step to the driver's sight of the loss: a call to the device, or the driver's clock moved.
+    std::function<void(Hosted&)> step = [](Hosted&) {};
+};
+
+[[maybe_unused]] void case_link_loss(LinkLoss loss) {
+    Hosted hosted = loss.host();
+    hosted.driver->set_connected(true);
+    REQUIRE(hosted.driver->get_connected());
+    loss.lose(hosted);
+    disconnect_wins_over_a_lost_link(*hosted.driver, [&] { loss.step(hosted); });
+}
+
+// One call to the device; what it throws is the loss.
+[[maybe_unused]] void try_call(void (*call)(AlpacaDriver&), AlpacaDriver& driver) {
+    try {
+        call(driver);
+    } catch (const AlpacaException&) {
+    }
+}
+
+// The tier-2 host `h`, its link lost by `lose` on the fake. `call` is for a driver that finds the loss in a call.
+template <class Fake>
+LinkLoss link_loss(const Tier2Host& h, void (*lose)(Fake&), void (*call)(AlpacaDriver&) = nullptr) {
+    LinkLoss loss;
+    loss.host = [connectable = h.connectable] { return connectable(false); };
+    loss.lose = [lose](Hosted& hosted) { lose(*static_cast<Fake*>(hosted.fake.get())); };
+    if (call != nullptr) {
+        loss.step = [call](Hosted& hosted) { try_call(call, *hosted.driver); };
+    }
+    return loss;
+}
+
+// A host built on its own task clock, for a driver whose loss needs that clock to move: `step` moves it, then calls the
+// device.
+template <class Fake>
+struct OnClock {
+    FakeTaskClock clock;
+    Fake fake;
+};
+template <class Fake>
+LinkLoss link_loss_on_clock(std::unique_ptr<AlpacaDriver> (*make)(OnClock<Fake>&), void (*lose)(Fake&),
+                            std::chrono::seconds step, void (*call)(AlpacaDriver&) = nullptr) {
+    LinkLoss loss;
+    loss.host = [make] { return host_over(std::make_shared<OnClock<Fake>>(), make); };
+    loss.lose = [lose](Hosted& hosted) { lose(static_cast<OnClock<Fake>*>(hosted.fake.get())->fake); };
+    loss.step = [step, call](Hosted& hosted) {
+        static_cast<OnClock<Fake>*>(hosted.fake.get())->clock.advance(step);
+        if (call != nullptr) try_call(call, *hosted.driver);
+    };
+    return loss;
+}
+
+[[maybe_unused]] void read_focuser(AlpacaDriver& d) { (void)static_cast<alpacacore::FocuserDriver&>(d).get_position(); }
+[[maybe_unused]] void read_rotator(AlpacaDriver& d) {
+    (void)static_cast<alpacacore::RotatorDriver&>(d).get_mechanical_position();
+}
+[[maybe_unused]] void read_filterwheel(AlpacaDriver& d) {
+    (void)static_cast<alpacacore::FilterWheelDriver&>(d).get_position();
+}
+[[maybe_unused]] void read_switch(AlpacaDriver& d) {
+    (void)static_cast<alpacacore::SwitchDriver&>(d).get_switch_value(0);
+}
+[[maybe_unused]] void read_cover(AlpacaDriver& d) {
+    (void)static_cast<alpacacore::CoverCalibratorDriver&>(d).get_calibrator_state();
+}
+[[maybe_unused]] void read_camera(AlpacaDriver& d) { (void)static_cast<alpacacore::CameraDriver&>(d).get_gain(); }
+
+#ifdef ALPACACORE_ENABLE_ZWO
+LinkLoss link_loss_zwo_camera() {
+    return link_loss<alpacacore::test::FakeZWOSDK>(
+        tier2_host_zwo_camera(), [](auto& sdk) { sdk.removed = true; }, read_camera);
+}
+LinkLoss link_loss_zwo_filterwheel() {
+    return link_loss<alpacacore::test::FakeZWOEFWSDK>(
+        tier2_host_zwo_filterwheel(), [](auto& sdk) { sdk.remove(); }, read_filterwheel);
+}
+LinkLoss link_loss_zwo_focuser() {
+    return link_loss<alpacacore::test::FakeZWOEAFSDK>(
+        tier2_host_zwo_focuser(), [](auto& sdk) { sdk.remove(); }, read_focuser);
+}
+LinkLoss link_loss_zwo_rotator() {
+    return link_loss<alpacacore::test::FakeZWOCAASDK>(
+        tier2_host_zwo_rotator(), [](auto& sdk) { sdk.remove(); }, read_rotator);
+}
+LinkLoss link_loss_zwo_switch() {
+    return link_loss<ZwoDewHold>(tier2_host_zwo_switch(), [](auto& dew) { dew.fake.removed = true; }, read_switch);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_CELESTRON
+LinkLoss link_loss_celestron_cgx_tcp_telescope() {
+    using Adapter = alpacacore::test::FakeCelestronAuxTcpAdapter;
+    // A position read of the RA motor (0x10, command 0x01) meets a closed connection. The second one from now: the
+    // poll can send one between the count and the script.
+    return link_loss<Adapter>(tier2_host_celestron_cgx_tcp_telescope(), [](Adapter& adapter) {
+        adapter.script(0x10, 0x01, adapter.count(0x10, 0x01) + 2, Adapter::Fault::Close);
+    });
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_SKYWATCHER
+LinkLoss link_loss_skywatcher_telescope_serial() {
+    return link_loss<alpacacore::test::FakeSkyWatcherSerialBoard>(tier2_host_skywatcher_telescope_serial(),
+                                                                  [](auto& board) { board.sever_link(); });
+}
+
+// The SynLink's link is its SARADC's sysfs file.
+LinkLoss link_loss_skywatcher_switch() {
+    return link_loss_on_clock<alpacacore::test::FakeSynlinkSysfs>(
+        [](auto& s) -> std::unique_ptr<AlpacaDriver> {
+            return sw::create_synlink_switch(0, sw::SynlinkSwitchConfig{}, s.fake, s.clock);
+        },
+        [](auto& sysfs) { sysfs.erase("/sys/bus/iio/devices/iio:device0/in_voltage1_raw"); }, std::chrono::seconds(5));
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_IOPTRON
+LinkLoss link_loss_ioptron_focuser() {
+    return link_loss<alpacacore::test::FakeIoptronIeaf>(
+        tier2_host_ioptron_focuser(), [](auto& ieaf) { ieaf.unplug(); }, read_focuser);
+}
+LinkLoss link_loss_ioptron_filterwheel() {
+    return link_loss<alpacacore::test::FakeIoptronIeaf>(
+        tier2_host_ioptron_filterwheel(), [](auto& iefw) { iefw.unplug(); }, read_filterwheel);
+}
+LinkLoss link_loss_ifr_focuser() {
+    return link_loss<alpacacore::test::FakeIoptronIfr>(
+        tier2_host_ifr_focuser(), [](auto& ifr) { ifr.unplug(); }, read_focuser);
+}
+LinkLoss link_loss_ifr_rotator() {
+    return link_loss<alpacacore::test::FakeIoptronIfr>(
+        tier2_host_ifr_rotator(), [](auto& ifr) { ifr.unplug(); }, read_rotator);
+}
+LinkLoss link_loss_iguider_camera() {
+    return link_loss<IGuiderV4L2Hold>(tier2_host_iguider_camera(), [](auto& v4l2) { v4l2.fake.unplugged = true; });
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+LinkLoss link_loss_primalucelab_focuser() {
+    return link_loss<alpacacore::test::FakePrimaLuceLab>(
+        tier2_host_primalucelab_focuser(), [](auto& unit) { unit.unplug(); }, read_focuser);
+}
+LinkLoss link_loss_primalucelab_rotator() {
+    return link_loss<alpacacore::test::FakePrimaLuceLab>(
+        tier2_host_primalucelab_rotator(), [](auto& unit) { unit.unplug(); }, read_rotator);
+}
+LinkLoss link_loss_primalucelab_observingconditions() {
+    return link_loss<alpacacore::test::FakePrimaLuceLabEcco>(tier2_host_primalucelab_observingconditions(),
+                                                             [](auto& ecco) { ecco.sever_link(); });
+}
+#endif
+
+#if defined(ALPACACORE_ENABLE_WEEWX) || defined(ALPACACORE_ENABLE_OPENWEATHER) || defined(ALPACACORE_ENABLE_ALLSKY)
+// A weather source polled over HTTP loses its link when its fault stands past the staleness bound.
+struct HttpOnClock {
+    FakeTaskClock clock;
+    std::shared_ptr<alpacacore::test::FakeHttpClient> http;
+};
+template <class Fake>
+void step_http_poll(Hosted& hosted) {
+    auto& clock = static_cast<Fake*>(hosted.fake.get())->clock;
+    clock.advance(std::chrono::seconds(60));
+    (void)clock.wait_for_woken_settled(std::chrono::seconds(5));
+}
+template <class Fake>
+void refuse_http(Hosted& hosted) {
+    static_cast<Fake*>(hosted.fake.get())->http->refuse_next(1000000);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_WEEWX
+LinkLoss link_loss_weewx_observingconditions() {
+    LinkLoss loss;
+    loss.host = [] {
+        auto fake = std::make_shared<HttpOnClock>();
+        fake->http = std::make_shared<alpacacore::test::FakeHttpClient>([] {
+            return R"({"lcd_datasheet":{"current":{"outTemp":{"value":50.0,"units":"\u00b0F"},"dateTime":{"value":)" +
+                   std::to_string(static_cast<long long>(std::time(nullptr))) + "}}}}";
+        });
+        return host_over(fake, [](HttpOnClock& f) -> std::unique_ptr<AlpacaDriver> {
+            alpacacore::vendor::weewx::WeeWxHttpConfig config;
+            config.url = "http://127.0.0.1:11111/weewx.json";
+            return alpacacore::vendor::weewx::create_weewx_observingconditions(0, config, f.http->client(), f.clock);
+        });
+    };
+    loss.lose = refuse_http<HttpOnClock>;
+    loss.step = step_http_poll<HttpOnClock>;
+    return loss;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_OPENWEATHER
+LinkLoss link_loss_openweather_observingconditions() {
+    LinkLoss loss;
+    loss.host = [] {
+        auto fake = std::make_shared<HttpOnClock>();
+        fake->http = std::make_shared<alpacacore::test::FakeHttpClient>([] {
+            return R"({"main":{"temp":10.0,"humidity":50,"grnd_level":962},"dt":)" +
+                   std::to_string(static_cast<long long>(std::time(nullptr))) + "}";
+        });
+        return host_over(fake, [](HttpOnClock& f) -> std::unique_ptr<AlpacaDriver> {
+            alpacacore::vendor::openweather::OpenWeatherConfig config;
+            config.api_key = "0123456789abcdef0123456789abcdef";
+            return alpacacore::vendor::openweather::create_openweather_observingconditions(0, config, f.http->client(),
+                                                                                           f.clock);
+        });
+    };
+    loss.lose = refuse_http<HttpOnClock>;
+    loss.step = step_http_poll<HttpOnClock>;
+    return loss;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_ALLSKY
+LinkLoss link_loss_allsky_observingconditions() {
+    LinkLoss loss;
+    loss.host = [connectable = tier2_host_allsky_observingconditions().connectable] { return connectable(false); };
+    loss.lose = refuse_http<AllskyTier2Fake>;
+    loss.step = step_http_poll<AllskyTier2Fake>;
+    return loss;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_GEMINI
+LinkLoss link_loss_gemini_covercalibrator() {
+    return link_loss<alpacacore::test::FakeGeminiFlatPanel>(
+        tier2_host_gemini_covercalibrator(), [](auto& panel) { panel.unplug(); }, read_cover);
+}
+LinkLoss link_loss_gemini_covercalibrator_v2() {
+    return link_loss<alpacacore::test::FakeGeminiFlatPanelRev2>(
+        tier2_host_gemini_covercalibrator_v2(), [](auto& panel) { panel.unplug(); }, read_cover);
+}
+LinkLoss link_loss_gemini_covercalibrator_lite() {
+    return link_loss<alpacacore::test::FakeGeminiFlatPanelLite>(
+        tier2_host_gemini_covercalibrator_lite(), [](auto& panel) { panel.unplug(); }, read_cover);
+}
+LinkLoss link_loss_gemini_switch() {
+    return link_loss<alpacacore::test::FakeGeminiPdh>(tier2_host_gemini_switch(), [](auto& pdh) { pdh.sever_link(); });
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_QHY
+LinkLoss link_loss_qhy_camera() {
+    return link_loss_on_clock<QhySdkHold>(
+        [](auto& s) -> std::unique_ptr<AlpacaDriver> {
+            // A cooled camera: its temperature poll finds the loss.
+            s.fake.fake.cameras = {alpacacore::test::FakeQHYSDK::default_cooled_camera("fake-qhy-0", "FakeQHY600")};
+            return alpacacore::vendor::qhy::create_qhy_camera(0, "fake-qhy-0", s.fake.sdk, s.clock);
+        },
+        [](auto& sdk) { sdk.fake.set_pulled(true); }, std::chrono::seconds(1));
+}
+LinkLoss link_loss_qhy_filterwheel() {
+    return link_loss<alpacacore::test::FakeQhyCfw3>(
+        tier2_host_qhy_filterwheel(), [](auto& wheel) { wheel.sever(); }, read_filterwheel);
+}
+LinkLoss link_loss_qhy_filterwheel_sdk() {
+    return link_loss<QhySdkHold>(
+        tier2_host_qhy_filterwheel_sdk(), [](auto& sdk) { sdk.fake.set_pulled(true); }, read_filterwheel);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_TOUPTEK
+LinkLoss link_loss_touptek_camera() {
+    return link_loss<ToupTekSdkHold>(
+        tier2_host_touptek_camera(), [](auto& sdk) { sdk.fake.set_device_gone(true); }, read_camera);
+}
+// The accessories lose the link when three failed reads latch the fault and it stands past the staleness bound.
+LinkLoss link_loss_touptek_switch_thermal() {
+    return link_loss_on_clock<ToupTekSdkHold>(
+        [](auto& s) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::touptek::create_touptek_thermal_switch(0, 0, s.fake.sdk, s.clock);
+        },
+        [](auto& sdk) { sdk.fake.set_device_gone(true); }, std::chrono::seconds(5), read_switch);
+}
+LinkLoss link_loss_touptek_filterwheel() {
+    return link_loss_on_clock<ToupTekWheelHold>(
+        [](auto& s) -> std::unique_ptr<AlpacaDriver> {
+            s.clock.set_sleeps_advance(true);  // the connect polls the slot with 100 ms sleeps
+            return alpacacore::vendor::touptek::create_touptek_filterwheel_by_index(0, 0, s.fake.sdk, s.clock);
+        },
+        [](auto& sdk) { sdk.fake.set_device_gone(true); }, std::chrono::seconds(5), read_filterwheel);
+}
+LinkLoss link_loss_touptek_focuser() {
+    return link_loss_on_clock<ToupTekFocuserHold>(
+        [](auto& s) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::touptek::create_touptek_focuser_by_index(0, 0, s.fake.sdk, s.clock);
+        },
+        [](auto& sdk) { sdk.fake.set_device_gone(true); }, std::chrono::seconds(5), read_focuser);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_ALTAIR
+LinkLoss link_loss_altair_camera() {
+    return link_loss<ToupTekSdkHold>(
+        tier2_host_altair_camera(), [](auto& sdk) { sdk.fake.set_device_gone(true); }, read_camera);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_PLAYERONE
+LinkLoss link_loss_playerone_camera() {
+    return link_loss<alpacacore::test::FakePlayerOneSDK>(
+        tier2_host_playerone_camera(), [](auto& sdk) { sdk.set_id_forgotten(true); }, read_camera);
+}
+LinkLoss link_loss_ioptron_camera() {
+    return link_loss<alpacacore::test::FakePlayerOneSDK>(
+        tier2_host_ioptron_camera(), [](auto& sdk) { sdk.set_id_forgotten(true); }, read_camera);
+}
+LinkLoss link_loss_playerone_filterwheel() {
+    return link_loss<alpacacore::test::FakePlayerOnePWSDK>(
+        tier2_host_playerone_filterwheel(), [](auto& sdk) { sdk.set_removed(true); }, read_filterwheel);
+}
+LinkLoss link_loss_playerone_switch() {
+    return link_loss<alpacacore::test::FakePlayerOneSDK>(
+        tier2_host_playerone_switch(), [](auto& sdk) { sdk.set_id_forgotten(true); }, read_switch);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_SVBONY
+LinkLoss link_loss_svbony_camera() {
+    return link_loss<alpacacore::test::FakeSVBSDK>(
+        tier2_host_svbony_camera(), [](auto& sdk) { sdk.fail_with_removal("get_control_value"); }, read_camera);
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_SVBONY_POWER
+LinkLoss link_loss_svbony_switch() {
+    return link_loss<alpacacore::test::FakeSvbonySv241>(tier2_host_svbony_switch(),
+                                                        [](auto& box) { box.sever_link(); });
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_GPHOTO
+// An exposure is what finds a GPhoto camera gone. before_call is set before the driver exists (the fake's rule),
+// so a flag arms it.
+struct GPhotoGone {
+    std::atomic<bool> gone{false};
+    GPhotoSdkHold sdk;
+};
+LinkLoss link_loss_gphoto_camera() {
+    LinkLoss loss;
+    loss.host = [] {
+        auto camera = std::make_shared<GPhotoGone>();
+        camera->sdk.fake.before_call = [raw = camera.get()](const std::string& name) {
+            if (raw->gone && name != "close_camera") {
+                throw alpacacore::vendor::gphoto::GPhotoDeviceGoneException("no such USB device",
+                                                                            alpacacore::AlpacaError::DriverException);
+            }
+        };
+        return host_over(camera, [](GPhotoGone& c) -> std::unique_ptr<AlpacaDriver> {
+            return alpacacore::vendor::gphoto::create_gphoto_camera(0, 0, c.sdk.sdk, c.sdk.decoder);
+        });
+    };
+    loss.lose = [](Hosted& hosted) { static_cast<GPhotoGone*>(hosted.fake.get())->gone = true; };
+    loss.step = [](Hosted& hosted) {
+        try_call([](AlpacaDriver& d) { static_cast<alpacacore::CameraDriver&>(d).start_exposure(0.01, true); },
+                 *hosted.driver);
+    };
+    return loss;
+}
+#endif
+
+#ifdef ALPACACORE_ENABLE_WANDERERASTRO
+LinkLoss link_loss_wandererastro_covercalibrator() {
+    return link_loss<alpacacore::test::FakeSerialStreamer>(tier2_host_wandererastro_covercalibrator(),
+                                                           [](auto& cover) { cover.sever_link(); });
+}
+LinkLoss link_loss_wandererastro_filterwheel() {
+    return link_loss<alpacacore::test::FakeSerialStreamer>(tier2_host_wandererastro_filterwheel(),
+                                                           [](auto& wheel) { wheel.sever_link(); });
+}
+LinkLoss link_loss_wandererastro_switch() {
+    return link_loss<alpacacore::test::FakeSerialStreamer>(tier2_host_wandererastro_switch(),
+                                                           [](auto& box) { box.sever_link(); });
+}
+LinkLoss link_loss_wandererastro_rotator() {
+    return link_loss<alpacacore::test::FakeWandererRotator>(tier2_host_wandererastro_rotator(),
+                                                            [](auto& rotator) { rotator.sever_link(); });
+}
+#endif
+
+}  // namespace
+
+// clang-format off
+#ifdef ALPACACORE_ENABLE_ZWO
+#define CLL_ZWO(X) X(zwo_camera) X(zwo_filterwheel) X(zwo_focuser) X(zwo_rotator) X(zwo_switch)
+#define CNL_ZWO(X) X(zwo_switch_asiair) X(zwo_switch_asiair_plus)
+#else
+#define CLL_ZWO(X)
+#define CNL_ZWO(X)
+#endif
+#ifdef ALPACACORE_ENABLE_CELESTRON
+#define CLL_CELESTRON(X) X(celestron_cgx_tcp_telescope)
+#else
+#define CLL_CELESTRON(X)
+#endif
+#ifdef ALPACACORE_ENABLE_SKYWATCHER
+#define CLL_SKYWATCHER(X) X(skywatcher_telescope_serial) X(skywatcher_switch)
+#else
+#define CLL_SKYWATCHER(X)
+#endif
+#ifdef ALPACACORE_ENABLE_IOPTRON
+#define CLL_IOPTRON(X) X(ioptron_focuser) X(ioptron_filterwheel) X(ifr_focuser) X(ifr_rotator) X(iguider_camera)
+#define CNL_IOPTRON(X) CS2_IOPTRON_POWERBOX_ID(X)
+#else
+#define CLL_IOPTRON(X)
+#define CNL_IOPTRON(X)
+#endif
+#if defined(ALPACACORE_ENABLE_IOPTRON) && defined(ALPACACORE_IOPTRON_POWERBOX)
+#define CS2_IOPTRON_POWERBOX_ID(X) X(ioptron_switch)
+#else
+#define CS2_IOPTRON_POWERBOX_ID(X)
+#endif
+#ifdef ALPACACORE_ENABLE_PRIMALUCELAB
+#define CLL_PRIMALUCELAB(X) X(primalucelab_focuser) X(primalucelab_rotator) X(primalucelab_observingconditions)
+#else
+#define CLL_PRIMALUCELAB(X)
+#endif
+#ifdef ALPACACORE_ENABLE_WEEWX
+#define CLL_WEEWX(X) X(weewx_observingconditions)
+#else
+#define CLL_WEEWX(X)
+#endif
+#ifdef ALPACACORE_ENABLE_OPENWEATHER
+#define CLL_OPENWEATHER(X) X(openweather_observingconditions)
+#else
+#define CLL_OPENWEATHER(X)
+#endif
+#ifdef ALPACACORE_ENABLE_ALLSKY
+#define CLL_ALLSKY(X) X(allsky_observingconditions)
+#else
+#define CLL_ALLSKY(X)
+#endif
+#ifdef ALPACACORE_ENABLE_GEMINI
+#define CLL_GEMINI(X) X(gemini_covercalibrator) X(gemini_covercalibrator_v2) X(gemini_covercalibrator_lite) X(gemini_switch)
+#else
+#define CLL_GEMINI(X)
+#endif
+#ifdef ALPACACORE_ENABLE_QHY
+#define CLL_QHY(X) X(qhy_camera) X(qhy_filterwheel) X(qhy_filterwheel_sdk)
+#else
+#define CLL_QHY(X)
+#endif
+#ifdef ALPACACORE_ENABLE_TOUPTEK
+#define CLL_TOUPTEK(X) X(touptek_camera) X(touptek_switch_thermal) X(touptek_filterwheel) X(touptek_focuser)
+#else
+#define CLL_TOUPTEK(X)
+#endif
+#if defined(ALPACACORE_ENABLE_TOUPTEK) && defined(ALPACACORE_TOUPTEK_STELLAVITA)
+#define CNL_TOUPTEK(X) X(touptek_switch)
+#else
+#define CNL_TOUPTEK(X)
+#endif
+#ifdef ALPACACORE_ENABLE_ALTAIR
+#define CLL_ALTAIR(X) X(altair_camera)
+#else
+#define CLL_ALTAIR(X)
+#endif
+#ifdef ALPACACORE_ENABLE_PLAYERONE
+#define CLL_PLAYERONE(X) X(playerone_camera) X(ioptron_camera) X(playerone_filterwheel) X(playerone_switch)
+#else
+#define CLL_PLAYERONE(X)
+#endif
+#ifdef ALPACACORE_ENABLE_SVBONY
+#define CLL_SVBONY(X) X(svbony_camera)
+#else
+#define CLL_SVBONY(X)
+#endif
+#ifdef ALPACACORE_ENABLE_SVBONY_POWER
+#define CLL_SVBONY_POWER(X) X(svbony_switch)
+#else
+#define CLL_SVBONY_POWER(X)
+#endif
+#ifdef ALPACACORE_ENABLE_GPHOTO
+#define CLL_GPHOTO(X) X(gphoto_camera)
+#else
+#define CLL_GPHOTO(X)
+#endif
+#ifdef ALPACACORE_ENABLE_WANDERERASTRO
+#define CLL_WANDERERASTRO(X) X(wandererastro_covercalibrator) X(wandererastro_filterwheel) X(wandererastro_switch) X(wandererastro_rotator)
+#else
+#define CLL_WANDERERASTRO(X)
+#endif
+#define CONTRACT_SWEEP_LINK_LOSS_HOSTS(X) \
+    CLL_ZWO(X) CLL_CELESTRON(X) CLL_SKYWATCHER(X) CLL_IOPTRON(X) CLL_PRIMALUCELAB(X) CLL_WEEWX(X) CLL_OPENWEATHER(X) \
+        CLL_ALLSKY(X) CLL_GEMINI(X) CLL_QHY(X) CLL_TOUPTEK(X) CLL_ALTAIR(X) CLL_PLAYERONE(X) CLL_SVBONY(X) \
+        CLL_SVBONY_POWER(X) CLL_GPHOTO(X) CLL_WANDERERASTRO(X)
+// The power ports of the host board itself, on its own GPIO chip: nothing to unplug, and these drivers have no lost
+// link (get_link_fault() is the interface's empty default).
+#define CONTRACT_SWEEP_NO_LINK_HOSTS(X) CNL_ZWO(X) CNL_IOPTRON(X) CNL_TOUPTEK(X)
+// clang-format on
+
+// Falsified by: async_connectable.h consume_pending_disconnect() clearing pending_disconnect_ on every call (the
+// Connect that finds the Disconnect returns, and nothing runs the Disconnect). A driver that drops the lost session
+// before that gate passes this one, and fails with consume_pending_disconnect() returning false (the Connect relinks).
+// The getterloss cases: a driver's set_connected() giving that gate its raw connected flag, not its link-aware value.
+#define CLL_NAME(id) "Contract sweep lost link - " #id " - a Disconnect that overtakes the Connect clears the loss"
+#define CLL_CASE(id) \
+    TEST_CASE(CLL_NAME(id), "[contract][lostlink][" #id "]") { case_link_loss(link_loss_##id()); }
+CONTRACT_SWEEP_LINK_LOSS_HOSTS(CLL_CASE)
+#undef CLL_CASE
+#define CLL_GETTER_NAME(id) \
+    "Contract sweep lost link - " #id " - a Disconnect overtakes the Connect after a getter found the loss"
+#define CLL_SNAPSHOT_CASE(id, getters)                                                                               \
+    TEST_CASE(CLL_NAME(id), "[contract][lostlink][" #id "]") {                                                       \
+        auto rig_owner = snapshot_rig_##id();                                                                        \
+        REQUIRE(rig_owner->driver != nullptr);                                                                       \
+        snapshot_lose_link(*rig_owner);                                                                              \
+        disconnect_wins_over_a_lost_link(*rig_owner->driver,                                                         \
+                                         [&] { rig_owner->clock->advance(snap_chrono::seconds(1)); });               \
+    }                                                                                                                \
+    TEST_CASE(CLL_GETTER_NAME(id), "[contract][lostlink][getterloss][" #id "]") {                                    \
+        auto rig_owner = snapshot_rig_##id();                                                                        \
+        REQUIRE(rig_owner->driver != nullptr);                                                                       \
+        getter_finds_the_loss(*rig_owner, getters);                                                                  \
+        overtaking_disconnect_wins(*rig_owner->driver, [&] { rig_owner->clock->advance(snap_chrono::seconds(1)); }); \
+    }
+CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(CLL_SNAPSHOT_CASE)
+#undef CLL_SNAPSHOT_CASE
+
+// Every tier-2 host is in one of the three lists, once.
+void check_link_loss_hosts() {
+    std::map<std::string, int> listed;
+#define CLL_COUNT(id, ...) ++listed[#id];
+    CONTRACT_SWEEP_SNAPSHOT_ADOPTERS(CLL_COUNT)
+    CONTRACT_SWEEP_LINK_LOSS_HOSTS(CLL_COUNT)
+    CONTRACT_SWEEP_NO_LINK_HOSTS(CLL_COUNT)
+#undef CLL_COUNT
+    std::map<std::string, int> hosts;
+#define CLL_HOST(id, kind) ++hosts[#id];
+    CONTRACT_SWEEP_TIER2_HOSTS(CLL_HOST)
+#undef CLL_HOST
+    CHECK(listed == hosts);
+}

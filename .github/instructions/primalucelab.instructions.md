@@ -38,6 +38,8 @@ side from INDI `esattoarco.cpp` only. Validated on hardware with ConformU 4.6.0-
 - **Answers to `set`/`cmd`**: a `done` anywhere under `res.<verb>.<node>` is accepted, an `ERROR` there or an
   `Error:` reply refused, anything else `Silent`. A Silent `GOTO` or `MOVE_ABS` is not an error: the move is watched
   through the status frame (where the `done` of a nested command sits is unconfirmed on the rig).
+  A write that the port did not take is not `Silent`: the command throws `NotWritten` (a `DriverException`), and a move
+  puts back the motion it was to replace, as for a refusal (#3922). The ALTO's `HaltCover` counts it as a failed try.
 - **Connect checks, the vendor driver's**: `MODNAME` names the family (`ESATTO*`, `*SENSO3`; anything else, a SESTO
   SENSO 2 or a GIOTTO included, is refused); `SWVERS.SWAPP` below 3.05.21 (ESATTO) or 1.00.00 (SESTO SENSO 3) is
   refused, packed `a*10000+b*100+c`, with 10901..10998 accepted as prototypes; `LEDBLINKSTATUS` containing
@@ -76,7 +78,9 @@ side from INDI `esattoarco.cpp` only. Validated on hardware with ConformU 4.6.0-
   it wrapped to 0..360. **The ARCO's frame is never moved**: `SYNC_POS` is not sent (Sync is a decision 0008 offset
   in `config/rotator_sync_offsets.json`, so the travel limit the frame defines stays where PrimaLuceLab's calibration
   put it), and neither is `REVERSE` (INDI: the native reverse "has some bugs"); Reverse mirrors the angle in the
-  driver and is kept across a reconnect, not a restart. A move is sent as the frame angle inside -180..+180, so it
+  driver, `MechanicalPosition` included
+  ([ascom-contract](ascom-contract.instructions.md#rotator-reverse-and-mechanicalposition-all-rotator-drivers)),
+  and is kept across a reconnect, not a restart. A move is sent as the frame angle inside -180..+180, so it
   never turns through the stop. `StepSize` is 1 arcsec (the product page).
 - **ARCO moves**: the ARCO answers `MOVE_ABS {"DEG":d}` with `{"MOT2":{"DEG":"done"}}`, one level short of the
   request; the transport's late-reply filter takes a reply that leaves out a level as this request's (#3598). IsMoving is held for 2 s after `MOVE_ABS` until a frame shows the motor running or at the target
@@ -155,8 +159,9 @@ side from INDI `esattoarco.cpp` only. Validated on hardware with ConformU 4.6.0-
   - `CoverMoving`: true exactly while `CoverState` is `Moving`. A failed move and a latched fault throw
     `DriverException`; a lost link `NotConnected`.
   - `HaltCover` ([decision 0030](../../docs/decisions/0030-cover-move-truth.md)): sent on a faulted link too; a `MOT_STOP` with
-    no answer is sent up to three times (1 s each, under `command_mutex_` only), then throws `DriverException` with
-    the move still reported; a refusal throws at once. An accepted stop sets the frame's `halted`, which reads
+    no answer, or one that the port did not take, is sent up to three times, then throws `DriverException` with the
+    move still reported; a refusal throws at once. Each try waits at most 2 s for the port to take the command
+    (`SerialLink::write_all()`), then at most 1 s for the answer, under `command_mutex_` only. An accepted stop sets the frame's `halted`, which reads
     `Unknown` instead of `Moving` while the motor runs down; the poll drops it at the first stopped frame, so a later
     move from outside reads `Moving`.
   - A Disconnect waits for a command that holds `command_mutex_`, so a Connect right after it finds the port free. An

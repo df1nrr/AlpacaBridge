@@ -18,6 +18,7 @@
 #include <alpacacore/util/motion_policy.h>
 #include <alpacacore/util/serial_port_registry.h>
 #include <alpacacore/vendor/celestron/celestron_cgx_geometry.h>
+#include <alpacacore/vendor/celestron/celestron_cgx_protocol_wrapper.h>
 #include <alpacacore/vendor/celestron/celestron_cgx_telescope_driver.h>
 #include <alpacacore/vendor/celestron/celestron_telescope_driver.h>
 #include <alpacacore/version.h>
@@ -67,6 +68,7 @@ alpacacore::vendor::celestron::CelestronCgxConnectionInfo test_info() {
     return info;
 }
 
+using alpacacore::test::step_until;
 using alpacacore::test::wait_until;
 
 // One state poll on the calling thread: the coordinate getters serve its frame, never the wire (#1940).
@@ -107,12 +109,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect waits for an in-fligh
     REQUIRE(clock.wait_for_wait_count(1, 2s));
     auto home = std::async(std::launch::async, [&] { driver->find_home(); });
     const bool draining = clock.wait_for_wait_count(2, 2s);
-    std::promise<void> started;
-    auto disconnecting = std::async(std::launch::async, [&] {
-        started.set_value();
-        driver->set_connected(false);
-    });
-    started.get_future().wait();
+    auto disconnecting = alpacacore::test::async_running([&] { driver->set_connected(false); });
     const auto early = disconnecting.wait_for(100ms);
     // Release the cancelled packet before any assertion can unwind/join its owner.
     mount.complete_axis_guide(0x11);
@@ -198,7 +195,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - explicit stop displaces a draini
         // Give the queued stop a later deadline than the guide drain, so rejoin can be tested in isolation.
         clock.advance(1ms);
         mount.set_stop_completion_reads(2);
-        auto stopping = std::async(std::launch::async, [&] {
+        auto stopping = alpacacore::test::async_running([&] {
             if (unpark)
                 driver->unpark();
             else
@@ -219,7 +216,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - explicit stop displaces a draini
             displaced_early = initiating.wait_for(100ms);
         }
         const bool pending_after_handoff = displaced_early == std::future_status::ready && driver->get_slewing();
-        auto zero_pulse = std::async(std::launch::async, [&] { driver->pulse_guide(2, 0); });
+        auto zero_pulse = alpacacore::test::async_running([&] { driver->pulse_guide(2, 0); });
         const auto zero_returned = zero_pulse.wait_for(100ms);
 
         // Drive possible Sync/stop waits before any assertion can unwind futures or the stop worker.
@@ -272,8 +269,8 @@ TEST_CASE("Celestron CGX USB Telescope Driver - explicit stop displaces a draini
                 INFO("command=" << command);
                 CHECK((mount.count_command(axis, command) == count(before, axis, command)));
             }
-            // Only the stop worker's final sidereal restoration may write tracking.
-            CHECK((mount.count_command(axis, 0x06) == count(before, axis, 0x06) + 1));
+            // Only the stop's zero rate (#3908) and the stop worker's final sidereal restoration may write tracking.
+            CHECK((mount.count_command(axis, 0x06) == count(before, axis, 0x06) + 2));
         }
         CHECK_FALSE(driver->get_at_park());
         CHECK_FALSE(driver->get_at_home());
@@ -312,15 +309,10 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect drains a stop queued 
     const int guide_packets = mount.count_command(0x11, 0x26);
     auto home = std::async(std::launch::async, [&] { driver->find_home(); });
     const bool draining = clock.wait_for_wait_count(2, 2s);
-    auto stopping = std::async(std::launch::async, [&] { driver->abort_slew(); });
+    auto stopping = alpacacore::test::async_running([&] { driver->abort_slew(); });
     const auto accepted = stopping.wait_for(100ms);
     const bool queued = clock.wait_for_wait_count(3, 2s);
-    std::promise<void> entered;
-    auto disconnecting = std::async(std::launch::async, [&] {
-        entered.set_value();
-        driver->set_connected(false);
-    });
-    entered.get_future().wait();
+    auto disconnecting = alpacacore::test::async_running([&] { driver->set_connected(false); });
     const auto early = disconnecting.wait_for(100ms);
     mount.set_auto_complete_motions(true);
     mount.complete_axis_guide(0x11);
@@ -406,14 +398,9 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect checkpoint leaves cac
         mount.fragment_next_reply(std::pair<std::uint8_t, std::uint8_t>{0x10, 0x01});
         auto disconnect = std::async(std::launch::async, [&] { driver->set_connected(false); });
         const bool collecting = mount.wait_for_reply_fragment(2s);
-        auto guide_rate = std::async(std::launch::async, [&] { return driver->get_guide_rate(); });
+        auto guide_rate = alpacacore::test::async_running([&] { return driver->get_guide_rate(); });
         const auto readable = guide_rate.wait_for(100ms);
-        std::promise<void> entered;
-        auto tracking = std::async(std::launch::async, [&] {
-            entered.set_value();
-            driver->set_tracking(true);
-        });
-        entered.get_future().wait();
+        auto tracking = alpacacore::test::async_running([&] { driver->set_tracking(true); });
         const auto queued = tracking.wait_for(100ms);
         if (fail_checkpoint) mount.corrupt_next_reply_checksum();
         // Always release the transport before assertions can unwind and join callers.
@@ -437,7 +424,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect checkpoint leaves cac
     }
 }
 
-TEST_CASE("Celestron CGX USB Telescope Driver - modern identity is read-only and preserves the build number",
+TEST_CASE("Celestron CGX USB Telescope Driver - modern identity is read-only and precedes the Connect's stop",
           "[celestron][cgx][telescope]") {
     alpacacore::test::FakeCelestronCgxMount mount;
     REQUIRE(mount.ok());
@@ -451,16 +438,22 @@ TEST_CASE("Celestron CGX USB Telescope Driver - modern identity is read-only and
     REQUIRE(driver->get_connected());
     CHECK(driver->get_device_firmware() == "RA 7.17.25, Dec 7.17.281");
     const auto requests = mount.requests();
-    // The four identity queries, then the state poll's first frame (one position read per axis, #1940).
-    REQUIRE(requests.size() == 6);
+    // The four identity queries, the first Connect's stop of each axis (#3908) and its status reads, then the state
+    // poll's first frame (one position read per axis, #1940).
+    const std::vector<std::uint8_t> stop_and_frame{0x24, 0x06, 0x24, 0x06, 0x13, 0x12,
+                                                   0x27, 0x13, 0x12, 0x27, 0x01, 0x01};
+    REQUIRE(requests.size() == 4 + stop_and_frame.size());
     for (std::size_t i = 0; i < requests.size(); ++i) {
         const auto& request = requests[i];
         CHECK((request.destination == 0x10 || request.destination == 0x11));
         if (i < 4)
             CHECK((request.command == 0xfe || request.command == 0x05));
         else
-            CHECK(request.command == 0x01);
-        CHECK(request.payload.empty());
+            CHECK(request.command == stop_and_frame[i - 4]);
+        std::vector<std::uint8_t> expected_payload;
+        if (request.command == 0x24) expected_payload = {0};
+        if (request.command == 0x06) expected_payload = {0, 0, 0};
+        CHECK(request.payload == expected_payload);
     }
 }
 
@@ -638,18 +631,22 @@ TEST_CASE("Celestron CGX USB Telescope Driver - stop initiators return before ve
         mount.set_auto_complete_motions(true);
         auto info = test_info();
         info.port_path = mount.slave_path();
-        auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info);
+        alpacacore::test::FakeTaskClock clock;  // the stop's time limit runs on it: a slow host cannot use it up
+        auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
+        alpacacore::test::CgxClockCleanup cleanup{driver, clock};
         driver->set_connected(true);
         if (unpark) {
             driver->park();
-            REQUIRE(wait_until([&] { return driver->get_at_park() && !driver->get_slewing(); }));
+            REQUIRE(step_until(clock, [&] { return driver->get_at_park() && !driver->get_slewing(); },
+                               {.rendezvous = 10s}));
         } else {
             driver->find_home();
-            REQUIRE(wait_until([&] { return driver->get_at_home() && !driver->get_slewing(); }));
+            REQUIRE(step_until(clock, [&] { return driver->get_at_home() && !driver->get_slewing(); },
+                               {.rendezvous = 10s}));
         }
         mount.set_stop_completion_reads(10);
         mount.fragment_next_reply(std::pair<std::uint8_t, std::uint8_t>{0x10, 0x24});
-        auto initiator = std::async(std::launch::async, [&] {
+        auto initiator = alpacacore::test::async_running([&] {
             if (unpark)
                 driver->unpark();
             else
@@ -657,9 +654,9 @@ TEST_CASE("Celestron CGX USB Telescope Driver - stop initiators return before ve
         });
         const bool verifying = mount.wait_for_reply_fragment(2s);
         const auto returned = initiator.wait_for(100ms);
-        auto progress = std::async(std::launch::async, [&] { return driver->get_slewing(); });
+        auto progress = alpacacore::test::async_running([&] { return driver->get_slewing(); });
         const auto progress_early = progress.wait_for(100ms);
-        auto tracking = std::async(std::launch::async, [&] { return driver->get_tracking(); });
+        auto tracking = alpacacore::test::async_running([&] { return driver->get_tracking(); });
         const auto tracking_early = tracking.wait_for(100ms);
         // Tracking reads return during the ACK pair (decision 0016) with the
         // state from before the stop, never a normal-dispatch "unknown" failure.
@@ -699,9 +696,9 @@ TEST_CASE("Celestron CGX USB Telescope Driver - stop initiators return before ve
         CHECK(coordinates_refused);
         CHECK(read_elapsed < 100ms);
         CHECK(no_encoder_reads);
-        REQUIRE(wait_until([&] { return !driver->get_slewing(); }));
+        REQUIRE(step_until(clock, [&] { return !driver->get_slewing(); }, {.step = 20ms, .rendezvous = 10s}));
         CHECK_FALSE(driver->get_at_park());
-        driver->set_connected(false);
+        alpacacore::test::set_cgx_connected(*driver, clock, false);
         require_alpaca_error([&] { static_cast<void>(driver->get_slewing()); }, alpacacore::AlpacaError::NotConnected);
     }
 }
@@ -750,30 +747,31 @@ TEST_CASE("Celestron CGX USB Telescope Driver - stop completion has a bounded de
     REQUIRE(mount.ok());
     auto info = test_info();
     info.port_path = mount.slave_path();
-    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info);
+    alpacacore::test::FakeTaskClock clock;  // the stop's time limit runs on it: a slow host cannot use it up
+    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
+    alpacacore::test::CgxClockCleanup cleanup{driver, clock};
     driver->set_connected(true);
     mount.set_stop_completion_reads(10000);
-    const auto started = std::chrono::steady_clock::now();
-    CHECK_NOTHROW(driver->abort_slew());
-    CHECK(std::chrono::steady_clock::now() - started < 100ms);
-    REQUIRE(wait_until(
-        [&] {
-            try {
-                static_cast<void>(driver->get_slewing());
-                return false;
-            } catch (const alpacacore::AlpacaException& error) {
-                return error.error_code() == alpacacore::AlpacaError::DriverException;
-            }
-        },
-        5s));
-    const auto elapsed = std::chrono::steady_clock::now() - started;
-    CHECK(elapsed >= 2900ms);
-    CHECK(elapsed < 4s);
-    CHECK(mount.count_command(0x10, 0x24) == 1);
-    CHECK(mount.count_command(0x11, 0x24) == 1);
+    const auto started = clock.now();
+    CHECK_NOTHROW(driver->abort_slew());  // returns while the clock stands still, so it waits for no verification
+    REQUIRE(step_until(clock,
+                       [&] {
+                           try {
+                               static_cast<void>(driver->get_slewing());
+                               return false;
+                           } catch (const alpacacore::AlpacaException& error) {
+                               return error.error_code() == alpacacore::AlpacaError::DriverException;
+                           }
+                       },
+                       {.step = 20ms, .limit = 5s, .rendezvous = 10s}));
+    const auto elapsed = clock.now() - started;
+    CHECK(elapsed >= 3s);
+    CHECK(elapsed < 3100ms);
+    CHECK(mount.count_command(0x10, 0x24) == 2);  // the Connect's (#3908) and this one
+    CHECK(mount.count_command(0x11, 0x24) == 2);
     require_alpaca_error([&] { static_cast<void>(driver->get_at_home()); }, alpacacore::AlpacaError::DriverException);
     mount.set_stop_completion_reads(0);
-    driver->set_connected(false);
+    alpacacore::test::set_cgx_connected(*driver, clock, false);
 }
 
 TEST_CASE("Celestron CGX USB Telescope Driver - async stop verifies deceleration beyond the cleanup budget",
@@ -785,31 +783,35 @@ TEST_CASE("Celestron CGX USB Telescope Driver - async stop verifies deceleration
         mount.set_auto_complete_motions(true);
         auto info = test_info();
         info.port_path = mount.slave_path();
-        auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info);
+        alpacacore::test::FakeTaskClock clock;  // the stop's time limit runs on it: a slow host cannot use it up
+        auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
+        alpacacore::test::CgxClockCleanup cleanup{driver, clock};
         driver->set_connected(true);
         if (unpark) {
             driver->park();
-            REQUIRE(wait_until([&] { return driver->get_at_park() && !driver->get_slewing(); }));
+            REQUIRE(step_until(clock, [&] { return driver->get_at_park() && !driver->get_slewing(); },
+                               {.rendezvous = 10s}));
         }
         // Sixty valid busy replies, polled 20 ms apart, model ~1.2 s of
         // deceleration. A 500 ms verifier fails; a single 3 s verifier passes.
         mount.set_stop_completion_reads(60);
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = clock.now();
         if (unpark)
             driver->unpark();
         else
             driver->abort_slew();
-        CHECK(std::chrono::steady_clock::now() - started < 100ms);
-        REQUIRE(wait_until([&] { return !driver->get_slewing(); }, 4s));
-        const auto elapsed = std::chrono::steady_clock::now() - started;
+        CHECK(driver->get_slewing());  // the initiator returned while the clock stands still, so it verified nothing
+        REQUIRE(
+            step_until(clock, [&] { return !driver->get_slewing(); }, {.step = 20ms, .limit = 4s, .rendezvous = 10s}));
+        const auto elapsed = clock.now() - started;
         CHECK(elapsed >= 1s);
         CHECK(elapsed < 3s);
-        CHECK(mount.count_command(0x10, 0x24) == 1);
-        CHECK(mount.count_command(0x11, 0x24) == 1);
+        CHECK(mount.count_command(0x10, 0x24) == 2);  // the Connect's (#3908) and this one
+        CHECK(mount.count_command(0x11, 0x24) == 2);
         CHECK_FALSE(driver->get_at_park());
         CHECK_FALSE(driver->get_tracking());
         mount.set_stop_completion_reads(0);
-        driver->set_connected(false);
+        alpacacore::test::set_cgx_connected(*driver, clock, false);
     }
 }
 
@@ -825,7 +827,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect serializes with the s
     mount.fragment_next_reply();
     driver->abort_slew();
     const bool verifying = mount.wait_for_reply_fragment(2s);
-    auto disconnect = std::async(std::launch::async, [&] { driver->set_connected(false); });
+    auto disconnect = alpacacore::test::async_running([&] { driver->set_connected(false); });
     const auto early = disconnect.wait_for(100ms);
     const bool connected = driver->get_connected();
     mount.release_reply_tail();
@@ -1076,7 +1078,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - explicit stop owns cancelled mot
         const int ra_stops = mount.count_command(0x10, 0x24);
         const int dec_stops = mount.count_command(0x11, 0x24);
         mount.set_stop_completion_reads(2);
-        auto stopping = std::async(std::launch::async, [&] {
+        auto stopping = alpacacore::test::async_running([&] {
             if (unpark)
                 driver->unpark();
             else
@@ -1090,6 +1092,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - explicit stop owns cancelled mot
         CHECK(driver->get_tracking());
         // A verified stop followed by a refused tracking restore must surface
         // the restore failure without claiming the old enabled tracking state.
+        mount.ack_next_with_payload(0x10, 0x06, {});  // the stop's zero rate (#3908), as usual
         mount.drop_next_reply(0x10, 0x06, false);
         driver->abort_slew();
         // Wait for the stop's own failure, not the link fault it meets first (#1950).
@@ -1977,6 +1980,87 @@ TEST_CASE("Celestron CGX USB Telescope Driver - parked: targets, tracking and Fi
     driver->set_connected(false);
 }
 
+// #3908: a killed service leaves the RA axis tracking (rig 2026-12-27: +1943 counts in 10 s while a new process read
+// Tracking false). The first Connect of a driver has verified nothing, so it stops both axes before it answers.
+TEST_CASE("Celestron CGX USB Telescope Driver - the first Connect stops a mount left tracking (#3908)",
+          "[celestron][cgx][telescope][integration]") {
+    using namespace std::chrono_literals;
+    alpacacore::test::FakeCelestronCgxMount mount;
+    REQUIRE(mount.ok());
+    mount.set_tracking_counts_per_second(0x10, 195);
+    {
+        // The earlier process: it starts tracking, and its port closes with no stop sent.
+        alpacacore::vendor::celestron::CelestronCgxProtocol earlier;
+        earlier.connect_serial(mount.slave_path());
+        static_cast<void>(earlier.exchange({0x00, 0x10, 0x06, {0xff, 0xff}}));
+        earlier.disconnect();
+    }
+    const auto tracked_from = mount.axis_position(0x10);
+    mount.advance_motion(10s);
+    REQUIRE(mount.axis_position(0x10) != tracked_from);
+
+    auto info = test_info();
+    info.port_path = mount.slave_path();
+    alpacacore::test::FakeTaskClock clock;  // the stop's time limit runs on it: a slow host cannot use it up
+    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
+    alpacacore::test::CgxClockCleanup cleanup{driver, clock};
+
+    SECTION("the axes stop at once") {}
+    SECTION("the axes need longer than the 500 ms cleanup budget, as after a kill during a GOTO") {
+        mount.set_stop_completion_reads(60);  // about 1.2 s at the 20 ms poll
+    }
+    SECTION("a stop that does not verify fails the Connect, and the next Connect sends it again") {
+        mount.set_stop_completion_reads(10000);
+        require_alpaca_error([&] { alpacacore::test::set_cgx_connected(*driver, clock, true); },
+                             alpacacore::AlpacaError::DriverException);
+        CHECK_FALSE(driver->get_connected());
+        mount.set_stop_completion_reads(0);
+    }
+    const int ra_stops = mount.count_command(0x10, 0x24);
+    const int dec_stops = mount.count_command(0x11, 0x24);
+    alpacacore::test::set_cgx_connected(*driver, clock, true);
+    REQUIRE(driver->get_connected());
+    CHECK_FALSE(driver->get_tracking());
+    CHECK(mount.count_command(0x10, 0x24) == ra_stops + 1);
+    CHECK(mount.count_command(0x11, 0x24) == dec_stops + 1);
+    const auto stopped_at = mount.axis_position(0x10);
+    mount.advance_motion(10s);
+    CHECK(mount.axis_position(0x10) == stopped_at);
+
+    // A Disconnect verifies its own stop, so a Connect in the same session sends none.
+    mount.set_stop_completion_reads(0);
+    alpacacore::test::set_cgx_connected(*driver, clock, false);
+    const int stops_after_disconnect = mount.count_command(0x10, 0x24);
+    alpacacore::test::set_cgx_connected(*driver, clock, true);
+    CHECK(mount.count_command(0x10, 0x24) == stops_after_disconnect);
+}
+
+// #3908: the axis stop leaves the mount tracking (rig 2026-12-28: +587 counts in 3 s after a Disconnect), so the stop
+// of a Disconnect also sends a zero rate, and the reference survives because the mount stands still.
+TEST_CASE("Celestron CGX USB Telescope Driver - a Disconnect while tracking stops the tracking (#3908)",
+          "[celestron][cgx][telescope][integration]") {
+    using namespace std::chrono_literals;
+    alpacacore::test::FakeCelestronCgxMount mount;
+    REQUIRE(mount.ok());
+    mount.set_auto_complete_motions(true);
+    mount.set_tracking_counts_per_second(0x10, 195);
+    auto info = test_info();
+    info.port_path = mount.slave_path();
+    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info);
+    driver->set_connected(true);
+    driver->find_home();
+    REQUIRE(wait_until([&] { return driver->get_at_home() && !driver->get_slewing(); }));
+    driver->set_tracking(true);
+    driver->set_connected(false);
+    const auto stopped_at = mount.axis_position(0x10);
+    mount.advance_motion(10s);
+    CHECK(mount.axis_position(0x10) == stopped_at);
+    driver->set_connected(true);
+    CHECK_FALSE(driver->get_tracking());
+    CHECK_NOTHROW(driver->set_tracking(true));  // no FindHome needed: the reference was kept
+    driver->set_connected(false);
+}
+
 TEST_CASE("Celestron CGX USB Telescope Driver - connects and homes both motor controllers",
           "[celestron][cgx][telescope][integration]") {
     alpacacore::test::FakeCelestronCgxMount mount;
@@ -2186,7 +2270,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - connects without a site and refu
     refuse_all();
     CHECK_FALSE(driver->get_tracking());
     CHECK_FALSE(driver->get_at_park());
-    CHECK(mount.count_command(0x10, 0x24) == 0);  // no motion command was sent
+    CHECK(mount.count_command(0x10, 0x24) == 1);  // the Connect's stop (#3908); no motion command was sent
     CHECK(mount.count_command(0x10, 0x26) == 0);
 
     driver->set_site_latitude(-33.856784);
@@ -3310,7 +3394,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - disconnect waits only for the ac
     REQUIRE(wait_until([&] { return mount.count_command(0x11, 0x27) > guide_reads; }));
     CHECK(mount.axis_guiding(0x11));
     const int home_commands = mount.count_command(0x10, 0x0b);
-    auto home = std::async(std::launch::async, [&] { driver->find_home(); });
+    auto home = alpacacore::test::async_running([&] { driver->find_home(); });
     CHECK(home.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
     CHECK(mount.count_command(0x10, 0x0b) == home_commands);
     mount.complete_axis_guide(0x11);
@@ -3521,8 +3605,8 @@ TEST_CASE("Celestron CGX USB Telescope Driver - site writes refuse active motion
     CHECK(driver->get_site_longitude() == -75.0);
     CHECK(mount.axis_homing(0x10));
     CHECK(mount.axis_homing(0x11));
-    CHECK(mount.count_command(0x10, 0x24) == 0);
-    CHECK(mount.count_command(0x11, 0x24) == 0);
+    CHECK(mount.count_command(0x10, 0x24) == 1);  // the Connect's (#3908)
+    CHECK(mount.count_command(0x11, 0x24) == 1);
     mount.complete_axis_home(0x10);
     mount.complete_axis_home(0x11);
     REQUIRE(wait_until([&] { return driver->get_at_home() && !driver->get_slewing(); }));
@@ -3926,8 +4010,9 @@ TEST_CASE("Celestron CGX USB Telescope Driver - AbortSlew during the last status
     REQUIRE(alpacacore::test::step_cgx_motion(
         rig.clock, [&](std::chrono::milliseconds step) { rig.advance(step); }, [&] { return stop_done(*rig.driver); },
         20ms));
-    // Only the stop worker restores tracking. A cancelled arrival stage must not start it first.
-    CHECK(rig.mount.count_command(0x10, 0x06) == tracking_writes + 1);
+    // The stop's zero rate (#3908), then only the stop worker restores tracking. A cancelled arrival stage must not
+    // start it first.
+    CHECK(rig.mount.count_command(0x10, 0x06) == tracking_writes + 2);
     CHECK(rig.mount.count_command(0x10, 0x17) == 0);
     CHECK(rig.mount.count_command(0x11, 0x17) == 0);
     CHECK(rig.driver->get_tracking());
@@ -3973,6 +4058,8 @@ TEST_CASE("Celestron CGX USB Telescope Driver - Tracking waits for an idle stop 
     if (result == Result::Timeout) clock.advance(100ms);
     const bool timed_out = result == Result::Timeout && tracking.wait_for(2s) == std::future_status::ready;
     stopped.release();
+    // The stop's return wakes Tracking. Stepping before it has returned would spend Tracking's 100 ms wait for it.
+    if (result != Result::Timeout) CHECK(tracking.wait_for(10s) == std::future_status::ready);
     alpacacore::test::drain_cgx_clock_task(tracking, clock);
     CHECK(waiting);
     CHECK(early_writes == 0);
@@ -4035,6 +4122,8 @@ TEST_CASE("Celestron CGX USB Telescope Driver - TrackingRate waits for an idle s
     const bool waiting = clock.wait_for_waiters(1, 2s);
     const auto early_writes = mount.count_command(0x10, 0x06) - writes;
     stopped.release();
+    // The stop's return wakes TrackingRate. Stepping before it has returned would spend its 100 ms wait for it.
+    CHECK(rate.wait_for(10s) == std::future_status::ready);
     alpacacore::test::drain_cgx_clock_task(rate, clock);
     CHECK(waiting);
     CHECK(early_writes == 0);
@@ -4230,18 +4319,24 @@ TEST_CASE("Celestron CGX USB Telescope Driver - unresolved guide failure cannot 
     mount.set_auto_complete_motions(true);
     auto info = test_info();
     info.port_path = mount.slave_path();
-    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info);
+    alpacacore::test::FakeTaskClock clock;
+    clock.set_sleeps_advance(true);
+    auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
+    alpacacore::test::CgxClockCleanup cleanup{driver, clock};
     driver->set_connected(true);
     driver->find_home();
     REQUIRE(wait_until([&] { return driver->get_at_home() && !driver->get_slewing(); }));
     driver->set_tracking(true);
 
     mount.set_hold_guide_until_completed(true);
+    clock.set_track_task_starts(true);  // so the settle below waits for the pulse's body to return
     mount.drop_next_reply(0x11, 0x26, true);
     mount.drop_next_reply(0x11, 0x27, false);
     require_alpaca_error([&] { driver->pulse_guide(0, 100); }, alpacacore::AlpacaError::DriverException);
     REQUIRE(wait_until([&] { return mount.count_command(0x11, 0x27) > 0; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    // The body keeps its failure when its status read times out. IsPulseGuiding raises the link's fault before that,
+    // and a pulse then gets the refusal of an unacknowledged start, not the failure.
+    REQUIRE(clock.wait_for_woken_settled(std::chrono::seconds(10)));
     require_alpaca_error([&] { static_cast<void>(driver->get_is_pulse_guiding()); },
                          alpacacore::AlpacaError::DriverException);
     const int guide_commands = mount.count_command(0x11, 0x26);
@@ -4475,7 +4570,7 @@ TEST_CASE(
     CHECK(still_slewing);
     CHECK(ra_packets == 0);
     CHECK(dec_packets == 0);
-    CHECK(stops == 0);
+    CHECK(stops == 2);  // the Connect's, one per axis (#3908)
     CHECK(landed);
     CHECK_FALSE(driver->get_is_pulse_guiding());
     if (leg == 1) CHECK(driver->get_at_park());
@@ -4846,6 +4941,9 @@ TEST_CASE(
         mount.complete_axis_home(0x10);
         mount.complete_axis_home(0x11);
     } else {
+        // The target follows real sidereal time, so a slow host makes the arrival check send a correction GOTO: it
+        // must complete too, or slew A never arrives.
+        mount.set_auto_complete_motions(true);
         mount.complete_axis_slew(0x10);
         mount.complete_axis_slew(0x11);
     }
@@ -4856,7 +4954,8 @@ TEST_CASE(
         return leg == 0 ? mount.count_command(0x10, 0x02) > gotos && mount.count_command(0x11, 0x01) > dec_reads
                         : driver->get_tracking() && mount.count_command(0x10, 0x01) > ra_reads;
     });
-    if (leg == 0) REQUIRE(clock.wait_for_waiters(1, 2s));
+    // The fake counts a read before it answers it: A must be past its reads, or it takes B's bad reply below.
+    REQUIRE(clock.wait_for_woken_settled(2s));
 
     // B's position read then fails, so B is refused without claiming anything.
     mount.ack_next_with_payload(0x10, 0x01, {0x00});
@@ -5003,18 +5102,16 @@ TEST_CASE(
     REQUIRE(clock.wait_for_wait_count(2, 2s));  // the command, between its reads of the mount's guide report
     bool guiding_while_waiting = true;
     bool returned_early = false;
-    while (clock.now() - started < 3000ms) {
+    while (clock.now() - started < 2940ms) {
         clock.advance(20ms);
         static_cast<void>(clock.wait_for_woken_settled(100ms));
         guiding_while_waiting = guiding_while_waiting && driver->get_is_pulse_guiding();
         returned_early = returned_early || second.wait_for(0ms) == std::future_status::ready;
     }
-    const bool returned = wait_until([&] {
-        clock.advance(20ms);
-        static_cast<void>(clock.wait_for_woken_settled(100ms));
-        return second.wait_for(0ms) == std::future_status::ready;
-    });
-    const auto waited = clock.now() - started;
+    // Each read gets the time that is left, on the wire's real clock. So the last read is at 2940 ms: one 10 ms before
+    // the bound times out on a loaded host, and the driver then reports a lost link.
+    clock.advance(started + 3050ms - clock.now());
+    const bool returned = second.wait_for(20s) == std::future_status::ready;
     const bool nothing_moved = only_guide_reads_since(mount, frames_before);
     mount.complete_axis_guide(0x11);
     const auto result = returned ? second.get() : CallResult{};
@@ -5029,8 +5126,6 @@ TEST_CASE(
     CHECK(guiding_while_waiting);
     CHECK_FALSE(returned_early);
     REQUIRE(returned);
-    CHECK(waited >= 3050ms);
-    CHECK(waited <= 3100ms);
     CHECK(result.code == alpacacore::AlpacaError::DriverException);
     CHECK(result.text == "Celestron CGX still reports a Dec guide packet active after 3050 ms; nothing was sent");
     CHECK(nothing_moved);
@@ -5105,9 +5200,7 @@ std::string slewing_failure(const alpacacore::TelescopeDriver& driver) {
     }
 }
 
-bool motion_ended(const alpacacore::TelescopeDriver& driver) {
-    return !slewing_failure(driver).empty() || !driver.get_slewing();
-}
+using alpacacore::test::slewing_over;
 
 // The axis got exactly one stop between its last two MC_LEVEL_STARTs.
 bool one_stop_before_last_home_start(const std::vector<int>& stops_before) {
@@ -5143,19 +5236,19 @@ TEST_CASE("Celestron CGX USB Telescope Driver - FindHome stops and re-homes once
 
     const auto start = clock.now();
     driver->find_home();
-    REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || slewing_over(*driver); }));
     INFO("Slewing failure: " << slewing_failure(*driver));
     REQUIRE(mount.count_command(0x10, 0x0b) == 2);
     const auto rehomed_after = clock.now() - start;
     CHECK(rehomed_after >= 60s);
     CHECK(rehomed_after <= 61s);
-    REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
     CHECK(slewing_failure(*driver).empty());
     CHECK(driver->get_at_home());
-    CHECK(mount.stops_before_home_starts(0x10) == std::vector<int>{0, 1});
-    // The Dec search homed inside the bound: it gets no stop and no second home.
+    CHECK(mount.stops_before_home_starts(0x10) == std::vector<int>{1, 2});  // the first is the Connect's (#3908)
+    // The Dec search homed inside the bound: it gets no stop after the Connect's and no second home.
     CHECK(mount.count_command(0x11, 0x0b) == 1);
-    CHECK(mount.count_command(0x11, 0x24) == 0);
+    CHECK(mount.count_command(0x11, 0x24) == 1);
     CHECK(rehome_infos.load() == 1);
 }
 
@@ -5176,12 +5269,12 @@ TEST_CASE("Celestron CGX USB Telescope Driver - a home that ends inside the boun
     REQUIRE(step_body_until(clock, [&] { return clock.now() - start >= 59s; }));
     mount.complete_axis_home(0x10);
     mount.complete_axis_home(0x11);
-    REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
     CHECK(slewing_failure(*driver).empty());
     CHECK(driver->get_at_home());
     for (const auto axis : {0x10, 0x11}) {
         CHECK(mount.count_command(axis, 0x0b) == 1);
-        CHECK(mount.count_command(axis, 0x24) == 0);
+        CHECK(mount.count_command(axis, 0x24) == 1);  // the Connect's (#3908)
     }
 }
 
@@ -5231,14 +5324,14 @@ TEST_CASE("Celestron CGX USB Telescope Driver - AbortSlew during a re-home sends
     REQUIRE(mount.ok());
     mount.set_auto_complete_motions(true);
     mount.set_crawling_home_searches(0x10, 2);
-    // Each stop reads busy for five slew-done polls, so the body waits on the clock before its second home.
-    mount.set_stop_completion_reads(5);
     auto info = test_info();
     info.port_path = mount.slave_path();
     alpacacore::test::FakeTaskClock clock;
     auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
     alpacacore::test::CgxClockCleanup cleanup{driver, clock};
     driver->set_connected(true);
+    // Each later stop reads busy for five slew-done polls, so the body waits on the clock before its second home.
+    mount.set_stop_completion_reads(5);
 
     const auto start = clock.now();
     driver->find_home();
@@ -5254,11 +5347,11 @@ TEST_CASE("Celestron CGX USB Telescope Driver - AbortSlew during a re-home sends
         });
     }
     if (before_rehome) {
-        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x24) == 1 || motion_ended(*driver); }));
-        REQUIRE(mount.count_command(0x10, 0x24) == 1);
+        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x24) == 2 || slewing_over(*driver); }));
+        REQUIRE(mount.count_command(0x10, 0x24) == 2);
         REQUIRE(mount.count_command(0x10, 0x0b) == 1);
     } else {
-        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || motion_ended(*driver); }));
+        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || slewing_over(*driver); }));
         REQUIRE(mount.count_command(0x10, 0x0b) == 2);
     }
     REQUIRE(clock.now() - start < 120s);  // the bound's stop, not the 180 s deadline's
@@ -5316,24 +5409,27 @@ TEST_CASE(
     REQUIRE(mount.ok());
     mount.set_auto_complete_motions(true);
     mount.set_crawling_home_searches(0x10, before_rehome ? 1 : 2);
-    // Each stop reads busy for five slew-done polls, so the body waits on the clock before its second home.
-    mount.set_stop_completion_reads(5);
     auto info = test_info();
     info.port_path = mount.slave_path();
     alpacacore::test::FakeTaskClock clock;
     auto driver = alpacacore::test::create_cgx_telescope_poll_held(0, info, clock);
     alpacacore::test::CgxClockCleanup cleanup{driver, clock};
     driver->set_connected(true);
+    // Each later stop reads busy for five slew-done polls, so the body waits on the clock before its second home.
+    mount.set_stop_completion_reads(5);
 
     driver->find_home();
     if (before_rehome) {
-        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x24) == 1 || motion_ended(*driver); }));
-        REQUIRE(mount.count_command(0x10, 0x24) == 1);
+        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x24) == 2 || slewing_over(*driver); }));
+        REQUIRE(mount.count_command(0x10, 0x24) == 2);
         REQUIRE(mount.count_command(0x10, 0x0b) == 1);
     } else {
-        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || motion_ended(*driver); }));
+        REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 2 || slewing_over(*driver); }));
         REQUIRE(mount.count_command(0x10, 0x0b) == 2);
     }
+    // The body still runs when the counts match. Its next home-done read could take the one "searching" answer the
+    // newer command's home gets from the fake; each then waits for the other.
+    REQUIRE(clock.wait_for_quiescent(20s));
     const int ra_homes = mount.count_command(0x10, 0x0b);
     const int ra_stops = mount.count_command(0x10, 0x24);
     // Async with the clock driven: the newer command may wait for the old body's motion stage.
@@ -5348,7 +5444,7 @@ TEST_CASE(
     // not REQUIRE: on a miss the steps below still drive the newer command to its end.
     CHECK(wait_until(
         [&] {
-            return next == Next::Disconnect ? mount.count_command(0x11, 0x24) >= 1
+            return next == Next::Disconnect ? mount.count_command(0x11, 0x24) >= 2
                                             : mount.count_command(0x11, 0x0b) >= 2;
         },
         20s));
@@ -5361,7 +5457,7 @@ TEST_CASE(
         CHECK(mount.count_command(0x11, 0x0b) == 1);
         return;
     }
-    REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
     for (int second = 0; second < 200; ++second) clock.advance(1s);
     // The newer command sent its own home on each axis; the superseded body sent no stop and no home after it.
     CHECK(slewing_failure(*driver).empty());
@@ -5387,7 +5483,7 @@ TEST_CASE(
     alpacacore::test::CgxClockCleanup cleanup{driver, clock};
     driver->set_connected(true);
     driver->find_home();
-    REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
     REQUIRE(driver->get_at_home());
     driver->set_tracking(true);
 
@@ -5395,13 +5491,13 @@ TEST_CASE(
     const auto start = clock.now();
     driver->slew_to_coordinates_async(std::fmod(driver->get_sidereal_time() + 6.0, 24.0), 30.0);
     REQUIRE(mount.count_command(0x10, 0x0b) == 2);  // the pier-side change routes through home
-    REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 3 || motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return mount.count_command(0x10, 0x0b) == 3 || slewing_over(*driver); }));
     INFO("Slewing failure: " << slewing_failure(*driver));
     REQUIRE(mount.count_command(0x10, 0x0b) == 3);
     const auto rehomed_after = clock.now() - start;
     CHECK(rehomed_after >= 60s);
     CHECK(rehomed_after <= 61s);
-    REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
     CHECK(slewing_failure(*driver).empty());
     CHECK(driver->get_tracking());
     CHECK(mount.count_command(0x10, 0x02) == 1);
@@ -5480,7 +5576,7 @@ TEST_CASE(
     driver->set_connected(true);
     if (route == 2) {
         driver->find_home();
-        REQUIRE(step_body_until(clock, [&] { return motion_ended(*driver); }));
+        REQUIRE(step_body_until(clock, [&] { return slewing_over(*driver); }));
         REQUIRE(driver->get_at_home());
         driver->set_tracking(true);
     } else {
@@ -5496,7 +5592,7 @@ TEST_CASE(
     if (route == 0) driver->find_home();
     if (route == 1) driver->park();
     if (route == 2) driver->slew_to_coordinates_async(std::fmod(driver->get_sidereal_time() + 6.0, 24.0), 30.0);
-    REQUIRE(step_motion_until(clock, mount, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_motion_until(clock, mount, [&] { return slewing_over(*driver); }));
     const std::string failure = slewing_failure(*driver);
     INFO("Slewing failure: " << failure);
     CHECK(failure.find(kTravelGuardText) != std::string::npos);
@@ -5537,7 +5633,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - a re-home's travel counts toward
 
     const auto start = clock.now();
     driver->find_home();
-    REQUIRE(step_motion_until(clock, mount, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_motion_until(clock, mount, [&] { return slewing_over(*driver); }));
     const std::string failure = slewing_failure(*driver);
     INFO("Slewing failure: " << failure);
     CHECK(failure.find(kTravelGuardText) != std::string::npos);
@@ -5579,7 +5675,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - the longest legitimate homes pas
         driver->park();
     else
         driver->find_home();
-    REQUIRE(step_motion_until(clock, mount, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_motion_until(clock, mount, [&] { return slewing_over(*driver); }));
     INFO("Slewing failure: " << slewing_failure(*driver));
     CHECK(slewing_failure(*driver).empty());
     CHECK(driver->get_at_home());
@@ -5624,17 +5720,17 @@ TEST_CASE(
     driver->park();
     // The fake's motion advances with the clock, one second per step, from the Park's MC_LEVEL_START on.
     REQUIRE(
-        step_motion_until(clock, mount, [&] { return mount.count_command(0x10, 0x0b) == 2 || motion_ended(*driver); }));
+        step_motion_until(clock, mount, [&] { return mount.count_command(0x10, 0x0b) == 2 || slewing_over(*driver); }));
     INFO("Slewing failure: " << slewing_failure(*driver));
     REQUIRE(mount.count_command(0x10, 0x0b) == 2);
-    REQUIRE(step_motion_until(clock, mount, [&] { return motion_ended(*driver); }));
+    REQUIRE(step_motion_until(clock, mount, [&] { return slewing_over(*driver); }));
     CHECK(slewing_failure(*driver).empty());
     CHECK(driver->get_at_park());
     CHECK(driver->get_at_home());
-    CHECK(mount.stops_before_home_starts(0x10) == std::vector<int>{0, 1});
-    // The Dec search homed inside the bound: it gets no stop and no second home.
+    CHECK(mount.stops_before_home_starts(0x10) == std::vector<int>{1, 2});  // the first is the Connect's (#3908)
+    // The Dec search homed inside the bound: it gets no stop after the Connect's and no second home.
     CHECK(mount.count_command(0x11, 0x0b) == 1);
-    CHECK(mount.count_command(0x11, 0x24) == 0);
+    CHECK(mount.count_command(0x11, 0x24) == 1);
 
     std::vector<std::string> lines;
     {
@@ -5675,7 +5771,7 @@ TEST_CASE("Celestron CGX USB Telescope Driver - the travel guard takes the state
     REQUIRE(wait_until([&] { return mount.axis_homing(0x10); }));
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     int polled_steps = 0;
-    while (!motion_ended(*driver)) {
+    while (!slewing_over(*driver)) {
         REQUIRE(std::chrono::steady_clock::now() < deadline);
         if (!clock.wait_for_waiters(1, 1ms)) continue;
         const int ra_reads = mount.count_command(0x10, 0x01);

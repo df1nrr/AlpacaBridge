@@ -36,6 +36,7 @@ namespace {
 using alpacacore::test::error_code_of;
 using alpacacore::test::onstep_telescope::connect_paused;
 using alpacacore::test::onstep_telescope::connect_rates;
+using alpacacore::test::onstep_telescope::elapse;
 using alpacacore::test::onstep_telescope::index_of;
 using alpacacore::test::onstep_telescope::kEastStatus;
 using alpacacore::test::onstep_telescope::kGotoStatus;
@@ -403,6 +404,46 @@ TEST_CASE("OnStep pier side - SideOfPier to the west sends :MNw#", "[onstep][tel
     CHECK(rig.mount->count(":MS#") == 0);
 }
 
+// #4018: the flip is a GOTO, so its landing starts the settle time. While it runs the site is refused, as during any
+// other GOTO.
+TEST_CASE("OnStep pier side - Slewing stays true for SlewSettleTime after a flip (#4018)",
+          "[onstep][telescope][pierside][settle]") {
+    Rig rig(false);
+    set_pier(rig, "B");
+    connect_paused(rig);
+    place(rig, kThirdOfAnHour, kWestStatus);
+    rig.driver->set_slew_settle_time(10);
+    REQUIRE_NOTHROW(rig.driver->set_side_of_pier(0));
+    show(rig, kGotoStatus);
+    REQUIRE(rig.driver->get_slewing());
+    CHECK(error_code_of([&] { rig.driver->set_site_latitude(10.0); }) == alpacacore::AlpacaError::InvalidOperation);
+    show(rig, kEastStatus);  // the flip has landed
+    CHECK(rig.driver->get_side_of_pier() == 0);
+    CHECK(rig.driver->get_slewing());
+    elapse(rig, std::chrono::seconds(9));
+    CHECK(rig.driver->get_slewing());
+    elapse(rig, std::chrono::seconds(1));
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// The :GU# of another command can show the landing before the poll that starts the settle time.
+TEST_CASE("OnStep pier side - a PulseGuide between the landing and its poll is refused with a settle time (#4113)",
+          "[onstep][telescope][pierside][settle]") {
+    Rig rig(false);
+    set_pier(rig, "B");
+    connect_paused(rig);
+    place(rig, kThirdOfAnHour, kWestStatus);
+    rig.driver->set_slew_settle_time(10);
+    REQUIRE_NOTHROW(rig.driver->set_side_of_pier(0));
+    show(rig, kGotoStatus);
+    rig.clock.advance(std::chrono::seconds(3));        // past the slew grace; the paused poll takes no tick
+    rig.mount->set_status(kEastStatus);                // the flip has landed, and no poll has seen it
+    REQUIRE_NOTHROW(rig.driver->set_side_of_pier(0));  // reads the landing, and has nothing to send
+    CHECK(rig.driver->get_slewing());
+    CHECK(error_code_of([&] { rig.driver->pulse_guide(2, 500); }) == alpacacore::AlpacaError::InvalidOperation);
+    CHECK(rig.mount->count(":Mge") == 0);
+}
+
 // Falsified by: a refused flip reporting success, leaving Slewing true, or sending a follow-up command.
 TEST_CASE("OnStep pier side - a refused flip raises and Slewing stays false", "[onstep][telescope][pierside]") {
     Rig rig(false);
@@ -427,8 +468,10 @@ TEST_CASE("OnStep pier side - a refused flip raises and Slewing stays false", "[
     CHECK_FALSE(rig.driver->get_slewing());
 }
 
-// Falsified by: an empty flip reply being taken as accepted, or the slew hold staying armed.
-TEST_CASE("OnStep pier side - a flip that gets no reply raises", "[onstep][telescope][pierside]") {
+// Falsified by: an empty flip reply being taken as accepted, the slew hold staying armed, or send_goto_locked()
+// throwing a refusal (InvalidOperation) or naming ":MS#" instead of the flip's command for an empty reply.
+TEST_CASE("OnStep pier side - a flip that gets no reply fails with a driver error that names :MNe#",
+          "[onstep][telescope][pierside]") {
     Rig rig(false);
     set_pier(rig, "B");
     connect_paused(rig);
@@ -438,7 +481,15 @@ TEST_CASE("OnStep pier side - a flip that gets no reply raises", "[onstep][teles
         rig.mount->mn_reply = "";
     }
     rig.mount->clear_log();
-    CHECK(error_code_of([&] { rig.driver->set_side_of_pier(0); }) != 0);
+    try {
+        rig.driver->set_side_of_pier(0);
+        FAIL("a flip with no reply was accepted");
+    } catch (const alpacacore::AlpacaException& ex) {
+        CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
+        const std::string message = ex.what();
+        CHECK(message.find("no :MNe# reply before the timeout") != std::string::npos);
+        CHECK(message.find(":MS#") == std::string::npos);
+    }
     CHECK(rig.mount->count(":MNe#") == 1);
     CHECK_FALSE(rig.driver->get_slewing());
 }

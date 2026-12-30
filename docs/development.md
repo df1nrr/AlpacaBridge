@@ -77,7 +77,7 @@ Runs ConformU against a connected AlpacaBridge device and processes the results:
 - Safety checks: refuses to PR from `main`, blocks on uncommitted changes and failing ConformU reports
 - Auto-detects direct contributor vs fork and handles both flows
 - Runs the pre-submission checklist (tests, ConformU, changelog fragment, SUPPORTED-DRIVERS, instruction files, license headers, SDK cleanup)
-- Runs the quick pre-flight (`scripts/ci_preflight.sh`, every gate that needs no build) before pushing; CI runs the build and test gates, and the review waits for them
+- Runs the quick pre-flight (`scripts/ci_preflight.sh`) before pushing; CI runs the build and test gates, and the review waits for them
 - Builds the PR title and a body that follows `.github/PULL_REQUEST_TEMPLATE.md` (thinking path, linked issues, what changed, falsified by, decision records, verification, risks, model used), then creates the PR via `gh`; the `pr-template` job in `.github/workflows/pr-body.yml` (`scripts/check_pr_template.py`) fails a PR whose body drops a template section or leaves one unfilled, links no issue with `Fixes`/`Closes`/`Resolves`/`Refs #N` (or the bold labels of an in-PR issue description), gives no command under Verification, or writes a bare `None` (no reason) under Falsified by
 - Watches for the automated review verdict and batches fixes into single pushes (every push restarts a full fresh review)
 
@@ -135,6 +135,7 @@ cmake --build AlpacaHTTP/build --parallel
 | `ALPACACORE_ENABLE_CELESTRON` | `OFF` | Celestron mounts |
 | `ALPACACORE_ENABLE_SVBONY` | `OFF` | SVBONY cameras |
 | `ALPACACORE_ENABLE_SVBONY_POWER` | `OFF` | SVBONY SV241 Pro power box (Switch; no SDK) |
+| `ALPACACORE_ENABLE_SVBONY_FOCUSER` | `OFF` | SVBONY SV242 focuser (no SDK) |
 | `ALPACACORE_ENABLE_TOUPTEK` | `OFF` | ToupTek cameras |
 | `ALPACACORE_ENABLE_ALTAIR` | `OFF` | Altair Astro cameras (ToupTek OEM; requires `ALPACACORE_ENABLE_TOUPTEK`) |
 | `ALPACACORE_ENABLE_PLAYERONE` | `OFF` | Player One cameras |
@@ -207,7 +208,9 @@ Before pushing, run the quick pre-flight:
 ./scripts/ci_preflight.sh
 ```
 
-The default run takes about a minute and builds nothing: clang-format, the Unicode/Trojan-Source scan, the Python gates (stress registration, ConformU reports, docs drift, connect-error hook, layering, contract sweep, and the PR-body gates when `PR_BODY_FILE` is set), the beta VERSION split, cppcheck on changed C/C++ files, and — when the relevant files changed — shellcheck, the web UI JavaScript gate (`node --check` for syntax plus `node --test` for the pure formatters in `AlpacaHTTP/web/format.js`, triggered by changes under `AlpacaHTTP/web/` or `AlpacaHTTP/tests/web/`), and zizmor. It also runs on macOS with the stock bash 3.2 (pass `PREFLIGHT_NO_INSTALL=1` there). `/submit-pr` runs it automatically. `./scripts/ci_preflight.sh --self-test` checks the script itself (bash 3.2 guards, empty-diff SKIPs, quick-run SKIPs, no bash 4 construct); the CI `static-checks` job runs it on every PR.
+The default run builds nothing. Both `/submit-pr` and `/pr-checker` use it, including on docs-only branches. It runs the Python gates and the unit tests under `scripts/tests`. Set `PR_BODY_FILE` to check a draft PR. The [script header](../scripts/ci_preflight.sh) lists the exceptions left to CI. Docs-drift check 34 compares the commands in the `static-checks` job with the script and flags any gap outside `CI_ONLY_STATIC_GATES`.
+
+It also runs on macOS with the stock bash 3.2 (pass `PREFLIGHT_NO_INSTALL=1` there). `./scripts/ci_preflight.sh --self-test` checks the script itself (bash 3.2 guards, empty-diff SKIPs, quick-run SKIPs, no bash 4 construct); the CI `static-checks` job runs it on every PR.
 
 The build and test gates are reported `[SKIP]` in that run, because CI runs them on every PR and the review bot waits for them before it reviews. `PREFLIGHT_FULL=1 ./scripts/ci_preflight.sh` runs them locally on an arm64 Linux host too: both build+test configurations (vendors OFF and ON), clang-tidy, and the ASan+UBSan pass, which is on by default inside a full run since #588 and runs last, after zizmor; `RUN_SANITIZERS=0` opts out. The opt-in `RUN_TSAN=1` and `RUN_SCAN_BUILD=1` passes build their own trees and run in either mode.
 
@@ -295,6 +298,13 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
   after 4.6 h; at 768M each its runaway mutants were killed alone at about 784 MB (#3274).
   The job now fails in seconds, right after checkout and before the build, when a row's workers times `memory_max` is over the runner's
   memory less a margin set in the script, naming the row and both values (`.github/scripts/mull-memory-check.sh`, #3516).
+- The same wrapper passes `--abort` to Catch2, so a mutant's run ends at the first failed check. One failure kills the
+  mutant, and a `[!shouldfail]` case that fails as expected does not count, so the verdicts stay the same. A survivor
+  and a mutant that hangs still take their full time.
+- `mutant_timeout_ms` must stay well above the clean run of the whole test binary, or the row fails at the warm-up
+  with `Original test failed (warmup run)` and `status: Timedout`. The `FAILED` lines above it are the `[!shouldfail]`
+  self-tests. It does not bound a mutant. The shared tests and mount scenarios make every driver's clean run longer:
+  in run 51933180844 WeeWX, Astroasis and GPhoto passed their 30 s, so set about twice the measured time.
 - Split by where the slow mutants are, not by mutant count: a mutant that hangs holds a worker for Mull's
   timeout (ten times the warm-up run, by the trial's reading). Bisque's protocol wrapper had 13% timeouts, so two
   rows share it, with only the small files next to it. Measure a shard's wall time on the first weekly run and move a boundary if
@@ -302,8 +312,13 @@ the union of their mutation IDs matches an unsharded build and that no ID appear
 - The weekly job passes `--no-mutant-output`. Mull otherwise keeps the output of each mutant in its own memory, outside
   the cap. With `--attempt` in place of `++attempt` in the CGX driver's `stop_axes_checked()`, the tests log over 1 GB
   in two minutes (#3716). Run a survivor by hand to read its output.
-- Celestron (#3672) uses 17 rows of 16 workers and six of 8 workers, at 768M per test, with libstdc++ assertions.
-  The six were three rows of 16 workers that lost their runner in run 49766611875, after 121 to 264 minutes. One of
+- Celestron (#3672) uses 24 rows of 16 workers and eight of 8 workers, at 768M per test, with libstdc++ assertions.
+  The clean run grew from 9.7 to 14.4 minutes in the week before run 51933180844, and six rows passed the
+  360-minute limit with 2 to 7 mutants left. Each became two rows.
+  In run 52025148641 the clean run took 16.8 minutes. Part-18 passed the limit with 2 mutants left, and part-19b and
+  part-20 took 317 and 336 minutes. Each of the three became two rows. A mutant that hangs now holds a worker for
+  168 minutes.
+  The eight were first three rows of 16 workers that lost their runner in run 49766611875, after 121 to 264 minutes. One of
   them lost it again with 8 workers (run 49915493015), so the worker count was not the cause.
   The full arm64 binary took 559 seconds after #3638 and the new tests. Across 4,648 distinct
   mutation IDs, the measured work would take about 3,300 minutes on 16 workers, which would fill
@@ -688,6 +703,7 @@ Most ConformU checks can be replicated without hardware. The key is knowing whic
 **Camera drivers** must also test:
 - `CameraState` and `PercentCompleted` throw `NotConnected` while disconnected, and `CameraState` is `Idle` when connected before the first exposure
 - `get_percent_completed_checked()` raises `InvalidOperation` unless `CameraState` is `Exposing` (the shared rule is tested once in `test_device_state.cpp`); add a per-driver case that the camera leaves `Exposing` after a completed and a failed exposure
+- The sensor, frame and readout mode properties (the list in `camera_disconnected_reads.h`) throw `NotConnected` while disconnected; the tier 2 contract sweep checks it (#4019)
 - `CoolerOn` and `CoolerPower` raise `PropertyNotImplemented` on a camera without a cooler
 - `IsPulseGuiding` throws `NotConnected` while disconnected; connected and idle, it is false, or `PropertyNotImplemented` where `CanPulseGuide` is false (#3831, #3922; `check_is_pulse_guiding_without_port()` in `camera_pulse_guide_checks.h`)
 - `ImageReady` is false before any exposure (or throws NotConnected)
@@ -793,6 +809,7 @@ The Debian package is built from the `debian/` directory. It installs:
 - Configuration under `/etc/alpacabridge`
 - Systemd unit `alpacabridge.service` running as the `alpacabridge` system user
 - The software-update helper: root-owned oneshot unit `alpacabridge-update.service`, its script `/usr/libexec/alpacabridge/software-update`, and the polkit rule `/usr/share/polkit-1/rules.d/50-alpacabridge-update.rules` that lets the service user start that one unit and the two `alpacabridge-channel@stable`/`@beta` update-channel units (helper `/usr/libexec/alpacabridge/set-update-channel`; see [software-update.md](software-update.md)). `debian/rules` passes only `alpacabridge.service` to `dh_installsystemd` so the helper never gets enable/start/restart snippets.
+- The suite-install helper: root-owned oneshot unit `alpacabridge-suite.service` and its script `/usr/libexec/alpacabridge/suite-install`, which installs the missing Ara packages and updates the installed ones. The same polkit rule names the unit, and it is kept out of the snippets the same way ([suite-install.md](suite-install.md)). Its repair unit, `alpacabridge-suite-repair.service`, starts with the board, by a link in the package, and does nothing when no update was cut off.
 
 ### Sanitized build for a rig session
 
@@ -810,7 +827,7 @@ The Debian package is built from the `debian/` directory. It installs:
 
 ## Scheduled run failures
 
-`.github/workflows/scheduled-failure.yml` runs after each scheduled or manually dispatched run of Nightly Build, CodeQL, OSV scan, Dependency updates, Link check, APT install check, ConformU fake, Lock closed threads, Stale, OpenSSF Scorecard and Mutation testing (weekly) on `main` (issue #1352). A failed, timed-out or never-started run opens one issue for its workflow (`Scheduled run failing: <workflow>`, labels `bug` and `P3`), or adds a comment with the run link when that issue is already open; the next successful run of that workflow closes it, unless one of that run's jobs was skipped (a Nightly Build run whose `check` job found the tag already at `HEAD` skips the build and the suite, so it does not show that the failure is fixed). A run that GitHub ends as cancelled because a job passed its `timeout-minutes` counts as timed out; the script reads the job's annotations to tell it from a cancel by a person, which changes nothing. The issue is found by the `<!-- scheduled-run: ... -->` marker in its body, so it can be retitled or relabelled. The rules are in `scripts/scheduled_run_issue.py`; to see what it would do for a run: `WORKFLOW_NAME="Nightly Build" CONCLUSION=failure RUN_URL=<url> HEAD_SHA=<sha> EVENT=schedule GH_REPO=open-astro/AlpacaBridge python3 scripts/scheduled_run_issue.py --dry-run`.
+`.github/workflows/scheduled-failure.yml` runs after each scheduled or manually dispatched run of Nightly Build, CodeQL, OSV scan, Dependency updates, Link check, APT install check, ConformU fake, Lock closed threads, Stale, OpenSSF Scorecard and Mutation testing (weekly) on `main` (issue #1352). A failed, timed-out or never-started run opens one issue for its workflow (`Scheduled run failing: <workflow>`, labels `bug`, `P3` and `needs-triage`), or adds a comment with the run link when that issue is already open; the next successful run of that workflow closes it, unless one of that run's jobs was skipped (a Nightly Build run whose `check` job found the tag already at `HEAD` skips the build and the suite, so it does not show that the failure is fixed). A run that GitHub ends as cancelled because a job passed its `timeout-minutes` counts as timed out; the script reads the job's annotations to tell it from a cancel by a person, which changes nothing. The issue is found by the `<!-- scheduled-run: ... -->` marker in its body, so it can be retitled or relabelled. The rules are in `scripts/scheduled_run_issue.py`; to see what it would do for a run: `WORKFLOW_NAME="Nightly Build" CONCLUSION=failure RUN_URL=<url> HEAD_SHA=<sha> EVENT=schedule GH_REPO=open-astro/AlpacaBridge python3 scripts/scheduled_run_issue.py --dry-run`.
 
 ## Link check
 
@@ -828,7 +845,7 @@ The Debian package is built from the `debian/` directory. It installs:
 
 ## Issue labels
 
-`.github/workflows/issue-labels.yml` runs when an issue is opened, reopened, labeled or unlabeled (issue #1361). Every issue should carry a type, a priority and a size label; the labels in each group are `GROUPS` in `scripts/check_issue_labels.py`, their one owner. An open issue missing any of the three gets one comment naming the missing groups; the comment is edited in place as labels change and deleted once all three are set. The workflow never labels or closes an issue, leaves closed issues alone (a comment left when an issue is closed is updated if it is reopened), and skips issues opened by a bot or labelled `dependencies` or `github_actions`. The comment is found by its `<!-- issue-labels -->` marker, and only a comment written by `github-actions[bot]` counts. The two issue templates pre-fill `bug` and `enhancement`. The rules are in `scripts/check_issue_labels.py` (the `static-checks` CI job runs its `--self-test`); to see what it would do for an issue: `ISSUE_NUMBER=<n> AUTHOR_LOGIN=<login> AUTHOR_TYPE=User GH_REPO=open-astro/AlpacaBridge python3 scripts/check_issue_labels.py --dry-run`.
+`.github/workflows/issue-labels.yml` runs when an issue is opened, reopened, labeled or unlabeled (issue #1361). Every issue should carry a type, a priority and a size label; the labels in each group are `GROUPS` in `scripts/check_issue_labels.py`, their one owner. An open issue missing any of the three gets one comment naming the missing groups; the comment is edited in place as labels change and deleted once all three are set. The workflow also keeps the triage state: an open issue with none of the [triage labels](agents/triage-labels.md) gets `needs-triage`, which is removed when another state is set; that page lists the issues that are exempt, `wayfinder:*` planning tickets among them. It changes no other label and never closes an issue, leaves closed issues alone (a comment left when an issue is closed is updated if it is reopened), and posts no comment on issues opened by a bot or labelled `dependencies` or `github_actions`. The comment is found by its `<!-- issue-labels -->` marker, and only a comment written by `github-actions[bot]` counts. The two issue templates pre-fill `bug` and `enhancement`. The rules are in `scripts/check_issue_labels.py` (the `static-checks` CI job runs its `--self-test`); to see what it would do for an issue: `ISSUE_NUMBER=<n> AUTHOR_LOGIN=<login> AUTHOR_TYPE=User GH_REPO=open-astro/AlpacaBridge python3 scripts/check_issue_labels.py --dry-run`.
 
 ## Locked closed threads
 
@@ -836,14 +853,19 @@ The Debian package is built from the `debian/` directory. It installs:
 
 ## Stale issues and pull requests
 
-`.github/workflows/stale.yml` runs every day (04:37 UTC) and on dispatch, through `actions/stale` (issue #1363). The policy for contributors:
+`.github/workflows/stale.yml` runs every day (04:37 UTC) and on dispatch (issue #1363). The policy for contributors:
 
-- An issue with no activity for 90 days is labelled `stale` with a comment, and closed 30 days later.
+- An issue with no activity for 30 days gets the `stale` label and one comment. The comment names the reporter and gives the date the issue will be closed. If there is still no activity on that date, 30 days later, it is closed as not planned.
+- Activity on an issue is any event on it (a comment, an edit, a label change, an assignment, a reopen), and also a mention in a pull request or in another issue. An open pull request that mentions the issue keeps it active for as long as that pull request itself moves.
 - A pull request with no activity for 30 days is labelled `stale` with a comment, and closed 14 days later. A draft pull request is labelled but never closed.
-- Any comment, push or label change removes the `stale` label and starts the count again, so a comment saying the thread still matters is enough to keep it open.
+- Any activity after the mark removes the `stale` label and starts the count again, so a comment saying the thread still matters is enough to keep it open.
 - Issues and pull requests labelled `P1`, `P2`, `on hold`, `testing` or `safe-to-review` are never marked.
 
-It starts as a dry run (`debug-only: 'true'` in both steps): the run log lists what it would mark and close, and nothing is changed. The maintainer creates the `stale` label, reads two weeks of logs, and turns it on in a later PR. `scheduled-failure.yml` watches it by workflow name.
+Issues are handled by `scripts/stale_issues.py`, because `actions/stale` reads only an issue's `updated_at`, which GitHub does not change for a mention. It changes at most 30 issues in one run, and a failed read of GitHub fails the run before anything is changed. To see locally what it would do: `GH_REPO=open-astro/AlpacaBridge python3 scripts/stale_issues.py --dry-run`.
+
+Pull requests are handled by `actions/stale`, which reads `updated_at`.
+
+The daily run is live for both. A run by hand is a dry run for both unless you clear its `dry-run` box: the run log lists what it would mark and close, and nothing is changed. `scheduled-failure.yml` watches the workflow by name.
 
 ## OpenSSF Scorecard
 

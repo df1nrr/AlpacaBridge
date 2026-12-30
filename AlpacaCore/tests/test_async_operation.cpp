@@ -652,6 +652,43 @@ TEST_CASE("AsyncOperation - replaced sees superseded, aborted sees cancelled", "
     }
 }
 
+// Issue #4057: a body that lost its claim ends itself. The slot may hold a newer body by then, which must run on.
+TEST_CASE("AsyncOperation - cancel_own ends the calling body and never the one that replaced it",
+          "[util][async_operation][unit][issue4057]") {
+    Harness h;
+    auto older = probe();
+    auto gate = h.gate();
+    REQUIRE(h.start_within([older, gate, &h](OperationContext& ctx) {
+        older->entered = true;
+        gate->wait();
+        h.op->cancel_own(ctx);
+        older->wait_result = ctx.wait_for(1h) ? 1 : 0;
+        older->reason = ctx.stop_reason();
+        older->exited = true;
+    }));
+    REQUIRE(wait_until([&] { return older->entered.load(); }));
+
+    SECTION("the current body ends at its next wait") {
+        gate->open();
+        REQUIRE(wait_until([&] { return older->exited.load(); }));
+        CHECK(older->wait_result == 0);
+        CHECK(older->reason.load() == StopReason::Cancelled);
+    }
+
+    SECTION("a replaced body leaves the newer one running") {
+        auto newer = probe();
+        REQUIRE(h.start_within(waiting_body(newer, 100ms)));
+        REQUIRE(h.clock.wait_for_waiters(1, kBound));
+        gate->open();
+        REQUIRE(wait_until([&] { return older->exited.load(); }));
+        CHECK(older->reason.load() == StopReason::Superseded);
+        h.clock.advance(100ms);
+        REQUIRE(wait_until([&] { return newer->exited.load(); }));
+        CHECK(newer->wait_result == 1);  // its full time passed: nothing cancelled it
+        CHECK(newer->reason.load() == StopReason::None);
+    }
+}
+
 // #2586: live() is running() minus a body told to stop. A cancelled or
 // superseded body still winding down is running() but not live(), so a driver
 // can tell a live operation from one that only has to return.
@@ -980,6 +1017,44 @@ TEST_CASE("AsyncOperation - a body on a tracking fake clock counts as woken unti
     release_quick.set_value();
     REQUIRE(clock.wait_for_woken_settled(20s));
     op.cancel_all_and_join();
+}
+
+// #3909: a wait that another thread ends, as the release of a state poll held off the line.
+TEST_CASE("FakeTaskClock - a tracked body counts as woken when another thread ends its wait",
+          "[util][async_operation][unit]") {
+    using namespace std::chrono_literals;
+    FakeTaskClock clock;
+    clock.set_track_task_starts(true);
+    OperationGeneration generation;
+    AsyncOperation op("test", generation, clock);
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool held = true;
+    std::promise<void> left_wait, finish;
+    auto finished = finish.get_future().share();
+    op.start([&, finished](OperationContext&) {
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            (void)clock.wait_for(lock, cv, 10s, [&held] { return !held; });
+        }
+        left_wait.set_value();
+        finished.wait();  // the exchange (real time)
+    });
+    const bool parked = clock.wait_for_waiters(1, 20s);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        held = false;
+    }
+    cv.notify_all();
+    const bool left = left_wait.get_future().wait_for(20s) == std::future_status::ready;
+    const bool settled_early = clock.wait_for_woken_settled(50ms);
+    finish.set_value();
+    const bool settled = clock.wait_for_woken_settled(20s);
+    op.cancel_all_and_join();
+    REQUIRE(parked);
+    REQUIRE(left);
+    CHECK_FALSE(settled_early);
+    CHECK(settled);
 }
 
 // #3779: the clock settles a body only once the slot reads it as returned; before that a step could still see it run.

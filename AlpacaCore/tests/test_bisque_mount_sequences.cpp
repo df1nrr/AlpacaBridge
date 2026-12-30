@@ -46,7 +46,9 @@ WireMount make_mount(FakeTaskClock& clock) {
             .stop_reply = "|No error. Error = 0.OK#",
             .go_to = "SlewToRaDec",
             .jog_start = "DoCommand(9,",
-            .reply_timeout = 800ms};
+            .unpark = "Tele.Unpark()",
+            .reply_timeout = 800ms,
+            .traits = {.jog_rate = 256 * 15.0411 / 3600}};
 }
 
 }  // namespace
@@ -58,5 +60,12 @@ TEST_CASE("Bisque - seeded commands keep the reported motion consistent with the
 }
 
 TEST_CASE("Bisque - shared motion scenarios", "[bisque][telescope][unit][mount-scenarios]") {
-    alpacacore::test::MountScenarios::run([] { return std::make_unique<WireSequence>(make_mount); }, {});
+    alpacacore::test::MountScenarios::run(
+        [] { return std::make_unique<WireSequence>(make_mount); },
+        {.skips = {{alpacacore::test::Scenario::UnseenGoToStopIsOwed, alpacacore::test::kNoCheckAtRest},
+                   {alpacacore::test::Scenario::SetParkAfterReconnect,
+                    "Slewing covers only a slew of this session (#3921)"},
+                   {alpacacore::test::Scenario::EarlierSlewAbortOutlivesDisconnect,
+                    "Slewing covers only a slew of this session (#3921)"}},
+         .one_mount_per_bridge = true});
 }

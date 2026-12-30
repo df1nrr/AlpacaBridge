@@ -99,13 +99,25 @@ TEST_CASE("PrimaLuceLab ARCO Rotator Driver - Device specifics once connected", 
     CHECK(driver->get_step_size() == Catch::Approx(1.0 / 3600.0));     // 1 arcsec per step
     CHECK(driver->get_reverse() == false);
     CHECK(driver->get_is_moving() == false);
-    CHECK(driver->get_description().find("plugged into the ESATTO") != std::string::npos);
-    CHECK(driver->get_description().find("SN ARC00042") != std::string::npos);
+    CHECK(driver->get_description() == "PrimaLuceLab ARCO rotator on ESATTO (" + fake.slave_path() + "), SN ARC00042");
 
     const auto state = driver->get_device_state();
     bool has_position = false;
     for (const auto& s : state) has_position = has_position || s.name == "Position";
     CHECK(has_position);
+}
+
+// Issue #4020: ASCOM allows 64 characters. The focuser, the port and the serial number together are longer.
+// Falsified by: primalucelab_rotator_driver.cpp get_description() appending every part without describe_device().
+TEST_CASE("PrimaLuceLab ARCO Rotator Driver - Description leaves out the part that does not fit",
+          "[primalucelab][rotator][unit]") {
+    TempSyncOffsetDir dir;
+    FakePrimaLuceLab fake;
+    FakeTaskClock clock;
+    fake.set_modname("SESTOSENSO3");
+    fake.set_firmware("1.0.9");
+    auto driver = connected_rotator(fake, clock);
+    CHECK(driver->get_description() == "PrimaLuceLab ARCO rotator on SESTO SENSO 3 (" + fake.slave_path() + ")");
 }
 
 TEST_CASE("PrimaLuceLab ARCO Rotator Driver - Value range validation", "[primalucelab][rotator][unit]") {
@@ -695,6 +707,19 @@ TEST_CASE("PrimaLuceLab ARCO Rotator Driver - a refused superseding move leaves 
         REQUIRE(halted);
         CHECK_FALSE(driver->get_is_moving());
     }
+}
+
+// Issue #3922: a failed write read as an unanswered command, so the move returned and IsMoving read true.
+TEST_CASE("PrimaLuceLab ARCO Rotator Driver - a move that was never written throws and does not read moving",
+          "[primalucelab][rotator][unit]") {
+    TempSyncOffsetDir dir;
+    FakePrimaLuceLab fake;
+    FakeTaskClock clock;
+    auto driver = connected_rotator(fake, clock);
+    const alpacacore::test::RefusedWrite refused("\"MOVE_ABS\"");
+    require_alpaca_error([&] { driver->move_absolute(90.0); }, AlpacaError::DriverException);
+    CHECK(driver->get_connected());
+    CHECK_FALSE(driver->get_is_moving());
 }
 
 // Falsified by: primalucelab_rotator_driver.cpp seams_for_testing() casting without a check.

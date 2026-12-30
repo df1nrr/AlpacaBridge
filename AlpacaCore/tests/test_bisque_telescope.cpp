@@ -42,6 +42,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -94,7 +95,7 @@ struct DisconnectBisqueWrapper {
 };
 
 // A connected driver on a fake TheSkyX, for the members whose answer depends on being connected (NotConnected
-// precedes ValueNotSet, #2075). The server is declared first, so it outlives the driver.
+// precedes InvalidOperation, #2075). The server is declared first, so it outlives the driver.
 struct ConnectedFakeBisque {
     alpacacore::test::FakeMountServer server{[](const std::string& chunk) {
         // A wrapped command (try { ... } Out = 'OK#') wants TheSkyX's success text; the handshake and queries take
@@ -158,6 +159,9 @@ bool motion_failed(alpacacore::TelescopeDriver& driver) {
 // mount's reply) -> the reply sent. The mount has already applied the command.
 using ReplyEdit = std::function<std::string(const std::string&, const std::string&)>;
 
+// Degrees per second: the 128x sidereal preset, one of the AxisRates.
+constexpr double kJogRate = 128 * 15.0411 / 3600.0;
+
 // A connected Bisque driver on a FakeTaskClock over the stateful mount fake.
 struct ClockedBisque {
     alpacacore::test::FakeBisqueMount mount;
@@ -174,6 +178,9 @@ struct ClockedBisque {
 
     explicit ClockedBisque(bool connect = true) {
         REQUIRE(server.ok());
+        // Each settle also waits for the bodies the driver has just started and for those that end without a wait, so
+        // a clock step cannot pass a stop check that a cap or another body starts between two steps.
+        clock.set_track_task_starts(true);
         driver = alpacacore::vendor::bisque::create_bisque_telescope(0, loopback(server.port()), clock);
         if (connect) this->connect();
     }
@@ -189,12 +196,18 @@ struct ClockedBisque {
     // Virtual time that passed since the connect: it moves only when the
     // driver slept on the clock, so a wait on real time leaves it at zero.
     std::chrono::nanoseconds virtual_elapsed() const { return clock.now() - start; }
-    // A non-zero MoveAxis, then waits until its cap body waits on the clock: a replaced body may still be registered
-    // for a moment, so the rendezvous is the wait count, which only the new body's wait raises (#2651).
+    // Waits until the driver bodies started since `starts` (clock.task_start_count() before the command), at least
+    // `count` of them, wait on the clock. It names the bodies themselves: the wait count also grows when another thread
+    // waits next (a Park poll that still reads its IsParked reply, say), and a clock step taken then is lost to a stop
+    // check that starts late.
+    void wait_for_bodies(std::size_t starts, std::size_t count = 1) {
+        REQUIRE(clock.wait_for_started_tasks(starts, count, std::chrono::seconds(5)));
+    }
+    // A non-zero MoveAxis, then waits until its cap body waits on the clock (#2651).
     void move(int axis, double rate) {
-        const auto before = clock.wait_count();
+        const auto starts = clock.task_start_count();
         REQUIRE_NOTHROW(driver->move_axis(axis, rate));
-        REQUIRE(clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+        wait_for_bodies(starts);
     }
     // Moves virtual time by `jump`, then 4 s more in 500 ms steps, each settled: a cap body's verified stop reads once
     // per step (#2651).
@@ -206,24 +219,30 @@ struct ClockedBisque {
             REQUIRE(clock.wait_for_woken_settled(std::chrono::seconds(5)));
         }
     }
-    // #2699: waits until a slew stop the driver started itself waits on the clock (the only waiter: the poll is
-    // paused), then drives its verified stop as advance_caps() does. A driver with no such stop leaves no waiter; the
-    // case's own checks then fail.
+    // #2699: waits until a slew stop the driver started itself waits on the clock, beside a slew or a Park that waits
+    // there too, then drives its verified stop as advance_caps() does. A driver with no such stop leaves no waiter;
+    // the case's own checks then fail.
     void settle_slew_stop() {
-        static_cast<void>(clock.wait_for_waiters(1, std::chrono::seconds(5)));
+        static_cast<void>(clock.wait_for_quiescent(std::chrono::seconds(5)));
         advance_caps(std::chrono::seconds(0));
     }
     // AbortSlew of a running slew, then waits until its stop check (#2966) waits on the clock, as move() does.
     void abort() {
+        const auto starts = clock.task_start_count();
+        REQUIRE_NOTHROW(driver->abort_slew());
+        wait_for_bodies(starts);
+    }
+    // AbortSlew of a mount the driver knows to be at rest: it owes no check.
+    void abort_idle() {
         const auto before = clock.wait_count();
         REQUIRE_NOTHROW(driver->abort_slew());
-        REQUIRE(clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+        CHECK_FALSE(clock.wait_for_wait_count(before + 1, std::chrono::milliseconds(200)));
     }
     // The same for a MoveAxis stop of a jogging axis (#3701).
     void stop(int axis) {
-        const auto before = clock.wait_count();
+        const auto starts = clock.task_start_count();
         REQUIRE_NOTHROW(driver->move_axis(axis, 0.0));
-        REQUIRE(clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+        wait_for_bodies(starts);
     }
     ~ClockedBisque() {
         if (driver) driver->set_connected(false);
@@ -506,13 +525,21 @@ TEST_CASE("Bisque Telescope Driver - Axis Rate Ranges", "[bisque][telescope][uni
 
     // Primary axis (RA/Azimuth)
     auto primary = driver->get_axis_rate_range(0);
-    REQUIRE(primary.first == 0.0);
+    REQUIRE(primary.first > 0.0);
     REQUIRE(primary.second > primary.first);
 
     // Secondary axis (Dec/Altitude)
     auto secondary = driver->get_axis_rate_range(1);
-    REQUIRE(secondary.first == 0.0);
+    REQUIRE(secondary.first > 0.0);
     REQUIRE(secondary.second > secondary.first);
+
+    // One range of one rate for each open-loop speed (#3909).
+    const auto rates = driver->get_axis_rate_ranges(0);
+    REQUIRE(rates.size() == 9);
+    CHECK(rates.front().first == primary.first);
+    CHECK(rates.back().second == primary.second);
+    for (const auto& [low, high] : rates) CHECK(low == high);
+    CHECK(driver->get_axis_rate_ranges(1) == rates);
 
     // Tertiary axis not supported
     auto tertiary_ranges = driver->get_axis_rate_ranges(2);
@@ -525,7 +552,7 @@ TEST_CASE("Bisque Telescope Driver - Axis Rate Ranges", "[bisque][telescope][uni
     require_alpaca_error([&]() { (void)driver->get_axis_rate_ranges(3); }, alpacacore::AlpacaError::InvalidValue);
 }
 
-// Reading a target back needs a connection (NotConnected precedes ValueNotSet, #2075), so the round trip runs on a
+// Reading a target back needs a connection (NotConnected precedes InvalidOperation, #2075), so the round trip runs on a
 // connected driver; the disconnected answer is pinned by the contract sweep and by the independence case below.
 TEST_CASE("Bisque Telescope Driver - Target Coordinate Persistence", "[bisque][telescope][unit]") {
     ConnectedFakeBisque mount;
@@ -553,11 +580,8 @@ TEST_CASE("Bisque Telescope Driver - Target Coordinate Persistence", "[bisque][t
 }
 
 TEST_CASE("Bisque Telescope Driver - Site Property Validation", "[bisque][telescope][unit]") {
-    alpacacore::vendor::bisque::ConnectionInfo conn;
-    conn.host = "localhost";
-    conn.tcp_port = 3040;
-
-    auto driver = alpacacore::vendor::bisque::create_bisque_telescope(0, conn);
+    ConnectedFakeBisque mount;  // the site reads need a connection (#3921)
+    auto& driver = mount.driver;
 
     require_alpaca_error([&]() { driver->set_site_elevation(-300.1); }, alpacacore::AlpacaError::InvalidValue);
     require_alpaca_error([&]() { driver->set_site_elevation(10000.1); }, alpacacore::AlpacaError::InvalidValue);
@@ -620,7 +644,7 @@ TEST_CASE("Bisque Telescope Driver - ASCOM Error Codes", "[bisque][telescope][un
 
 // open-astro#346, the shape #304 fixed on the Sky-Watcher driver: ASCOM treats
 // TargetRightAscension and TargetDeclination as independent properties, each
-// throwing ValueNotSet until that property itself has been written. One shared
+// throwing InvalidOperation until that property itself has been written. One shared
 // flag let a write to either unlock both, so a client reading the target it
 // did not set got a default 0 rather than an error -- which ConformU reports as
 // "Read before write should generate an error and didn't".
@@ -630,7 +654,7 @@ TEST_CASE("Bisque Telescope Driver - the two target properties are independent",
     conn.tcp_port = 3040;
     auto driver = alpacacore::vendor::bisque::create_bisque_telescope(0, conn);
 
-    // Disconnected, a read answers NotConnected before it can answer ValueNotSet (#2075), so the getters'
+    // Disconnected, a read answers NotConnected before it can answer InvalidOperation (#2075), so the getters'
     // independence is checked on a connected driver below.
     require_alpaca_error([&]() { (void)driver->get_target_right_ascension(); }, alpacacore::AlpacaError::NotConnected);
     require_alpaca_error([&]() { (void)driver->get_target_declination(); }, alpacacore::AlpacaError::NotConnected);
@@ -647,20 +671,23 @@ TEST_CASE("Bisque Telescope Driver - the two target properties are independent",
     ConnectedFakeBisque mount;
     auto& connected = *mount.driver;
     // Neither written yet: both refuse.
-    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_right_ascension(); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // RA alone unlocks RA alone. This is the assertion that fails on one
     // shared flag: Dec used to read back 0.0 here.
     connected.set_target_right_ascension(7.25);
     CHECK(connected.get_target_right_ascension() == 7.25);
-    require_alpaca_error([&]() { (void)connected.get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)connected.get_target_declination(); },
+                         alpacacore::AlpacaError::InvalidOperation);
 
     // SlewToTarget, SlewToTargetAsync and SyncToTarget still need BOTH halves: a half-set pair must refuse
     // rather than slew to a default Dec.
-    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { connected.slew_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.slew_to_target_async(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { connected.sync_to_target(); }, alpacacore::AlpacaError::InvalidOperation);
 
     // Once Dec is written too, both read back.
     connected.set_target_declination(-30.25);
@@ -687,7 +714,7 @@ TEST_CASE("Bisque Telescope Driver - non-finite input is rejected", "[bisque][te
         require_alpaca_error([&]() { mount.driver->set_target_declination(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_declination(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("TargetRightAscension") {
         require_alpaca_error([&]() { driver->set_target_right_ascension(nan); }, alpacacore::AlpacaError::InvalidValue);
@@ -695,22 +722,25 @@ TEST_CASE("Bisque Telescope Driver - non-finite input is rejected", "[bisque][te
         require_alpaca_error([&]() { mount.driver->set_target_right_ascension(nan); },
                              alpacacore::AlpacaError::InvalidValue);
         require_alpaca_error([&]() { (void)mount.driver->get_target_right_ascension(); },
-                             alpacacore::AlpacaError::ValueNotSet);
+                             alpacacore::AlpacaError::InvalidOperation);
     }
     SECTION("SiteElevation") {
-        driver->set_site_elevation(120.0);
-        require_alpaca_error([&]() { driver->set_site_elevation(nan); }, alpacacore::AlpacaError::InvalidValue);
-        CHECK(driver->get_site_elevation() == 120.0);
+        ConnectedFakeBisque mount;  // the site reads need a connection (#3921)
+        mount.driver->set_site_elevation(120.0);
+        require_alpaca_error([&]() { mount.driver->set_site_elevation(nan); }, alpacacore::AlpacaError::InvalidValue);
+        CHECK(mount.driver->get_site_elevation() == 120.0);
     }
     SECTION("SiteLatitude") {
-        driver->set_site_latitude(35.0);
-        require_alpaca_error([&]() { driver->set_site_latitude(nan); }, alpacacore::AlpacaError::InvalidValue);
-        CHECK(driver->get_site_latitude() == 35.0);
+        ConnectedFakeBisque mount;  // the site reads need a connection (#3921)
+        mount.driver->set_site_latitude(35.0);
+        require_alpaca_error([&]() { mount.driver->set_site_latitude(nan); }, alpacacore::AlpacaError::InvalidValue);
+        CHECK(mount.driver->get_site_latitude() == 35.0);
     }
     SECTION("SiteLongitude") {
-        driver->set_site_longitude(-106.0);
-        require_alpaca_error([&]() { driver->set_site_longitude(nan); }, alpacacore::AlpacaError::InvalidValue);
-        CHECK(driver->get_site_longitude() == -106.0);
+        ConnectedFakeBisque mount;  // the site reads need a connection (#3921)
+        mount.driver->set_site_longitude(-106.0);
+        require_alpaca_error([&]() { mount.driver->set_site_longitude(nan); }, alpacacore::AlpacaError::InvalidValue);
+        CHECK(mount.driver->get_site_longitude() == -106.0);
     }
     // Bisque's guide-rate setter has no range check at all, so infinity gets
     // through as well as NaN.
@@ -771,8 +801,8 @@ TEST_CASE("Bisque Telescope Driver - non-finite slew coordinates and MoveAxis ra
         CHECK_NOTHROW(validate_ra_dec(0.0, -90.0));
         CHECK_NOTHROW(validate_ra_dec(23.999, 90.0));
         CHECK_NOTHROW(validate_move_axis_rate(0.0));
-        CHECK_NOTHROW(validate_move_axis_rate(-2.0));
-        CHECK_NOTHROW(validate_move_axis_rate(2.0));
+        CHECK_NOTHROW(validate_move_axis_rate(-512 * 15.0411 / 3600.0));
+        CHECK_NOTHROW(validate_move_axis_rate(512 * 15.0411 / 3600.0));
     }
 }
 
@@ -806,7 +836,7 @@ TEST_CASE("Bisque Telescope Driver - non-finite slew, sync and MoveAxis argument
     require_alpaca_error([&]() { driver->slew_to_coordinates(12.0, 10.0); }, AlpacaError::NotConnected);
     require_alpaca_error([&]() { driver->slew_to_coordinates_async(12.0, 10.0); }, AlpacaError::NotConnected);
     require_alpaca_error([&]() { driver->sync_to_coordinates(12.0, 10.0); }, AlpacaError::NotConnected);
-    require_alpaca_error([&]() { driver->move_axis(0, 1.0); }, AlpacaError::NotConnected);
+    require_alpaca_error([&]() { driver->move_axis(0, kJogRate); }, AlpacaError::NotConnected);
 }
 
 // #627: on a driver connected over FakeMountServer, the same arguments are
@@ -856,12 +886,12 @@ TEST_CASE("Bisque Telescope Driver - connected slew, sync and MoveAxis refuse no
     }
     CHECK(motion_commands_sent() - baseline == 0);
     // Nothing was stored as a target either.
-    require_alpaca_error([&]() { (void)driver->get_target_right_ascension(); }, AlpacaError::ValueNotSet);
-    require_alpaca_error([&]() { (void)driver->get_target_declination(); }, AlpacaError::ValueNotSet);
+    require_alpaca_error([&]() { (void)driver->get_target_right_ascension(); }, AlpacaError::InvalidOperation);
+    require_alpaca_error([&]() { (void)driver->get_target_declination(); }, AlpacaError::InvalidOperation);
 
     // The fake is live: a finite MoveAxis rate does reach it.
     const auto before_move = motion_commands_sent();
-    CHECK_NOTHROW(driver->move_axis(0, 1.0));
+    CHECK_NOTHROW(driver->move_axis(0, kJogRate));
     CHECK(motion_commands_sent() - before_move == 1);
     driver->set_connected(false);
 }
@@ -1423,26 +1453,28 @@ TEST_CASE("Bisque FindHome - polls IsSlewComplete until TheSkyX has homed", "[bi
 // retired body polls IsSlewComplete once more, for a home the client ended).
 TEST_CASE("Bisque FindHome - an AbortSlew that lands on its reply ends it before the first IsSlewComplete",
           "[bisque][telescope][findhome][taskclock]") {
-    alpacacore::test::ClockReadHold hold;
+    alpacacore::test::Latch answered;
     ClockedBisque rig;
-    const alpacacore::test::ReleaseLatchOnExit release{hold.latch};
-    rig.clock.set_track_task_starts(true);  // so the settle below also waits for the released body to return
-    rig.mount.find_home_ms = 1000000;       // TheSkyX homes until the Abort
-    hold.arm(rig.clock, 1);                 // the body's first read, right after the FindHome reply
+    const alpacacore::test::ReleaseLatchOnExit release{answered};
+    rig.mount.find_home_ms = 1000000;  // TheSkyX homes until the Abort
+    // Not a hold at a clock read: the first ones after the reply are under the locks AbortSlew needs, so it would wait
+    // until the hold runs out and then race the body's first poll.
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).home_answered.set([&] { answered.block(); });
     REQUIRE_NOTHROW(rig.driver->find_home());
-    REQUIRE(hold.latch.wait_entered());
+    REQUIRE(answered.wait_entered());
     REQUIRE(rig.mount.find_home_commands.load() == 1);
     REQUIRE_NOTHROW(rig.driver->abort_slew());
-    const int polls = rig.mount.slew_complete_queries.load();
-    hold.latch.release();
+    REQUIRE(rig.mount.slew_complete_queries.load() == 0);
+    answered.release();
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
-    CHECK(rig.mount.slew_complete_queries.load() == polls);
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(rig.mount.slew_complete_queries.load() == 0);
+    // the AbortSlew's stop check (#3921), which may start late on a busy host
+    CHECK(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 400, std::chrono::milliseconds(250)));
     CHECK_FALSE(rig.driver->get_at_home());
 }
 
 // #3371: an AbortSlew that lands while TheSkyX's last "complete" is on its way ends the home: the mount is not reported
-// at home. The reply is held until the AbortSlew has cleared Slewing; its own Abort() waits for that reply.
+// at home. The reply is held until the AbortSlew has ended the home; its own Abort() waits for that reply.
 // Falsified by: bisque_telescope_driver.cpp run_home_poll delete the "if (!owns()) return;" after its loop (AtHome
 // reads true for a home the client ended).
 TEST_CASE("Bisque FindHome - an AbortSlew that lands on the last IsSlewComplete reply leaves AtHome false",
@@ -1452,15 +1484,15 @@ TEST_CASE("Bisque FindHome - an AbortSlew that lands on the last IsSlewComplete 
     std::atomic<bool> aborted{false};
     std::atomic<int> code{-1};
     ClockedBisque rig;
-    rig.clock.set_track_task_starts(true);  // so the settle below also waits for the body to return
     rig.mount.find_home_ms = 1000000;
     rig.set_edit([&](const std::string& command, const std::string& reply) {
         if (command.find("IsSlewComplete") != std::string::npos && arm.exchange(false)) {
             aborter = std::thread([&] { code = error_code_of([&] { rig.driver->abort_slew(); }); });
-            aborted = wait_real([&] { return !rig.driver->get_slewing(); });
+            static_cast<void>(wait_real([&] { return aborted.load(); }));
         }
         return reply;
     });
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stopping.set([&] { aborted = true; });
     REQUIRE_NOTHROW(rig.driver->find_home());
     REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
     rig.mount.find_home_ms = 0;  // the next reply is "complete"
@@ -1473,7 +1505,8 @@ TEST_CASE("Bisque FindHome - an AbortSlew that lands on the last IsSlewComplete 
     CHECK(code.load() == 0);
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     CHECK_FALSE(rig.driver->get_at_home());
-    CHECK_FALSE(rig.driver->get_slewing());
+    // the AbortSlew's stop check (#3921), which may start late on a busy host
+    CHECK(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 400, std::chrono::milliseconds(250)));
 }
 
 // Falsified by: bisque_telescope_driver.cpp, find_home: drop last_error from the 300 s timeout message.
@@ -1566,26 +1599,26 @@ TEST_CASE("Bisque AtHome - MoveAxis at a nonzero rate clears it and a stop does 
     // A zero rate is a stop, not a motion start.
     REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.0));
     CHECK(rig.driver->get_at_home());
-    REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(1, kJogRate));
     CHECK_FALSE(rig.driver->get_at_home());
     REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.0));
     CHECK_FALSE(rig.driver->get_at_home());
 
     home(rig);
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, -0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, -kJogRate));
     CHECK_FALSE(rig.driver->get_at_home());
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
 }
 
-// #2582: Bisque's MoveAxis stop is |rate| < 1e-9, strictly under. A rate of 1e-9 starts a jog; 1e-10, -1e-10 and the
-// largest double under 1e-9 stop the axis. Green before and after the threshold moved into the gate limits; it pins
-// that the move doesn't change where the stop starts.
-TEST_CASE("Bisque MoveAxis - 1e-9 is a move and a smaller rate is a stop (#2582)",
+// #2582: Bisque's MoveAxis stop is |rate| < 1e-9, strictly under. A rate of 1e-9 is no stop, and AxisRates does not
+// list it, so it is refused; 1e-10, -1e-10 and the largest double under 1e-9 stop the axis.
+TEST_CASE("Bisque MoveAxis - 1e-9 is refused and a smaller rate is a stop (#2582)",
           "[bisque][telescope][unit][moveaxis]") {
     const double stop_rate = GENERATE(1e-10, -1e-10, std::nextafter(1e-9, 0.0));
     CAPTURE(stop_rate);
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 1e-9));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
+    require_alpaca_error([&] { rig.driver->move_axis(0, 1e-9); }, alpacacore::AlpacaError::InvalidValue);
     CHECK(rig.mount.move_starts.load() == 1);
     CHECK(rig.mount.move_stops.load() == 0);
     CHECK(rig.driver->get_slewing());
@@ -1596,7 +1629,7 @@ TEST_CASE("Bisque MoveAxis - 1e-9 is a move and a smaller rate is a stop (#2582)
 }
 
 // #2808: ITelescopeV4 MoveAxis raises InvalidValue for a rate outside AxisRates (ConformU "MoveAxis Primary/Secondary
-// ... move axis value > maximum rate"). AxisRates is 0 to 512x sidereal on both axes, so a |rate| above the maximum is
+// ... move axis value > maximum rate"). AxisRates ends at 512x sidereal on both axes, so a |rate| above the maximum is
 // refused before the connection check and sends no start; exactly the maximum, either sign, still moves.
 TEST_CASE("Bisque MoveAxis - a rate beyond the AxisRates maximum is InvalidValue and the maximum moves (#2808)",
           "[bisque][telescope][unit][moveaxis]") {
@@ -1604,8 +1637,7 @@ TEST_CASE("Bisque MoveAxis - a rate beyond the AxisRates maximum is InvalidValue
     const double sign = GENERATE(1.0, -1.0);
     CAPTURE(axis, sign);
     ClockedBisque rig;
-    const auto [min_rate, max_rate] = rig.driver->get_axis_rate_range(axis);
-    REQUIRE(min_rate == 0.0);
+    const double max_rate = rig.driver->get_axis_rate_range(axis).second;
 
     require_alpaca_error([&] { rig.driver->move_axis(axis, sign * (max_rate + 1.0)); },
                          alpacacore::AlpacaError::InvalidValue);
@@ -1624,9 +1656,9 @@ TEST_CASE("Bisque MoveAxis - a rate beyond the AxisRates maximum is InvalidValue
                          alpacacore::AlpacaError::InvalidValue);
 }
 
-// Mull #2959: MoveAxis picks the open-loop preset nearest the rate, in multiples of sidereal, and sends its index in
-// DoCommand(9,'direction|index'). Each preset rate must send its own index; a positive axis 0 rate is East (2).
-TEST_CASE("Bisque Telescope Driver - MoveAxis sends the index of the nearest open-loop rate preset",
+// Mull #2959: MoveAxis sends the index of the rate's open-loop preset in DoCommand(9,'direction|index'). Each preset
+// rate must send its own index; a positive axis 0 rate is East (2).
+TEST_CASE("Bisque Telescope Driver - MoveAxis sends the index of the open-loop rate preset and takes no other rate",
           "[bisque][telescope][unit][moveaxis]") {
     ClockedBisque rig;
     std::mutex starts_mutex;
@@ -1648,13 +1680,22 @@ TEST_CASE("Bisque Telescope Driver - MoveAxis sends the index of the nearest ope
         REQUIRE(starts.size() == static_cast<std::size_t>(index + 1));
         CHECK(starts.back() == "2|" + std::to_string(index));
     }
-    // Exactly halfway between 1x and 2x sidereal, keep the lower preset.
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 1.5 * (15.0411 / 3600.0)));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
+    // A rate TheSkyX cannot turn the axis at is refused, not rounded, connected or not (#3909).
+    auto disconnected = alpacacore::vendor::bisque::create_bisque_telescope(0, loopback(rig.server.port()));
+    for (const double sidereal : {0.5, 1.5, 16.0, 300.0}) {
+        CAPTURE(sidereal);
+        for (const double rate : {sidereal * 15.0411 / 3600.0, -sidereal * 15.0411 / 3600.0}) {
+            require_alpaca_error([&] { rig.driver->move_axis(0, rate); }, alpacacore::AlpacaError::InvalidValue);
+            require_alpaca_error([&] { disconnected->move_axis(1, rate); }, alpacacore::AlpacaError::InvalidValue);
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(starts_mutex);
-        REQUIRE(starts.size() == 10);
-        CHECK(starts.back() == "2|0");
+        CHECK(starts.size() == 9);
     }
+    // A client that sends the AxisRates value back through text loses its last digits.
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0041781));
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
 }
 
@@ -2070,7 +2111,9 @@ TEST_CASE("Bisque Park - a failed Park keeps its error in AtPark, AtHome and Sle
 
 TEST_CASE("Bisque Park - a superseded Park whose poll then reads parked does not set AtPark (#2809)",
           "[bisque][telescope][park]") {
+    std::atomic<bool> stopping{false};
     HeldReplyBisque rig;
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stopping.set([&] { stopping = true; });
     rig.mount.is_parked_ms = 1500;             // holds Park 1's first IsParked reply, which then reads parked
     const int before = rig.is_parked_count();  // the connect asks IsParked too
     REQUIRE_NOTHROW(rig.driver->park());
@@ -2078,24 +2121,27 @@ TEST_CASE("Bisque Park - a superseded Park whose poll then reads parked does not
     REQUIRE(wait_real(polled));  // the reply is held from here
     // AbortSlew clears parking_ at once, then waits for the link behind the held reply.
     auto aborted = std::async(std::launch::async, [&] { rig.driver->abort_slew(); });
-    REQUIRE(wait_real([&] { return !rig.driver->get_slewing(); }));
+    REQUIRE(wait_real([&] { return stopping.load(); }));
     // FindHome supersedes Park 1's body while its IsParked reply is still held.
     REQUIRE_NOTHROW(rig.driver->find_home());
     REQUIRE_NOTHROW(aborted.get());
     CHECK(wait_real([&] { return rig.driver->get_at_home(); }));
     CHECK_FALSE(rig.driver->get_at_park());
+    CHECK_FALSE(rig.driver->get_slewing());
 }
 
 TEST_CASE(
     "Bisque Park - a FindHome whose start lags its state write still retires a Park poll that reads parked (#2809)",
     "[bisque][telescope][park]") {
+    std::atomic<bool> stopping{false};
     HeldReplyBisque rig;
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stopping.set([&] { stopping = true; });
     rig.mount.is_parked_ms = 1500;  // Park 1's first IsParked reply is held, then reads parked
     const int before = rig.is_parked_count();
     REQUIRE_NOTHROW(rig.driver->park());
     REQUIRE(wait_real([&] { return rig.is_parked_count() > before; }));
     auto aborted = std::async(std::launch::async, [&] { rig.driver->abort_slew(); });
-    REQUIRE(wait_real([&] { return !rig.driver->get_slewing(); }));
+    REQUIRE(wait_real([&] { return stopping.load(); }));
     // FindHome has set homing_ but not yet started its body when Park 1's held reply comes back: the hook holds the
     // start until Park 1's body has had time to write (or 3 s pass).
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set([&] {
@@ -2109,6 +2155,7 @@ TEST_CASE(
     REQUIRE_NOTHROW(aborted.get());
     CHECK(wait_real([&] { return rig.driver->get_at_home(); }));
     CHECK_FALSE(rig.driver->get_at_park());
+    CHECK_FALSE(rig.driver->get_slewing());
 }
 
 TEST_CASE("Bisque FindHome - a failed FindHome keeps its error in AtHome and Slewing until the next command (#2809)",
@@ -2144,8 +2191,11 @@ TEST_CASE(
     REQUIRE(rig.driver->get_slewing());
     // AbortSlew clears the home at once, then waits for the link behind the held FindHome reply.
     auto aborted = std::async(std::launch::async, [&] { rig.driver->abort_slew(); });
-    CHECK(wait_real([&] { return !rig.driver->get_slewing(); }));
     REQUIRE_NOTHROW(aborted.get());  // its Abort() went out after the FindHome reply
+    CHECK_FALSE(rig.driver->get_at_home());
+    CHECK(rig.driver->get_slewing());  // until the stop check has verified the stop (#3921)
+    // In 500 ms steps: a 1 s step would use up a whole stop round of the check.
+    CHECK(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 8, std::chrono::milliseconds(500)));
     CHECK_FALSE(rig.driver->get_at_home());
     CHECK_FALSE(rig.driver->get_slewing());
 }
@@ -2242,6 +2292,25 @@ TEST_CASE("Bisque async slew - Slewing reads true until a status tick sees TheSk
     poll_now(*rig.driver);
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK(rig.mount.slew_polls.load() == 1);  // the fake counts only the polls of a slew in flight
+}
+
+// #4050: while the landing gate is still settling after TheSkyX reports the slew complete, SyncToCoordinates must be
+// refused with InvalidOperation instead of shifting coordinates and triggering a false far-miss failure.
+TEST_CASE("Bisque async slew - SyncToCoordinates is refused while landing check is settling (#4050)",
+          "[bisque][telescope][taskclock]") {
+    ClockedBisque rig;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    // First status tick sees TheSkyX report complete and starts the landing gate (still Settling).
+    poll_now(*rig.driver);
+    REQUIRE(rig.driver->get_slewing());
+    const double ra_before = rig.mount.ra_hours.load();
+    CHECK(alpacacore::test::error_code_of([&] { rig.driver->sync_to_coordinates(6.0, 20.0); }) ==
+          alpacacore::AlpacaError::InvalidOperation);
+    CHECK(rig.mount.ra_hours.load() == ra_before);
+    rig.clock.advance(std::chrono::seconds(1));
+    poll_now(*rig.driver);
+    CHECK_NOTHROW(rig.driver->get_slewing());
+    CHECK_FALSE(rig.driver->get_slewing());
 }
 
 // Decision 0022: the 8 s Slewing hold is a util::HoldWindow armed by every slew command. Slewing reads true inside
@@ -2450,6 +2519,7 @@ TEST_CASE("Bisque snapshot - the alt-az read is served from the frame too", "[bi
 // drives it and the check needs no sleep.
 TEST_CASE("Bisque Telescope Driver - SiderealTime follows the clock to under a second", "[bisque][telescope][unit]") {
     ClockedBisque rig;
+    rig.driver->set_site_longitude(151.215297);
     const double first = rig.driver->get_sidereal_time();
     rig.clock.advance(std::chrono::milliseconds(300));
     double moved_s = (rig.driver->get_sidereal_time() - first) * 3600.0;
@@ -2488,6 +2558,44 @@ TEST_CASE("Bisque SiderealTime - answers LST of the remote clock, not the bridge
     CHECK(rig.mount.transactions == before);
 }
 
+// #3909: TheSkyX is not asked for its site, so a value nobody configured or wrote is unknown, not 0. Each coordinate is
+// known on its own.
+TEST_CASE("Bisque Telescope Driver - an unset site refuses the members that need it",
+          "[bisque][telescope][unit][sidereal]") {
+    ClockedBisque rig;
+    auto& d = *rig.driver;
+    const auto device_state = [&] {
+        std::vector<std::string> names;
+        for (const auto& item : d.get_device_state()) names.push_back(item.name);
+        return names;
+    };
+    const auto refused = [&](const std::function<void()>& read, const std::string& text) {
+        std::string message;
+        CHECK(alpacacore::test::error_code_of(read, &message) == alpacacore::AlpacaError::InvalidOperation);
+        CHECK(message.find(text) != std::string::npos);
+    };
+    const auto needs_longitude = [&] {
+        refused([&] { (void)d.get_site_longitude(); }, "SiteLongitude");
+        refused([&] { (void)d.get_sidereal_time(); }, "SiteLongitude");
+        refused([&] { (void)d.get_destination_side_of_pier(5.0, 20.0); }, "SiteLongitude");
+        CHECK(std::ranges::count(device_state(), "SiderealTime") == 0);
+    };
+    REQUIRE(poll_now(d));
+    refused([&] { (void)d.get_site_latitude(); }, "SiteLatitude");
+    needs_longitude();
+    CHECK(std::ranges::count(device_state(), "RightAscension") == 1);
+
+    d.set_site_latitude(-33.856784);
+    CHECK(d.get_site_latitude() == -33.856784);
+    needs_longitude();
+
+    d.set_site_longitude(0.0);  // a site on the meridian is a known one
+    CHECK(d.get_site_longitude() == 0.0);
+    CHECK_NOTHROW(d.get_sidereal_time());
+    CHECK_NOTHROW(d.get_destination_side_of_pier(5.0, 20.0));
+    CHECK(std::ranges::count(device_state(), "SiderealTime") == 1);
+}
+
 TEST_CASE("Bisque SiderealTime - disconnected throws NotConnected", "[bisque][telescope][utcdate][sidereal]") {
     ClockedBisque rig;
     rig.driver->set_connected(false);
@@ -2498,6 +2606,7 @@ TEST_CASE("Bisque SiderealTime - disconnected throws NotConnected", "[bisque][te
 
 TEST_CASE("Bisque SiderealTime - no remote UTC raises what UTCDate raises", "[bisque][telescope][utcdate][sidereal]") {
     ClockedBisque rig;
+    rig.driver->set_site_longitude(kSydneyLongitude);
     rig.mount.use_computer_clock = false;
     REQUIRE(poll_now(*rig.driver));
     require_alpaca_error([&] { (void)rig.driver->get_utc_date(); }, alpacacore::AlpacaError::InvalidOperation);
@@ -2591,14 +2700,11 @@ TEST_CASE("Bisque Telescope Driver - unsupported members check the connection be
 
 TEST_CASE("Bisque Telescope Driver spec audit - SiteElevation never set throws InvalidOperation",
           "[bisque][telescope][unit][spec-audit]") {
-    alpacacore::vendor::bisque::ConnectionInfo conn;
-    conn.host = "localhost";
-    conn.tcp_port = 3040;
-    auto driver = alpacacore::vendor::bisque::create_bisque_telescope(0, conn);
+    ConnectedFakeBisque rig;
     // ASCOM time-and-place FAQ (decision 0019): a site value never set reads as InvalidOperation, not 0 m.
-    require_alpaca_error([&] { (void)driver->get_site_elevation(); }, alpacacore::AlpacaError::InvalidOperation);
-    driver->set_site_elevation(42.0);
-    CHECK(driver->get_site_elevation() == 42.0);
+    require_alpaca_error([&] { (void)rig.driver->get_site_elevation(); }, alpacacore::AlpacaError::InvalidOperation);
+    rig.driver->set_site_elevation(42.0);
+    CHECK(rig.driver->get_site_elevation() == 42.0);
 }
 
 // #1838: park() sends Park and polls IsParked for up to 300 s before it sets parked_, so a slew in that window
@@ -3016,16 +3122,21 @@ TEST_CASE("Bisque slew - an unconfirmed slew whose stop cannot start sends Abort
     const auto failure = slewing_failure(*rig.driver);
     CHECK(contains(failure, "The slew stop could not start"));
     CHECK(contains(failure, "Abort refused") == abort_refused);
+    // #3921: an Abort() that failed goes out again 10 s later, as every other failed slew stop's does.
+    rig.mount.fail_abort = false;
+    rig.clock.advance(std::chrono::seconds(11));
+    poll_now(*rig.driver);
+    CHECK(rig.mount.abort_commands.load() == (abort_refused ? 2 : 1));
 }
 
 TEST_CASE("Bisque MoveAxis - a move not renewed within 60 s is stopped, and Slewing raises it",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
     BisqueLogCount logs("ran 60 s");
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(59));
     poll_now(*rig.driver);
-    rig.move(0, 0.5);  // renews the 60 s
+    rig.move(0, kJogRate);  // renews the 60 s
     rig.clock.advance(std::chrono::seconds(59));
     poll_now(*rig.driver);
     CHECK(rig.mount.move_stops.load() == 0);
@@ -3050,19 +3161,21 @@ TEST_CASE("Bisque MoveAxis - an unconfirmed start whose stop fails keeps Slewing
         return command.find("DoCommand(9,") != std::string::npos ? std::string{} : reply;
     });
     rig.mount.fail_move_stop = true;
-    const auto waits = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     std::string message;
-    CHECK(error_code_of([&] { rig.driver->move_axis(0, 0.5); }, &message) != 0);
+    CHECK(error_code_of([&] { rig.driver->move_axis(0, kJogRate); }, &message) != 0);
     CHECK_FALSE(message.empty());
     CHECK_FALSE(contains(message, "stop refused"));
     CHECK(rig.mount.move_starts.load() == 1);
     CHECK(rig.mount.move_stops.load() == 1);
     CHECK(logs.warn_or_worse.load() == 1);
     CHECK(rig.driver->get_slewing());
+    rig.wait_for_bodies(starts, 2);             // the cap body and the stop check
+    rig.advance_caps(std::chrono::seconds(0));  // the check sends the stop twice more (#3921), refused as well
+    CHECK(rig.mount.move_stops.load() == 3);
     rig.mount.fail_move_stop = false;
-    REQUIRE(rig.clock.wait_for_wait_count(waits + 1, std::chrono::seconds(5)));  // the cap body
-    rig.advance_caps(std::chrono::seconds(61));
-    CHECK(rig.mount.move_stops.load() == 2);
+    rig.advance_caps(std::chrono::seconds(57));
+    CHECK(rig.mount.move_stops.load() == 4);
     CHECK(contains(slewing_failure(*rig.driver), "MoveAxis on axis 0 ran 60 s, the longest allowed"));
 }
 
@@ -3071,7 +3184,7 @@ TEST_CASE("Bisque MoveAxis - a configured 20 s cap stops a move at 20 s, not 60 
           "[bisque][telescope][goto-safety][taskclock][motion-limits]") {
     ClockedBisque rig;
     rig.driver->set_move_axis_time_limit(std::chrono::seconds(20));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(19));
     poll_now(*rig.driver);
     CHECK(rig.mount.move_stops.load() == 0);
@@ -3087,11 +3200,11 @@ TEST_CASE("Bisque MoveAxis - a cap stop ends both axes' MoveAxis in the lease bo
           "[bisque][telescope][goto-safety][taskclock][move-axis-lease]") {
     ClockedBisque rig;
     auto& book = rig.driver->move_axis_leases();
-    rig.move(0, 0.5);
-    book.note_move_axis("client-1", 0, 0.5, std::chrono::steady_clock::now(), book.generation());
+    rig.move(0, kJogRate);
+    book.note_move_axis("client-1", 0, kJogRate, std::chrono::steady_clock::now(), book.generation());
     rig.clock.advance(std::chrono::seconds(30));
-    rig.move(1, 0.5);
-    book.note_move_axis("client-1", 1, 0.5, std::chrono::steady_clock::now(), book.generation());
+    rig.move(1, kJogRate);
+    book.note_move_axis("client-1", 1, kJogRate, std::chrono::steady_clock::now(), book.generation());
     rig.advance_caps(std::chrono::seconds(31));  // axis 0 is past its cap
     REQUIRE(rig.mount.move_stops.load() == 1);
     REQUIRE(contains(slewing_failure(*rig.driver), "ran 60 s"));  // the cap's verified stop was kept
@@ -3104,12 +3217,12 @@ TEST_CASE("Bisque MoveAxis - a cap stop ends both axes' MoveAxis in the lease bo
 TEST_CASE("Bisque MoveAxis - a renewal that lands as the cap fires is not stopped by the old cap",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     rig.clock.advance(std::chrono::seconds(59));
     poll_now(*rig.driver);
     REQUIRE(rig.mount.move_stops.load() == 0);
     rig.mount.on_move_start = [&] { rig.clock.advance(std::chrono::seconds(2)); };  // 61 s, mid-renewal
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     rig.mount.on_move_start = nullptr;
     (void)rig.clock.wait_for_woken_settled(std::chrono::seconds(5));
     rig.clock.advance(std::chrono::seconds(5));
@@ -3125,7 +3238,7 @@ TEST_CASE("Bisque MoveAxis - a renewal that lands as the cap fires is not stoppe
 TEST_CASE("Bisque MoveAxis - a jog that a failed AbortSlew restores is still stopped at 60 s",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.fail_abort = true;
     CHECK_THROWS(rig.driver->abort_slew());
     rig.mount.fail_abort = false;
@@ -3140,7 +3253,7 @@ TEST_CASE("Bisque MoveAxis - an expired cap sends no second jog stop while Abort
     ClockedBisque rig;
     rig.mount.slew_polls_needed = 100000;
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(59));
     rig.abort();  // clears the jogging flag and sends the stop, but retains the cap until verification
     REQUIRE(rig.mount.move_stops.load() == 1);
@@ -3162,7 +3275,7 @@ TEST_CASE("Bisque MoveAxis - a jog that an unverified AbortSlew restores is stil
     rig.mount.slew_polls_needed = 100000;
     rig.mount.ignore_aborts = 100;
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.abort();  // #2966: the stop check runs on its own slot
     rig.advance_caps(std::chrono::seconds(0));
     REQUIRE(contains(slewing_failure(*rig.driver), alpacacore::util::kStopNotVerifiedText));
@@ -3175,7 +3288,7 @@ TEST_CASE("Bisque MoveAxis - a jog that an unverified AbortSlew restores is stil
 TEST_CASE("Bisque motion safety - a stored motion failure ends at the next motion command and at a reconnect",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.advance_caps(std::chrono::seconds(61));
     REQUIRE_FALSE(slewing_failure(*rig.driver).empty());
     SECTION("reconnect") {
@@ -3245,6 +3358,44 @@ TEST_CASE("Bisque AbortSlew - an Abort the mount ignores is sent again, three ti
     rig.mount.ignore_aborts = 0;
 }
 
+// #3907: an Abort() that went out is not a stopped mount. Slewing reads true from before it goes out until the stop
+// check has verified it. A MoveAxis(axis, 0) is not held: clients guide right after it.
+TEST_CASE("Bisque AbortSlew - Slewing reads true until the stop is verified (#3907)",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    std::atomic<int> slewing_on_wire{-1};
+    ClockedBisque rig;
+    rig.set_edit([&](const std::string& command, const std::string& reply) {
+        if (contains(command, "sky6RASCOMTele.Abort()")) slewing_on_wire = rig.driver->get_slewing() ? 1 : 0;
+        return reply;
+    });
+    SECTION("a slew") {
+        rig.mount.slew_polls_needed = 100000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.abort();
+        CHECK(slewing_on_wire.load() == 1);
+        CHECK(rig.driver->get_slewing());
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("a slew that starts meanwhile is taken") {
+        rig.mount.slew_polls_needed = 100000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.abort();
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.5, 20.0));
+        CHECK(rig.driver->get_slewing());
+    }
+    SECTION("an idle mount has nothing to verify") {
+        REQUIRE_NOTHROW(rig.driver->abort_slew());
+        CHECK(slewing_on_wire.load() == 0);
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("a MoveAxis stop is not held") {
+        rig.move(0, kJogRate);
+        rig.stop(0);
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+}
+
 // #2966: AbortSlew runs util::run_verified_stop(): an IsSlewComplete that reads complete while the position still
 // moves is not a verified stop. Abort() goes out again, and after the third Slewing raises util::kStopNotVerifiedText.
 TEST_CASE("Bisque AbortSlew - a stop whose IsSlewComplete reads complete while the position moves is not verified",
@@ -3290,10 +3441,10 @@ TEST_CASE("Bisque AbortSlew - a second AbortSlew during the first stop check's r
         }
     });
     rig.abort();
-    const auto waits_before = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     rig.clock.advance(std::chrono::milliseconds(500));  // the first body reads, and the hook sends the second AbortSlew
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
-    REQUIRE(rig.clock.wait_for_wait_count(waits_before + 1, std::chrono::seconds(5)));  // the second body waits
+    rig.wait_for_bodies(starts);  // the second body waits
     rig.advance_caps(std::chrono::seconds(0));
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).abort_verify.set({});
     CHECK(fired.load());
@@ -3436,8 +3587,9 @@ TEST_CASE("Bisque Telescope Driver - a relink reads not connected during its see
 }
 
 // Mull #2959: an AbortSlew whose stop spans the end of its session (a disconnect of the lost link and a connect, or
-// a relink) owes the new session no stop check (#2966), so a PulseGuide right after it is accepted.
-TEST_CASE("Bisque Telescope Driver - an AbortSlew whose session a lost link ended owes the new session no stop check",
+// a relink) is not verified, so the connect sends the stop again and checks it (#4012). The old session's own check
+// never runs in the new one: once the connect's check has verified the stop, a PulseGuide is accepted.
+TEST_CASE("Bisque Telescope Driver - an AbortSlew whose session a lost link ended leaves its stop to the next connect",
           "[bisque][telescope][unit][link-lost][goto-safety][taskclock]") {
     ClockedBisque rig;
     rig.mount.slew_polls_needed = 100000;
@@ -3450,6 +3602,7 @@ TEST_CASE("Bisque Telescope Driver - an AbortSlew whose session a lost link ende
     };
     for (const bool disconnect_first : {true, false}) {
         CAPTURE(disconnect_first);
+        const int aborts = rig.mount.abort_commands.load();
         alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set([&] {
             lose_link_quietly();
             if (disconnect_first) rig.driver->set_connected(false);
@@ -3460,6 +3613,9 @@ TEST_CASE("Bisque Telescope Driver - an AbortSlew whose session a lost link ende
         REQUIRE_NOTHROW(rig.driver->abort_slew());
         alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set(nullptr);
         REQUIRE(rig.driver->get_connected());
+        CHECK(rig.mount.abort_commands.load() == aborts + 2);
+        CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
+        CHECK(rig.mount.abort_commands.load() == aborts + 2);
         CHECK_NOTHROW(rig.driver->pulse_guide(0, 100));
         REQUIRE(wait_for_pulse_guide_end(*rig.driver, std::chrono::steady_clock::now() + std::chrono::seconds(5)) == 0);
     }
@@ -3468,7 +3624,7 @@ TEST_CASE("Bisque Telescope Driver - an AbortSlew whose session a lost link ende
 TEST_CASE("Bisque link loss - a MoveAxis the lost link left running is stopped first by the reconnect",
           "[bisque][telescope][goto-safety][taskclock][link-lost]") {
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     lose_link(rig);
     const auto before = rig.mount.ledger().size();
     REQUIRE_NOTHROW(rig.driver->set_connected(true));
@@ -3482,7 +3638,7 @@ TEST_CASE("Bisque link loss - a MoveAxis the lost link left running is stopped f
 TEST_CASE("Bisque link loss - the stop is kept across the client's disconnect of the lost link",
           "[bisque][telescope][goto-safety][taskclock][link-lost]") {
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(1, kJogRate));
     lose_link(rig);
     REQUIRE_NOTHROW(rig.driver->set_connected(false));
     const auto before = rig.mount.ledger().size();
@@ -3506,13 +3662,13 @@ TEST_CASE("Bisque disconnect - a running MoveAxis is stopped before the socket c
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
     SECTION("after the start") {
-        REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+        REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
         REQUIRE_NOTHROW(rig.driver->set_connected(false));
     }
     SECTION("during the start reply") {
         // Request disconnect before TheSkyX answers. It must see and stop the accepted jog.
         rig.mount.on_move_start = [&] { rig.driver->disconnect(); };
-        REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+        REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
         REQUIRE(wait_real([&] { return !rig.driver->get_connecting(); }));
         REQUIRE_FALSE(rig.driver->get_connected());
     }
@@ -3547,7 +3703,7 @@ TEST_CASE("Bisque sync slew - an AbortSlew whose stop failed as the slew complet
 TEST_CASE("Bisque link loss - a connect whose stop fails fails, and the next connect sends the stop",
           "[bisque][telescope][goto-safety][taskclock][link-lost]") {
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     auto& wrapper = alpacacore::vendor::bisque::BisqueProtocolWrapper::instance();
     lose_link(rig);
     CHECK_FALSE(wrapper.is_connected());  // the poll that latched the loss released the wrapper
@@ -3733,7 +3889,7 @@ TEST_CASE("Bisque link loss - a hangup in place of a MoveAxis start's reply leav
           "[bisque][telescope][goto-safety][taskclock][link-lost]") {
     ClockedBisque rig;
     rig.server.hang_up_on("/* Java Script */var Out;try {sky6RASCOMTele.DoCommand(9,", true);
-    require_alpaca_error([&] { rig.driver->move_axis(0, 0.5); }, alpacacore::AlpacaError::NotConnected);
+    require_alpaca_error([&] { rig.driver->move_axis(0, kJogRate); }, alpacacore::AlpacaError::NotConnected);
     REQUIRE_FALSE(rig.driver->get_connected());
     rig.driver->set_connected(false);  // the client's Disconnect of the lost link keeps the stop
     const auto before = rig.mount.ledger().size();
@@ -3764,6 +3920,23 @@ TEST_CASE("Bisque link loss - a hangup in place of the slew's reply leaves the s
     CHECK(since[0] == "Abort");
 }
 
+// #3921: a Park ends the slew it replaces only once TheSkyX took it, so a hangup keeps the stop that slew is owed.
+TEST_CASE("Bisque link loss - a hangup in place of the reply to a Park over a slew leaves the slew's stop",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.server.hang_up_on(
+        "/* Java Script */var Out;try {sky6RASCOMTele.Asynchronous = true;sky6RASCOMTele.ParkAndDoNotDisconnect", true);
+    require_alpaca_error([&] { rig.driver->park(); }, alpacacore::AlpacaError::NotConnected);
+    REQUIRE_FALSE(rig.driver->get_connected());
+    const auto before = rig.mount.ledger().size();
+    rig.connect();
+    const auto since = ledger_since(rig.mount, before);
+    REQUIRE_FALSE(since.empty());
+    CHECK(since[0] == "Abort");
+}
+
 // Decision 0009 rule 2a: TheSkyX hanging up on the connect's first status read fails the Connect with NotConnected.
 // The seed swallowed the failure, published a frame with nothing known and completed the connect on a dead socket.
 // Falsified by: bisque_protocol_wrapper.cpp fail_exchange_locked() without setting kLostBit in session_word_ (the seed
@@ -3785,7 +3958,7 @@ TEST_CASE("Bisque link loss - a hangup on the connect's first status read fails 
 TEST_CASE("Bisque disconnect - a MoveAxis stop that fails is sent by the next connect",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(1, kJogRate));
     rig.mount.fail_move_stop = true;
     REQUIRE_NOTHROW(rig.driver->set_connected(false));
     rig.mount.fail_move_stop = false;
@@ -3830,6 +4003,42 @@ TEST_CASE("Bisque motion safety - a stop that fails is named in the failure, and
     rig.mount.ignore_aborts = 0;
 }
 
+// #3921: the wait looked only at Connected, so it ran on in the next session and reported success there.
+TEST_CASE("Bisque sync slew - the wait ends with the session or the claim it started with",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool settling = GENERATE(false, true);  // the settle sleep after the landing, or the wait for it
+    CAPTURE(settling);
+    rig.driver->set_slew_settle_time(settling ? 30 : 0);
+    rig.mount.slew_polls_needed = settling ? 0 : 100000;
+    auto slewed = std::async(std::launch::async, [&] { rig.driver->slew_to_coordinates(5.5, 20.0); });
+    if (settling) {
+        REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));  // the landing gate's sleep
+        const auto waits = rig.clock.wait_count();
+        rig.clock.advance(alpacacore::util::kStillSampleSpacing);
+        REQUIRE(rig.clock.wait_for_wait_count(waits + 1, std::chrono::seconds(5)));  // the settle sleep
+        rig.mount.slew_polls_needed = 100000;
+    } else {
+        REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
+    }
+    int expected = alpacacore::AlpacaError::InvalidOperation;
+    SECTION("a Disconnect and Connect") {
+        expected = alpacacore::AlpacaError::NotConnected;
+        rig.driver->set_connected(false);
+        rig.connect();
+    }
+    SECTION("another client's slew") { REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 21.0)); }
+    SECTION("an AbortSlew") { REQUIRE_NOTHROW(rig.driver->abort_slew()); }
+    SECTION("a Park") { REQUIRE_NOTHROW(rig.driver->park()); }
+    SECTION("a FindHome") {
+        REQUIRE_NOTHROW(rig.driver->find_home());
+        REQUIRE(wait_real([&] { return rig.mount.find_home_commands.load() == 1; }));  // sent from its body
+    }
+    rig.mount.slewing = false;  // TheSkyX reads complete: the old wait took that for its own landing
+    CHECK(advance_until(rig.clock, [&] { return ready(slewed); }));
+    CHECK(error_code_of([&] { slewed.get(); }) == expected);
+}
+
 TEST_CASE("Bisque sync slew - a retarget since the slew started is not stopped by the old slew's deadline",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
@@ -3838,13 +4047,107 @@ TEST_CASE("Bisque sync slew - a retarget since the slew started is not stopped b
     REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 21.0));  // another client's retarget
     CHECK(advance_until(rig.clock, [&] { return ready(slewed); }));
-    try {
-        slewed.get();
-        FAIL("Expected the slew deadline");
-    } catch (const alpacacore::AlpacaException& ex) {
-        CHECK(std::string(ex.what()) == "Slew timed out after 120 seconds");
-    }
+    require_alpaca_error([&] { slewed.get(); }, alpacacore::AlpacaError::InvalidOperation);  // #3921
+    rig.clock.advance(std::chrono::seconds(125));
     CHECK(rig.mount.abort_commands.load() == 0);  // the retarget owns the mount now
+}
+
+namespace {
+
+// Starts a Park or a FindHome over whatever runs, and waits until its poll body waits on the clock.
+void park_or_home(ClockedBisque& rig, bool park) {
+    const auto starts = rig.clock.task_start_count();
+    park ? rig.driver->park() : rig.driver->find_home();
+    rig.wait_for_bodies(starts);
+}
+
+}  // namespace
+
+// #3921: the replaced slew kept its deadline, whose Abort() then stopped the Park or FindHome.
+TEST_CASE("Bisque Park and FindHome - the deadline of a slew they replaced sends no Abort",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool park = GENERATE(true, false);
+    const bool blocking = GENERATE(true, false);
+    CAPTURE(park, blocking);
+    rig.mount.slew_polls_needed = 100000;
+    rig.mount.park_polls_needed = 100000;
+    rig.mount.find_home_ms = 600000;
+    std::future<void> slewed;
+    if (blocking) {
+        slewed = std::async(std::launch::async, [&] { rig.driver->slew_to_coordinates(5.5, 20.0); });
+        REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
+    } else {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    }
+    rig.clock.advance(std::chrono::seconds(10));
+    REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
+    park_or_home(rig, park);
+    // 305 s after the slew started, past its deadline (120 s blocking, 300 s async); the Park's own is at 310 s.
+    rig.clock.advance(std::chrono::seconds(295));
+    if (blocking) {
+        CHECK(wait_real([&] { return ready(slewed); }));
+        CHECK(error_code_of([&] { slewed.get(); }) == alpacacore::AlpacaError::InvalidOperation);
+    }
+    poll_now(*rig.driver);  // the tick that starts the stop of an async slew
+    CHECK_FALSE(wait_real([&] { return rig.mount.abort_commands.load() != 0; }, std::chrono::milliseconds(200)));
+    CHECK(rig.driver->get_slewing());
+}
+
+// #3921: the poll went on to judge the replaced slew's landing, so Slewing raised a miss after a good Park.
+TEST_CASE("Bisque Park and FindHome - a slew they replaced is not judged for its landing",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool park = GENERATE(true, false);
+    CAPTURE(park);
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(9.0, 40.0));  // the fake stays at RA 5.5, Dec 20
+    rig.mount.slewing = false;                                          // the Park or FindHome takes the mount
+    REQUIRE_NOTHROW(park ? rig.driver->park() : rig.driver->find_home());
+    REQUIRE(wait_real([&] { return park ? rig.driver->get_at_park() : rig.driver->get_at_home(); }));
+    for (int i = 0; i < 12; ++i) {  // past the slew's start grace and its landing gate
+        rig.clock.advance(std::chrono::seconds(1));
+        poll_now(*rig.driver);
+    }
+    CHECK(slewing_failure(*rig.driver).empty());
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// #3921: TheSkyX refused the command, so the slew runs on and keeps its claim and its deadline.
+TEST_CASE("Bisque Park and FindHome - a refused one leaves the slew running, and bounded",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool park = GENERATE(true, false);
+    CAPTURE(park);
+    rig.mount.slew_polls_needed = 100000;
+    rig.mount.reject_park = true;
+    rig.mount.fail_find_home = 1;
+    const auto refuse = [&] {
+        if (park) {
+            CHECK_THROWS(rig.driver->park());
+            CHECK(rig.driver->get_slewing());
+        } else {
+            REQUIRE_NOTHROW(rig.driver->find_home());
+            REQUIRE(wait_real([&] { return motion_failed(*rig.driver); }));
+        }
+    };
+    SECTION("a blocking slew lands") {
+        auto slewed = std::async(std::launch::async, [&] { rig.driver->slew_to_coordinates(5.5, 20.0); });
+        REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
+        refuse();
+        rig.mount.slewing = false;
+        CHECK(advance_until(rig.clock, [&] { return ready(slewed); }));
+        CHECK_NOTHROW(slewed.get());
+    }
+    SECTION("an async slew is stopped at its deadline") {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        refuse();
+        rig.clock.advance(std::chrono::seconds(305));
+        poll_now(*rig.driver);
+        CHECK(wait_real([&] { return rig.mount.abort_commands.load() == 1; }));
+        rig.settle_slew_stop();
+        CHECK_FALSE(rig.mount.slewing.load());
+    }
 }
 
 TEST_CASE("Bisque AbortSlew - a stop it cannot verify fails, and Slewing raises it",
@@ -3858,6 +4161,164 @@ TEST_CASE("Bisque AbortSlew - a stop it cannot verify fails, and Slewing raises 
     CHECK(rig.mount.abort_commands.load() == 3);
     CHECK(contains(slewing_failure(*rig.driver), alpacacore::util::kStopNotVerifiedText));
     rig.mount.fail_slew_polls = 0;
+}
+
+// #3921: an AbortSlew that failed cleared the claim and sent nothing more, so the GOTO ran to its target.
+TEST_CASE("Bisque AbortSlew - a stop that failed is sent again, and Slewing raises the failure until the next command",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.fail_abort = true;
+    const auto starts = rig.clock.task_start_count();
+    CHECK_THROWS(rig.driver->abort_slew());
+    rig.wait_for_bodies(starts);  // the check waits on the clock
+    SECTION("the resent stop works") {
+        rig.mount.fail_abort = false;
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 2);
+        CHECK_FALSE(rig.mount.slewing.load());
+        const auto failure = slewing_failure(*rig.driver);
+        CHECK(contains(failure, "AbortSlew failed"));
+        CHECK_FALSE(contains(failure, alpacacore::util::kStopNotVerifiedText));
+        rig.abort_idle();  // the next command clears it: the check ended the slew
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("no stop is answered") {
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 3);
+        const auto failure = slewing_failure(*rig.driver);
+        CHECK(contains(failure, "AbortSlew failed"));
+        CHECK(contains(failure, alpacacore::util::kStopNotVerifiedText));
+        rig.mount.fail_abort = false;
+    }
+    SECTION("a newer slew ends the check") {
+        rig.mount.fail_abort = false;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 21.0));
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 1);
+        CHECK(rig.mount.slewing.load());
+        CHECK(rig.driver->get_slewing());
+    }
+    SECTION("a MoveAxis stop does not leave the aborted GOTO running") {
+        rig.mount.fail_abort = false;
+        REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));  // the check of the Abort() runs on
+        CHECK(rig.driver->get_slewing());
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK_FALSE(rig.mount.slewing.load());
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("a Disconnect or a lost link leaves the stop to the next Connect") {
+        const bool lost = GENERATE(false, true);
+        CAPTURE(lost);
+        rig.mount.fail_abort = false;
+        lost ? lose_link(rig) : rig.driver->set_connected(false);
+        const auto before = rig.mount.ledger().size();
+        rig.connect();
+        const auto since = ledger_since(rig.mount, before);
+        REQUIRE_FALSE(since.empty());
+        CHECK(since[0] == "Abort");
+    }
+}
+
+// #3921: a jog reads "slew complete" and may creep below what two position reads show, so the still fake must not
+// count as stopped while no stop was answered.
+TEST_CASE("Bisque MoveAxis - a jog whose stop failed is stopped again, and counts as stopped only once answered",
+          "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
+    ClockedBisque rig;
+    rig.move(0, kJogRate);
+    rig.mount.fail_abort = true;
+    rig.mount.fail_move_stop = true;
+    const bool abort = GENERATE(true, false);
+    CAPTURE(abort);
+    const auto starts = rig.clock.task_start_count();
+    CHECK_THROWS(abort ? rig.driver->abort_slew() : rig.driver->move_axis(0, 0.0));
+    rig.wait_for_bodies(starts);
+    CHECK(rig.mount.move_stops.load() == (abort ? 0 : 1));  // AbortSlew's Abort() failed first
+    SECTION("the resent stop works") {
+        rig.mount.fail_abort = false;
+        rig.mount.fail_move_stop = false;
+        rig.advance_caps(std::chrono::seconds(0));
+        const int stops = rig.mount.move_stops.load();
+        CHECK(stops == (abort ? 1 : 2));
+        CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed") == abort);
+        rig.advance_caps(std::chrono::seconds(61));  // the jog is over, and so is its cap
+        CHECK(rig.mount.move_stops.load() == stops);
+        rig.abort_idle();
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("no stop is answered: the cap is left") {
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(contains(slewing_failure(*rig.driver), alpacacore::util::kStopNotVerifiedText));
+        rig.mount.fail_abort = false;
+        rig.mount.fail_move_stop = false;
+        rig.advance_caps(std::chrono::seconds(57));
+        CHECK(contains(slewing_failure(*rig.driver), "ran 60 s"));
+    }
+}
+
+// #3921: the check of the answered stop went on as if no stop had been answered, and sent another.
+TEST_CASE("Bisque MoveAxis - a second stop that is answered after a failed one is not sent again",
+          "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
+    ClockedBisque rig;
+    rig.move(0, kJogRate);
+    rig.mount.fail_move_stop = true;
+    const auto starts = rig.clock.task_start_count();
+    CHECK_THROWS(rig.driver->move_axis(0, 0.0));
+    rig.wait_for_bodies(starts);
+    rig.mount.fail_move_stop = false;
+    rig.stop(0);
+    rig.advance_caps(std::chrono::seconds(0));
+    CHECK(rig.mount.move_stops.load() == 2);
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// #3921: AbortSlew had already retired the Park or FindHome body, so nothing bounded or reported the motion.
+TEST_CASE("Bisque AbortSlew - a stop that failed during a Park or a FindHome is sent again",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool park = GENERATE(true, false);
+    CAPTURE(park);
+    rig.mount.park_polls_needed = 100000;
+    rig.mount.find_home_ms = 600000;
+    rig.mount.abort_ends_park = true;
+    const auto starts = rig.clock.task_start_count();
+    park ? rig.driver->park() : rig.driver->find_home();
+    rig.wait_for_bodies(starts);  // the poll body
+    rig.mount.fail_abort = true;
+    const auto abort_starts = rig.clock.task_start_count();
+    CHECK_THROWS(rig.driver->abort_slew());
+    CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed"));
+    rig.wait_for_bodies(abort_starts);
+    rig.mount.fail_abort = false;
+    rig.advance_caps(std::chrono::seconds(0));
+    CHECK(rig.mount.abort_commands.load() == 2);
+    CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed"));
+    rig.abort_idle();
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// #3921: AbortSlew ended the Park or FindHome body and nothing checked its Abort(), so Slewing read false on a mount
+// that moved on.
+TEST_CASE("Bisque AbortSlew - the stop of a Park or a FindHome is checked, and sent again",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool park = GENERATE(true, false);
+    CAPTURE(park);
+    rig.mount.park_polls_needed = 100000;
+    rig.mount.find_home_ms = 600000;
+    rig.mount.abort_ends_park = true;
+    const auto starts = rig.clock.task_start_count();
+    park ? rig.driver->park() : rig.driver->find_home();
+    rig.wait_for_bodies(starts);  // the poll body
+    rig.mount.ignore_aborts = 1;
+    const auto abort_starts = rig.clock.task_start_count();
+    REQUIRE_NOTHROW(rig.driver->abort_slew());
+    CHECK(rig.driver->get_slewing());
+    rig.wait_for_bodies(abort_starts);
+    rig.advance_caps(std::chrono::seconds(0));
+    CHECK(rig.mount.abort_commands.load() == 2);
+    CHECK_FALSE(rig.driver->get_slewing());
 }
 
 TEST_CASE("Bisque link loss - a slew the lost link left running gets Abort() first from the reconnect",
@@ -3986,7 +4447,7 @@ TEST_CASE("Bisque AbortSlew - a stop check that owes a jog's stop leaves Abort()
     rig.mount.slew_polls_needed = 100000;
     rig.mount.ignore_aborts = 100;  // the slew goes on: the check cannot verify the stop
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.abort();
     if (clean_disconnect) {
         REQUIRE_NOTHROW(rig.driver->set_connected(false));
@@ -4006,11 +4467,12 @@ TEST_CASE("Bisque AbortSlew - a stop check that owes a jog's stop leaves Abort()
 
 TEST_CASE("Bisque AbortSlew - a running MoveAxis is stopped too", "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.abort();
     CHECK(rig.mount.move_stops.load() == 1);
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(rig.driver->get_slewing());
     rig.advance_caps(std::chrono::seconds(0));  // the stop is verified (#3701)
+    CHECK_FALSE(rig.driver->get_slewing());
     // With nothing moving, AbortSlew sends Abort() alone.
     REQUIRE_NOTHROW(rig.driver->abort_slew());
     CHECK(rig.mount.move_stops.load() == 1);
@@ -4019,9 +4481,9 @@ TEST_CASE("Bisque AbortSlew - a running MoveAxis is stopped too", "[bisque][tele
 TEST_CASE("Bisque MoveAxis - a cap stop on one axis clears both, since DoCommand(10) stops both",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(30));
-    rig.move(1, 0.5);
+    rig.move(1, kJogRate);
     rig.advance_caps(std::chrono::seconds(31));  // axis 0 is past its cap
     CHECK(rig.mount.move_stops.load() == 1);
     rig.advance_caps(std::chrono::seconds(30));  // axis 1's cap would have passed: no second stop
@@ -4039,14 +4501,14 @@ TEST_CASE("Bisque MoveAxis - a jog the other axis starts after a cap stop went o
     const int other_pulse = other == 1 ? 0 : 2;  // North on Dec; East on RA
     CAPTURE(axis);
     auto& book = rig.driver->move_axis_leases();
-    rig.move(axis, 0.5);
-    book.note_move_axis("client-1", axis, 0.5, std::chrono::steady_clock::now(), book.generation());
+    rig.move(axis, kJogRate);
+    book.note_move_axis("client-1", axis, kJogRate, std::chrono::steady_clock::now(), book.generation());
     rig.clock.advance(std::chrono::seconds(61));  // the cap's stop goes out; its verify rounds wait on the clock
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     REQUIRE(rig.mount.move_stops.load() == 1);
 
-    rig.move(other, 0.5);  // after the stop: DoCommand(10) did not stop this jog
-    book.note_move_axis("client-1", other, 0.5, std::chrono::steady_clock::now(), book.generation());
+    rig.move(other, kJogRate);  // after the stop: DoCommand(10) did not stop this jog
+    book.note_move_axis("client-1", other, kJogRate, std::chrono::steady_clock::now(), book.generation());
     rig.advance_caps(std::chrono::seconds(0));  // the stop verifies
     REQUIRE(contains(slewing_failure(*rig.driver), "MoveAxis on axis " + std::to_string(axis) + " ran 60 s"));
 
@@ -4067,7 +4529,7 @@ TEST_CASE("Bisque MoveAxis - a jog the other axis starts after a cap stop went o
 TEST_CASE("Bisque MoveAxis - a disconnect during the cap's verified stop writes nothing into the new session",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(61));  // the cap's first stop goes out; its verify rounds wait
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     CHECK(rig.mount.move_stops.load() == 1);
@@ -4086,7 +4548,7 @@ TEST_CASE("Bisque MoveAxis - a cap stop the mount ignores is sent 3 times and Sl
     ClockedBisque rig;
     BisqueLogCount logs("ran 60 s");
     rig.mount.drift_ra_step_hours = 0.01;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.advance_caps(std::chrono::seconds(61));
     CHECK(rig.mount.move_stops.load() == 3);
     const std::string failure = slewing_failure(*rig.driver);
@@ -4109,14 +4571,14 @@ TEST_CASE("Bisque MoveAxis - a renewal that lands just before the cap's resend i
     ClockedBisque rig;
     const alpacacore::test::ReleaseLatchOnExit release{hold.latch};
     rig.mount.drift_ra_step_hours = 0.01;  // the mount misses the stop and moves on
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(61));  // the cap's first stop goes out; its verify rounds wait
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     REQUIRE(rig.mount.move_stops.load() == 1);
     hold.arm(rig.clock, 3);  // the cap's reads: the status, the position, then the round's verdict
     rig.clock.advance(std::chrono::seconds(1));
     REQUIRE(hold.latch.wait_entered());
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     hold.latch.release();
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     CHECK(rig.mount.move_stops.load() == 1);
@@ -4133,7 +4595,7 @@ TEST_CASE("Bisque MoveAxis - a renewal that lands as the cap's stop verifies kee
     alpacacore::test::ClockReadHold hold;
     ClockedBisque rig;
     const alpacacore::test::ReleaseLatchOnExit release{hold.latch};
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(61));  // the cap's stop goes out
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     rig.clock.advance(std::chrono::milliseconds(500));  // the first position of the still pair
@@ -4142,7 +4604,7 @@ TEST_CASE("Bisque MoveAxis - a renewal that lands as the cap's stop verifies kee
     hold.arm(rig.clock, 3);  // the cap's reads: the status, the position, then the round's verdict
     rig.clock.advance(std::chrono::milliseconds(500));
     REQUIRE(hold.latch.wait_entered());
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     hold.latch.release();
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     CHECK(slewing_failure(*rig.driver).empty());
@@ -4159,7 +4621,7 @@ TEST_CASE("Bisque MoveAxis - a cap the slot cannot start stops the axis and fail
             throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
         });
     try {
-        rig.driver->move_axis(0, 0.5);
+        rig.driver->move_axis(0, kJogRate);
         FAIL("Expected the MoveAxis to fail");
     } catch (const alpacacore::AlpacaException& ex) {
         CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
@@ -4176,7 +4638,7 @@ TEST_CASE("Bisque MoveAxis - a cap the slot cannot start stops the axis and fail
 TEST_CASE("Bisque MoveAxis - a MoveAxis(axis, 0) that lands as the cap fires gets no cap stop after it",
           "[bisque][telescope][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(59));
     poll_now(*rig.driver);
     // The client's stop goes out first; the cap's 60 s passes while it is on the wire, so the cap wakes behind it.
@@ -4185,8 +4647,10 @@ TEST_CASE("Bisque MoveAxis - a MoveAxis(axis, 0) that lands as the cap fires get
         if (!fired.exchange(true)) rig.clock.advance(std::chrono::seconds(2));  // 61 s, mid-stop
     };
     const auto waits = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
     REQUIRE(rig.clock.wait_for_wait_count(waits + 2, std::chrono::seconds(5)));  // the cap body and the stop check
+    rig.wait_for_bodies(starts);
     rig.mount.on_stop = nullptr;
     rig.advance_caps(std::chrono::seconds(0));  // no jump: 1 s ends a round of the stop check (#3701) on one read
     CHECK(rig.mount.move_stops.load() == 1);  // the client's own
@@ -4219,8 +4683,8 @@ TEST_CASE("Bisque motion safety - a stop whose session ended meanwhile writes no
         reconnect.wait_for_reconnect();
     }
     CHECK(slewing_failure(*rig.driver).empty());
-    CHECK_FALSE(rig.driver->get_slewing());
     rig.mount.ignore_aborts = 0;
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));  // the reconnect's own stop (#4012)
 }
 
 TEST_CASE("Bisque motion safety - a slew bound stop or an AbortSlew whose session ended meanwhile writes nothing",
@@ -4238,10 +4702,12 @@ TEST_CASE("Bisque motion safety - a slew bound stop or an AbortSlew whose sessio
         reconnect.wait_for_reconnect();
     }
     CHECK(slewing_failure(*rig.driver).empty());
-    CHECK_FALSE(rig.driver->get_slewing());
+    rig.mount.ignore_aborts = 0;
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));  // the reconnect's own stop (#4012)
 
     // AbortSlew runs the hook on the calling thread, so the reconnect lands inline.
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set([&] {
+        rig.mount.fail_abort = false;  // the reconnect's Abort() works
         rig.driver->set_connected(false);
         rig.driver->set_connected(true);
         pause_poll(*rig.driver);
@@ -4250,17 +4716,13 @@ TEST_CASE("Bisque motion safety - a slew bound stop or an AbortSlew whose sessio
     // AbortSlew: its stop went out, and its check (#2966) is the old session's, so the new session keeps its state.
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
     REQUIRE_NOTHROW(rig.driver->abort_slew());  // no check: the session ended
-    rig.advance_caps(std::chrono::seconds(0));
-    CHECK(slewing_failure(*rig.driver).empty());
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
     rig.mount.fail_abort = true;
     require_alpaca_error([&] { rig.driver->abort_slew(); }, alpacacore::AlpacaError::DriverException);
-    CHECK(slewing_failure(*rig.driver).empty());
-    rig.mount.fail_abort = false;
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
 
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set(nullptr);
-    rig.mount.ignore_aborts = 0;
 }
 
 // #2823: the FindHome bound is the shared home-search bound (util::kMaxHomeSearchDuration, 300 s), and its stop is
@@ -4435,6 +4897,48 @@ TEST_CASE("Bisque async slew - a short async slew reports landed before the 8 s 
     CHECK(alpacacore::vendor::bisque::slew_hold_cleared_for_testing(*rig.driver));  // rule 2: cleared on landing
 }
 
+// #4147: a landing is judged by its distance on the sky. 60 arcsec of it at Dec 89 is 3438 arcsec of RA angle, which
+// failed the slew, and kept a landed async slew in flight for the 8 s start grace.
+// Falsified by: util::landing_miss_arcsec() returning axis_movement_arcsec(), or bisque_telescope_driver.cpp
+// complete_predates_motion_locked() taking the distance from the target with it (the async sections).
+TEST_CASE("Bisque slew - a landing 60 arcsec off on the sky is a landing near the pole too (#4147)",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const double dec = GENERATE(45.0, 89.0);
+    const double miss_arcsec = GENERATE(60.0, 700.0);
+    const bool async = GENERATE(false, true);
+    CAPTURE(dec, miss_arcsec, async);
+    rig.mount.land_on_target = true;
+    rig.mount.slew_polls_needed = 1;
+    rig.mount.landing_ra_offset_hours = miss_arcsec / 3600.0 / 15.0 / std::cos(dec * std::numbers::pi / 180.0);
+    std::string failure;
+    if (async) {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, dec));
+        // A far miss waits for the 8 s start grace; a landing does not.
+        const int seconds = miss_arcsec > alpacacore::util::kLandingFarMissArcsec ? 10 : 3;
+        for (int i = 0; i < seconds; ++i) {
+            rig.clock.advance(std::chrono::seconds(1));
+            poll_now(*rig.driver);
+        }
+        failure = slewing_failure(*rig.driver);
+    } else {
+        auto slewed = async_on_clock(rig.clock, [&] { rig.driver->slew_to_coordinates(6.0, dec); });
+        CHECK(advance_until(rig.clock, [&] { return ready(slewed); }));
+        try {
+            slewed.get();
+        } catch (const alpacacore::AlpacaException& ex) {
+            failure = ex.what();
+        }
+    }
+    CAPTURE(failure);
+    if (miss_arcsec > alpacacore::util::kLandingFarMissArcsec) {
+        CHECK(contains(failure, "came to rest"));
+    } else {
+        CHECK(failure.empty());
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+}
+
 // #2719: nobody has recorded what IsSlewComplete reads right after an asynchronous SlewToRaDec. A "complete" while
 // the mount has not left its start position, far from its target, may come before the motion: it is not a landing,
 // so a good slew is not failed as a far miss at its start position.
@@ -4585,7 +5089,7 @@ TEST_CASE("Bisque sync slew - a MoveAxis cap stop during the slew does not fail 
     rig.mount.slew_polls_needed = 100000;
     auto slewed = std::async(std::launch::async, [&] { rig.driver->slew_to_coordinates(5.5, 20.0); });
     REQUIRE(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     advance_until(rig.clock, [&] { return rig.virtual_elapsed() >= std::chrono::seconds(61); }, 70);
     rig.advance_caps(std::chrono::seconds(0));
     // The slew still runs, so IsSlewComplete never reads complete and the cap stop cannot verify (fail closed): the
@@ -4619,15 +5123,16 @@ TEST_CASE("Bisque park - a park stop whose session ended meanwhile writes nothin
     rig.mount.ignore_aborts = 1000;  // the stop fails, so the old session would store a failure and a retry
     {
         ReconnectDuringStop reconnect(rig);
-        const auto before = rig.clock.wait_count();
+        const auto starts = rig.clock.task_start_count();
         REQUIRE_NOTHROW(rig.driver->park());
-        REQUIRE(rig.clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+        rig.wait_for_bodies(starts);
         rig.clock.advance(alpacacore::util::park_time_budget());
         reconnect.wait_for_reconnect();
     }
     CHECK(slewing_failure(*rig.driver).empty());
-    CHECK_FALSE(rig.driver->get_slewing());
     rig.mount.ignore_aborts = 0;
+    rig.mount.abort_ends_park = true;
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));  // the reconnect's own stop (#4012)
 }
 
 TEST_CASE("Bisque sync slew - a slew whose stop failed is not landing-checked when it ends",
@@ -4863,14 +5368,16 @@ TEST_CASE("Bisque motion owner - PulseGuide during a slew, a Park or a FindHome 
         rig.mount.find_home_ms = 0;
         REQUIRE_NOTHROW(motion.get());  // FindHome returned at once (#2809); its body polls on the task clock
         REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_home(); }));
-    } else if (leg == 2) {
-        REQUIRE_NOTHROW(rig.driver->abort_slew());
     } else {
+        rig.mount.abort_ends_park = true;
         rig.abort();
+        require_alpaca_error([&] { rig.driver->pulse_guide(2, 100); }, AlpacaError::InvalidOperation);
+        CHECK_THROWS_WITH(rig.driver->pulse_guide(0, 100),
+                          "PulseGuide is not allowed until the stop check has verified the stop");
         rig.advance_caps(std::chrono::seconds(0));  // #2966: PulseGuide waits for the AbortSlew stop check to end
     }
     CHECK(rig.mount.guide_commands.load() == 0);
-    // The refusal ends with the motion: AbortSlew ends the slew (once its stop check verified it) or the Park, and
+    // The refusal ends with the motion: AbortSlew ends the slew or the Park (once its stop check verified it), and
     // FindHome has returned.
     REQUIRE_NOTHROW(rig.driver->pulse_guide(2, 100));
     CHECK(wait_for_pulse_guide_end(*rig.driver, std::chrono::steady_clock::now() + std::chrono::seconds(4)) == 0);
@@ -4920,7 +5427,7 @@ TEST_CASE("Bisque motion owner - a MoveAxis, a Park or an AbortSlew during FindH
     REQUIRE(wait_real([&] { return rig.mount.find_home_commands.load() == 1; }));
     auto second = std::async(std::launch::async, [&] {
         if (leg == 0) {
-            rig.driver->move_axis(0, 0.5);
+            rig.driver->move_axis(0, kJogRate);
         } else if (leg == 1) {
             rig.driver->park();
         } else if (leg == 2) {
@@ -4943,6 +5450,11 @@ TEST_CASE("Bisque motion owner - a MoveAxis, a Park or an AbortSlew during FindH
     CHECK_NOTHROW(second.get());
     CHECK_FALSE(rig.driver->get_at_home());
     // An AbortSlew or a MoveAxis stop retired the home: Slewing no longer reads it (#2809 review).
+    // The AbortSlew's stop check (#3921) may start late on a busy host, so the clock steps until it has verified.
+    if (leg == 2) {
+        CHECK(
+            advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 400, std::chrono::milliseconds(250)));
+    }
     if (leg >= 2) CHECK_FALSE(rig.driver->get_slewing());
     if (leg == 3) {  // the MoveAxis stop retired the home, so a pulse is accepted again (#2809 review)
         REQUIRE_NOTHROW(rig.driver->pulse_guide(2, 100));
@@ -4963,6 +5475,7 @@ TEST_CASE("Bisque FindHome - a FindHome an AbortSlew retired before its body ran
     REQUIRE(wait_real([&] { return rig.mount.abort_commands.load() >= 1; }));
     std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the body runs and returns at its claim check
     CHECK(rig.mount.find_home_commands.load() == 0);
+    rig.settle_slew_stop();  // the AbortSlew's stop check (#3921)
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK_FALSE(rig.driver->get_at_home());
 }
@@ -4973,7 +5486,7 @@ TEST_CASE("Bisque FindHome - a FindHome an AbortSlew retired before its body ran
 TEST_CASE("Bisque Park - an AbortSlew before the park poll runs leaves it no IsParked to send",
           "[bisque][telescope][park][motion-owner]") {
     ClockedBisque rig;
-    rig.clock.set_track_task_starts(true);  // so the settle below also waits for the body to return
+    rig.mount.abort_ends_park = true;
     int polls = -1;
     const auto is_parked_queries = [&] {
         const auto ledger = rig.mount.ledger();
@@ -4987,6 +5500,7 @@ TEST_CASE("Bisque Park - an AbortSlew before the park poll runs leaves it no IsP
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set(nullptr);
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     CHECK(is_parked_queries() == polls);
+    rig.settle_slew_stop();  // the AbortSlew's stop check (#3921)
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK_FALSE(rig.driver->get_at_park());
 }
@@ -5003,7 +5517,7 @@ TEST_CASE("Bisque motion owner - a MoveAxis on either axis lets a pulse on eithe
     rig.mount.guide_ms = 2000;  // margin over the 150 ms real-time sleep below on a loaded runner
     REQUIRE_NOTHROW(rig.driver->pulse_guide(direction, 2500));
     REQUIRE(wait_real([&] { return rig.mount.guide_commands.load() == 1; }));
-    auto moved = std::async(std::launch::async, [&] { rig.driver->move_axis(axis, 0.5); });
+    auto moved = std::async(std::launch::async, [&] { rig.driver->move_axis(axis, kJogRate); });
     // Real time: the MoveAxis passes its gate and waits on the wrapper's lock behind the DirectGuide reply, and
     // nothing observable marks that wait.
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
@@ -5025,11 +5539,12 @@ TEST_CASE("Bisque motion owner - PulseGuide on the axis a MoveAxis is driving is
     namespace AlpacaError = alpacacore::AlpacaError;
     ClockedBisque rig;
     const int axis = GENERATE(0, 1);
-    const double rate = GENERATE(0.5, -0.5);
+    const double rate = GENERATE(kJogRate, -kJogRate);
     CAPTURE(axis, rate);
     const int own = axis == 0 ? 2 : 0;    // East (and West, 3) on RA; North (and South, 1) on Dec
     const int other = axis == 0 ? 0 : 2;  // North on Dec; East on RA
-    REQUIRE_NOTHROW(rig.driver->move_axis(axis, rate));
+    // Its cap body is on the clock before the stop below: one that came later would pass for the stop's check there.
+    rig.move(axis, rate);
     REQUIRE(rig.mount.move_starts.load() == 1);
     for (const int direction : {own, own + 1}) {
         CAPTURE(direction);
@@ -5072,7 +5587,7 @@ TEST_CASE("Bisque motion owner - a pending MoveAxis blocks a pulse until TheSkyX
         return command.find("DoCommand(9,") != std::string::npos ? "|No error. Error = 1.start refused#" : reply;
     });
     rig.connect();
-    REQUIRE_THROWS_AS(rig.driver->move_axis(axis, 0.5), alpacacore::AlpacaException);
+    REQUIRE_THROWS_AS(rig.driver->move_axis(axis, kJogRate), alpacacore::AlpacaException);
     CHECK(code.load() == alpacacore::AlpacaError::InvalidOperation);
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK_FALSE(rig.driver->get_is_pulse_guiding());
@@ -5210,6 +5725,30 @@ TEST_CASE("Bisque Unpark fails when TheSkyX still reports parked after it", "[bi
     CHECK(rig.mount.unpark_commands.load() == 1);
 }
 
+// #3907, decision 0016 rule 6: an Unpark whose session ended during its exchange writes nothing and raises that.
+TEST_CASE("Bisque Unpark - a disconnect during its exchange raises NotConnected (#3907)",
+          "[bisque][telescope][park][taskclock]") {
+    std::atomic<bool> armed{false};
+    std::atomic<bool> session_ended{false};
+    std::promise<void> unparked;
+    ClockedBisque rig;
+    rig.set_edit([&](const std::string& command, const std::string& reply) {
+        if (has_text(command, "sky6RASCOMTele.Unpark()")) armed = true;
+        if (has_text(command, "IsParked") && armed.exchange(false)) {
+            unparked.set_value();
+            session_ended = wait_real([&] { return !rig.driver->get_connected(); });
+        }
+        return reply;
+    });
+    auto disconnected = std::async(std::launch::async, [&] {
+        static_cast<void>(unparked.get_future().wait_for(std::chrono::seconds(10)));
+        rig.driver->set_connected(false);
+    });
+    require_alpaca_error([&] { rig.driver->unpark(); }, alpacacore::AlpacaError::NotConnected);
+    REQUIRE_NOTHROW(disconnected.get());
+    CHECK(session_ended.load());
+}
+
 TEST_CASE("Bisque PulseGuide of zero duration sends nothing and is not guiding", "[bisque][telescope][pulseguiding]") {
     ClockedBisque rig;
     REQUIRE_NOTHROW(rig.driver->pulse_guide(0, 0));
@@ -5333,7 +5872,7 @@ TEST_CASE("Bisque Telescope Driver - a MoveAxis stop starts no cap", "[bisque][t
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).move_axis_cap_before_start.set([&] { ++cap_starts; });
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
     CHECK(cap_starts.load() == 0);
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     CHECK(cap_starts.load() == 1);
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
     CHECK(cap_starts.load() == 1);
@@ -5350,7 +5889,7 @@ TEST_CASE("Bisque Telescope Driver - a MoveAxis stop leaves no cap to an older M
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).move_axis_cap_before_start.set([&] {
         if (calls.fetch_add(1) == 0) older_held.block();
     });
-    std::thread older([&] { rig.driver->move_axis(0, 0.5); });
+    std::thread older([&] { rig.driver->move_axis(0, kJogRate); });
     REQUIRE(older_held.wait_entered());
     rig.stop(0);
     rig.advance_caps(std::chrono::seconds(0));  // the stop is verified (#3701)
@@ -5400,7 +5939,7 @@ TEST_CASE("Bisque Telescope Driver - a second AbortSlew during the first stop ch
     rig.mount.slew_polls_needed = 100000;
     rig.mount.ignore_aborts = 100;  // the slew goes on: the check cannot verify the stop
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     rig.abort();
     REQUIRE(rig.mount.move_stops.load() == 1);
     REQUIRE_NOTHROW(rig.driver->abort_slew());  // no clock advance: the first check has not read yet
@@ -5446,7 +5985,7 @@ TEST_CASE("Bisque Telescope Driver - a refused AbortSlew leaves Slewing true wit
 TEST_CASE("Bisque Telescope Driver - an AbortSlew of a MoveAxis alone ends its cap",
           "[bisque][telescope][unit][moveaxis][taskclock]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.abort();
     rig.advance_caps(std::chrono::seconds(0));  // the stop is verified (#3701)
     REQUIRE(rig.mount.move_stops.load() == 1);
@@ -5832,7 +6371,7 @@ TEST_CASE("Bisque PulseGuide whose body cannot start is not left guiding", "[bis
 TEST_CASE("Bisque destroying a connected driver survives a non-standard throw from its disconnect",
           "[bisque][telescope][lifecycle]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.fail_move_stop = true;
     std::atomic<bool> thrown{false};
     {
@@ -5916,7 +6455,7 @@ TEST_CASE("Bisque disconnect cancels a slew deadline stop while it is waiting to
     rig.mount.slew_polls_needed = 0;
     rig.connect();
     CHECK(slewing_failure(*rig.driver).empty());
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));  // the reconnect's own stop (#4012)
 }
 
 TEST_CASE("Bisque a synchronous slew cannot land on a last position read across disconnect",
@@ -6178,10 +6717,10 @@ TEST_CASE("Bisque PulseGuide - requests that start in reverse order leave no gui
         ~Release() { hold.release(); }
     } release{hold};
     using namespace alpacacore::vendor::bisque;
-    seams_for_testing(*rig.driver).pulse_guide_spawn.set(hold.factory());
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).pulse_guide_spawn.set(hold.factory());
     // Retire request one before it starts. Request two then owns the flag, but its body is superseded by one.
-    seams_for_testing(*rig.driver).motion_start.set([&] {
-        seams_for_testing(*rig.driver).motion_start.set({});
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set([&] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set({});
         rig.driver->abort_slew();
         rig.settle_slew_stop();
         rig.driver->pulse_guide(1, 100);
@@ -6424,7 +6963,7 @@ TEST_CASE("Bisque a status tick after the session ended asks TheSkyX nothing", "
 TEST_CASE("Bisque MoveAxis - a cap stop that fails after the link was lost keeps nothing",
           "[bisque][telescope][goto-safety][taskclock][link-lost]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.clock.advance(std::chrono::seconds(59));
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
     std::mutex logged_mutex;
@@ -6443,14 +6982,17 @@ TEST_CASE("Bisque MoveAxis - a cap stop that fails after the link was lost keeps
     for (const auto& line : logged) CHECK_FALSE(contains(line, "the longest allowed; the stop failed"));
 }
 
-// Mull #2959: a motion command ends the stop check AbortSlew still owes, so PulseGuide is accepted again at once.
-TEST_CASE("Bisque Telescope Driver - a MoveAxis stop during the AbortSlew stop check frees PulseGuide",
+// #4012: DoCommand(10) does not end a slew, so PulseGuide waits for the check of the Abort() as after AbortSlew alone.
+TEST_CASE("Bisque Telescope Driver - a MoveAxis stop during the AbortSlew stop check leaves PulseGuide refused",
           "[bisque][telescope][unit][pulseguiding][goto-safety][taskclock]") {
     ClockedBisque rig;
     rig.mount.slew_polls_needed = 100000;
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
     rig.abort();  // the stop check waits on the clock: it is owed
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
+    require_alpaca_error([&] { rig.driver->pulse_guide(0, 100); }, alpacacore::AlpacaError::InvalidOperation);
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
+    CHECK(rig.mount.abort_commands.load() == 1);
     CHECK_NOTHROW(rig.driver->pulse_guide(0, 100));
 }
 
@@ -6515,10 +7057,10 @@ TEST_CASE("Bisque Telescope Driver - a stop check a second AbortSlew took over r
         }
     });
     rig.abort();
-    const auto waits_before = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     rig.clock.advance(std::chrono::milliseconds(500));  // the first body reads, and the hook sends the second AbortSlew
     REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
-    REQUIRE(rig.clock.wait_for_wait_count(waits_before + 1, std::chrono::seconds(5)));  // the second body waits
+    rig.wait_for_bodies(starts);  // the second body waits
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).abort_verify.set({});
     REQUIRE(fired.load());
     CHECK(rig.mount.slew_complete_queries.load() == queries_after.load());
@@ -6715,18 +7257,22 @@ TEST_CASE("Bisque Telescope Driver - an AbortSlew during the Park timeout stop l
     rig.mount.park_polls_needed = 100000;
     rig.mount.abort_ends_park = true;
     std::atomic<bool> fired{false};
+    std::atomic<bool> aborted{false};
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set([&] {
         if (fired.exchange(true)) return;
         try {
             rig.driver->abort_slew();  // on the Park body's thread, with no driver lock held
         } catch (...) {                // NOLINT(bugprone-empty-catch): the checks below decide
         }
+        aborted = true;
     });
     REQUIRE_NOTHROW(rig.driver->park());
     REQUIRE(advance_until(rig.clock, [&] { return rig.virtual_elapsed() >= std::chrono::seconds(299); }));
     REQUIRE(advance_until(rig.clock, [&] { return fired.load(); }, 400, std::chrono::milliseconds(250)));
+    REQUIRE(wait_real([&] { return aborted.load(); }));
     alpacacore::vendor::bisque::seams_for_testing(*rig.driver).stop_sent.set(nullptr);
-    rig.advance_caps(std::chrono::seconds(0));  // ends the AbortSlew's own stop check
+    // The AbortSlew's own stop check (#3921), which may not have started yet: step the clock until it has verified.
+    REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 40, std::chrono::milliseconds(250)));
     CHECK_FALSE(wait_real([&] { return !slewing_failure(*rig.driver).empty(); }, std::chrono::milliseconds(300)));
     CHECK_FALSE(rig.driver->get_slewing());
 }
@@ -6736,7 +7282,7 @@ TEST_CASE("Bisque Telescope Driver - a verified cap stop leaves no axis for Abor
           "[bisque][telescope][unit][moveaxis][goto-safety][taskclock]") {
     ClockedBisque rig;
     const int axis = GENERATE(0, 1);
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     rig.advance_caps(std::chrono::seconds(61));
     REQUIRE(rig.mount.move_stops.load() == 1);
     REQUIRE_NOTHROW(rig.driver->abort_slew());
@@ -6747,9 +7293,9 @@ TEST_CASE("Bisque Telescope Driver - a verified cap stop leaves no axis for Abor
 TEST_CASE("Bisque Telescope Driver - the cap stop of axis 1 ends the cap of axis 0",
           "[bisque][telescope][unit][moveaxis][goto-safety][taskclock]") {
     ClockedBisque rig;
-    rig.move(1, 0.5);
+    rig.move(1, kJogRate);
     rig.clock.advance(std::chrono::seconds(30));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.advance_caps(std::chrono::seconds(31));  // axis 1 is past its cap
     REQUIRE(rig.mount.move_stops.load() == 1);
     std::atomic<int> reads{0};
@@ -6774,7 +7320,7 @@ TEST_CASE("Bisque Telescope Driver - an AbortSlew ends the cap body of the jogge
             ++finished;
         });
     });
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     rig.abort();
     rig.advance_caps(std::chrono::seconds(0));
     CHECK(wait_real([&] { return finished.load() == 1; }, std::chrono::seconds(2)));
@@ -6792,7 +7338,7 @@ TEST_CASE("Bisque Telescope Driver - a disconnect waits for the cap body of the 
             body_held.block();  // the body is done but its thread still runs
         });
     });
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     auto disconnected = std::async(std::launch::async, [&] { rig.driver->set_connected(false); });
     REQUIRE(body_held.wait_entered());
     CHECK(disconnected.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
@@ -7021,11 +7567,16 @@ TEST_CASE("Bisque catalog leaves the site elevation unset when none is configure
     DeviceCatalog catalog;
     register_builtin_schemas(catalog);
     register_builtin_factories(catalog);
+    alpacacore::test::FakeMountServer server([](const std::string&) { return std::string("1#"); });
+    REQUIRE(server.ok());
     DeviceConfig config;
+    config.set("host", std::string{"127.0.0.1"});
+    config.set("tcpPort", static_cast<std::int64_t>(server.port()));
 
     auto device = catalog.create({"bisque", DeviceType::Telescope}, config, 0);
     auto* telescope = dynamic_cast<alpacacore::TelescopeDriver*>(device.get());
     REQUIRE(telescope != nullptr);
+    telescope->set_connected(true);
     require_alpaca_error([&] { (void)telescope->get_site_elevation(); }, alpacacore::AlpacaError::InvalidOperation);
 }
 
@@ -7072,6 +7623,229 @@ TEST_CASE("Bisque AtPark - a timed-out Park whose stop is sent again stays a fai
     require_alpaca_error([&] { (void)rig.driver->get_at_park(); }, alpacacore::AlpacaError::DriverException);
 }
 
+// A slew past its 300 s bound whose stop runs and waits for its first read. Abort() ends the slew for TheSkyX, but each
+// position read finds the mount further on, so IsSlewComplete reads true while the mount moves.
+struct DriftingSlewStop : ClockedBisque {
+    DriftingSlewStop() {
+        mount.slew_polls_needed = 100000;
+        REQUIRE_NOTHROW(driver->slew_to_coordinates_async(5.5, 20.0));
+        clock.advance(std::chrono::seconds(301));
+        mount.drift_ra_step_hours = 0.01;
+        const auto starts = clock.task_start_count();
+        poll_now(*driver);
+        wait_for_bodies(starts);
+    }
+};
+
+// The status poll goes on while the slew stop verifies, and TheSkyX answers IsSlewComplete true as soon as it takes the
+// Abort(). A poll that ended the motion there made the stop's body return with no outcome and no second Abort().
+TEST_CASE("Bisque slew stop - a poll that reads complete while the stop verifies leaves the end to the stop",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const auto poll_while_the_stop_verifies = [&] {
+        const auto starts = rig.clock.task_start_count();
+        poll_now(*rig.driver);        // starts the stop
+        rig.wait_for_bodies(starts);  // its Abort() went out, it waits to read
+        poll_now(*rig.driver);
+    };
+    SECTION("a Park's stop sent again keeps its outcome") {
+        rig.mount.park_polls_needed = 100000;
+        rig.mount.fail_abort = true;
+        REQUIRE_NOTHROW(rig.driver->park());
+        REQUIRE(advance_until(rig.clock, [&] { return contains(slewing_failure(*rig.driver), "stopping it failed"); }));
+        rig.mount.fail_abort = false;
+        rig.mount.abort_ends_park = true;
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_while_the_stop_verifies();
+        rig.settle_slew_stop();
+        CHECK(contains(slewing_failure(*rig.driver), "the driver stopped the mount"));
+    }
+    SECTION("a slew's stop sent again goes out three times while the position still moves") {
+        rig.mount.slew_polls_needed = 100000;
+        rig.mount.ignore_aborts = 3;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.clock.advance(std::chrono::seconds(301));
+        poll_now(*rig.driver);
+        rig.settle_slew_stop();
+        REQUIRE(rig.mount.abort_commands.load() == 3);
+        rig.mount.drift_ra_step_hours = 0.01;  // Abort() ends the slew, but the mount keeps moving
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_while_the_stop_verifies();
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == 6);
+        rig.mount.drift_ra_step_hours = 0.0;
+    }
+    SECTION("the first stop of a slew past its bound keeps its outcome") {
+        rig.mount.slew_polls_needed = 100000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.clock.advance(std::chrono::seconds(301));
+        auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+        // Verified, not kept yet: the poll reads the mount still, a second time.
+        seams.stop_sent.set([&] { poll_now(*rig.driver); });
+        poll_while_the_stop_verifies();
+        rig.settle_slew_stop();
+        seams.stop_sent.set(nullptr);
+        CHECK(
+            contains(slewing_failure(*rig.driver), "The slew did not end within 300 s; the driver stopped the mount"));
+    }
+}
+
+// Between a stop that did not verify and the next one, the 1 s poll reads "complete" about a mount that still moves.
+TEST_CASE("Bisque slew stop - a poll that reads complete after a failed stop leaves the next stop armed",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    DriftingSlewStop rig;
+    rig.settle_slew_stop();
+    REQUIRE(rig.mount.abort_commands.load() == 3);
+    REQUIRE(contains(slewing_failure(*rig.driver), "stopping it failed"));
+    poll_now(*rig.driver);
+    SECTION("the stop goes out again until the mount stands still") {
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == 6);
+        rig.mount.drift_ra_step_hours = 0.0;
+        poll_now(*rig.driver);
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == 7);
+        CHECK(contains(slewing_failure(*rig.driver), "the driver stopped the mount"));
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        CHECK(rig.mount.abort_commands.load() == 7);
+    }
+    SECTION("an AbortSlew that fails hands the stop back") {
+        rig.mount.fail_abort = true;
+        CHECK_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException);
+        rig.mount.fail_abort = false;
+        const int sent = rig.mount.abort_commands.load();
+        poll_now(*rig.driver);
+        rig.settle_slew_stop();  // AbortSlew's stop check sends its stop twice more (#3921), and the mount still moves
+        REQUIRE(rig.mount.abort_commands.load() == sent + 2);
+        poll_now(*rig.driver);
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == sent + 5);
+    }
+    SECTION("an AbortSlew that fails, whose stop then verifies, ends the stop") {
+        rig.mount.fail_abort = true;
+        CHECK_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException);
+        rig.mount.fail_abort = false;
+        rig.mount.drift_ra_step_hours = 0.0;
+        const int sent = rig.mount.abort_commands.load();
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == sent + 1);
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == sent + 1);
+        CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed"));
+    }
+    SECTION("a Park takes the mount: no stop aborts it") {
+        rig.mount.park_polls_needed = 100000;
+        REQUIRE_NOTHROW(rig.driver->park());
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 3);
+        CHECK(rig.driver->get_slewing());
+    }
+    SECTION("a FindHome takes the mount: no stop aborts it") {
+        rig.mount.find_home_ms = 60000;
+        const auto starts = rig.clock.task_start_count();
+        REQUIRE_NOTHROW(rig.driver->find_home());
+        rig.wait_for_bodies(starts);  // FindHome went out
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 3);
+    }
+}
+
+// The stop's body ends while the Abort() of an AbortSlew is out, so it finds the mount taken and keeps nothing.
+TEST_CASE("Bisque slew stop - an AbortSlew that fails while the stop verifies hands the stop back",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    DriftingSlewStop rig;
+    auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+    std::atomic<bool> body_done{false};
+    const auto client = std::this_thread::get_id();
+    seams.stop_sent.set([&] {
+        if (std::this_thread::get_id() != client) {
+            body_done = true;
+            return;
+        }
+        rig.mount.drift_ra_step_hours = 0.0;  // the body verifies its stop: it sends no other one
+        rig.advance_caps(std::chrono::seconds(0));
+        REQUIRE(wait_real([&] { return body_done.load(); }, std::chrono::seconds(5)));
+    });
+    rig.mount.fail_abort = true;
+    CHECK_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException);
+    seams.stop_sent.set(nullptr);
+    CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed"));
+    rig.mount.fail_abort = false;
+    rig.mount.drift_ra_step_hours = 0.01;
+    const int sent = rig.mount.abort_commands.load();
+    rig.settle_slew_stop();  // AbortSlew's stop check sends its stop twice more (#3921), and the mount still moves
+    REQUIRE(rig.mount.abort_commands.load() == sent + 2);
+    rig.mount.drift_ra_step_hours = 0.0;
+    rig.clock.advance(std::chrono::seconds(11));
+    poll_now(*rig.driver);
+    rig.settle_slew_stop();
+    CHECK(rig.mount.abort_commands.load() == sent + 3);
+    CHECK(contains(slewing_failure(*rig.driver), "the driver stopped the mount"));
+}
+
+// FindHome's flag is set before its command goes out, so the slew stop is still owed: it must not get the time a home
+// may take (#3921), and a poll that reads complete must not end the motion.
+TEST_CASE("Bisque slew stop - an AbortSlew that fails before a FindHome goes out hands the stop back",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    DriftingSlewStop rig;
+    rig.settle_slew_stop();
+    REQUIRE(rig.mount.abort_commands.load() == 3);
+    auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+    rig.mount.fail_abort = true;
+    seams.motion_start.set([&] { CHECK_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException); });
+    REQUIRE_NOTHROW(rig.driver->find_home());
+    seams.motion_start.set(nullptr);
+    rig.mount.fail_abort = false;
+    const int sent = rig.mount.abort_commands.load();
+    rig.settle_slew_stop();  // AbortSlew's stop check sends its stop twice more, and the mount still moves
+    REQUIRE(rig.mount.abort_commands.load() == sent + 2);
+    poll_now(*rig.driver);
+    rig.clock.advance(std::chrono::seconds(11));
+    poll_now(*rig.driver);
+    rig.settle_slew_stop();
+    CHECK(rig.mount.abort_commands.load() == sent + 5);
+}
+
+// A slew the driver or TheSkyX refuses starts nothing, so the stop it met still has to stop the mount.
+TEST_CASE("Bisque slew stop - a refused slew does not end the stop that still verifies",
+          "[bisque][telescope][goto-safety][taskclock]") {
+    const bool sync = GENERATE(false, true);
+    CAPTURE(sync);
+    DriftingSlewStop rig;
+    const auto slew = [&] {
+        sync ? rig.driver->slew_to_coordinates(6.5, 10.0) : rig.driver->slew_to_coordinates_async(6.5, 10.0);
+    };
+    SECTION("refused by the gate: Tracking is false") {
+        rig.mount.tracking = false;
+        require_alpaca_error(slew, alpacacore::AlpacaError::InvalidOperation);
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == 3);
+    }
+    SECTION("refused by TheSkyX: the stop starts again") {
+        const auto starts = rig.clock.task_start_count();
+        const int sent = rig.mount.abort_commands.load();
+        rig.mount.fail_slew_commands = 1;
+        CHECK_THROWS_AS(slew(), alpacacore::AlpacaException);
+        rig.wait_for_bodies(starts);  // the new stop waits to read
+        rig.settle_slew_stop();
+        CHECK(rig.mount.abort_commands.load() == sent + 3);
+    }
+    CHECK(contains(slewing_failure(*rig.driver), "The slew did not end within 300 s, and stopping it failed"));
+}
+
 // #3701: DoCommand(10) is answered with success but the axis keeps moving.
 TEST_CASE("Bisque MoveAxis - a stop the axis ignores is sent 3 times, Slewing raises it and the jog keeps its cap",
           "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
@@ -7079,7 +7853,7 @@ TEST_CASE("Bisque MoveAxis - a stop the axis ignores is sent 3 times, Slewing ra
     const int axis = GENERATE(0, 1);
     CAPTURE(by_abort, axis);
     ClockedBisque rig;
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     rig.mount.drift_ra_step_hours = 0.01;  // each read finds the mount further on
     by_abort ? rig.abort() : rig.stop(axis);
     const int aborts = rig.mount.abort_commands.load();
@@ -7097,15 +7871,44 @@ TEST_CASE("Bisque MoveAxis - a verified stop ends the jog and its cap", "[bisque
     const bool by_abort = GENERATE(true, false);
     CAPTURE(by_abort);
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     by_abort ? rig.abort() : rig.stop(0);
-    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK(rig.driver->get_slewing() == by_abort);  // #3907
     rig.advance_caps(std::chrono::seconds(0));
     CHECK_FALSE(rig.driver->get_slewing());
     CHECK_NOTHROW(rig.driver->pulse_guide(0, 100));
     rig.advance_caps(std::chrono::seconds(61));
     CHECK(rig.mount.move_stops.load() == 1);
     CHECK_FALSE(rig.driver->get_slewing());
+}
+
+TEST_CASE("Bisque MoveAxis - a verified stop after one that the axis ignored owes the next Connect nothing (#4029)",
+          "[bisque][telescope][goto-safety][moveaxis]") {
+    enum class Then : std::uint8_t { Nothing, SecondStop, TimeLimit };
+    const auto then = GENERATE(Then::Nothing, Then::SecondStop, Then::TimeLimit);
+    CAPTURE(then);
+    ClockedBisque rig;
+    rig.move(0, kJogRate);
+    rig.mount.drift_ra_step_hours = 0.01;  // each read finds the mount further on
+    rig.stop(0);
+    rig.advance_caps(std::chrono::seconds(0));
+    CHECK(contains(slewing_failure(*rig.driver), alpacacore::util::kStopNotVerifiedText));
+    rig.mount.drift_ra_step_hours = 0.0;
+    if (then == Then::SecondStop) {
+        rig.stop(0);
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK_FALSE(rig.driver->get_slewing());
+    } else if (then == Then::TimeLimit) {
+        const int before = rig.mount.move_stops.load();
+        rig.advance_caps(rig.driver->move_axis_time_limit());
+        CHECK_FALSE(contains(slewing_failure(*rig.driver), alpacacore::util::kStopNotVerifiedText));
+        REQUIRE(rig.mount.move_stops.load() == before + 1);
+    }
+    REQUIRE_NOTHROW(rig.driver->set_connected(false));
+    const int stops = rig.mount.move_stops.load();
+    REQUIRE_NOTHROW(rig.driver->set_connected(true));
+    pause_poll(*rig.driver);
+    CHECK(rig.mount.move_stops.load() == stops + (then == Then::Nothing ? 1 : 0));
 }
 
 // ConformU guides right after a MoveAxis stop. Slewing reads false by then, so the pulse is accepted, and it goes out
@@ -7115,11 +7918,11 @@ TEST_CASE("Bisque MoveAxis - a PulseGuide right after a stop goes out once the s
     const bool by_abort = GENERATE(true, false);
     CAPTURE(by_abort);
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     by_abort ? rig.abort() : rig.stop(0);
-    auto waits = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     REQUIRE_NOTHROW(rig.driver->pulse_guide(0, 100));
-    REQUIRE(rig.clock.wait_for_wait_count(waits + 1, std::chrono::seconds(5)));  // the pulse waits for the check
+    rig.wait_for_bodies(starts);  // the pulse waits for the check
     CHECK(rig.driver->get_is_pulse_guiding());
     CHECK(rig.mount.guide_commands.load() == 0);
     rig.advance_caps(std::chrono::seconds(0));
@@ -7133,12 +7936,12 @@ TEST_CASE("Bisque MoveAxis - a PulseGuide waiting for a stop check sends nothing
     const bool aborted = GENERATE(true, false);
     CAPTURE(aborted);
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.drift_ra_step_hours = 0.01;
     rig.stop(0);
-    const auto waits = rig.clock.wait_count();
+    const auto starts = rig.clock.task_start_count();
     REQUIRE_NOTHROW(rig.driver->pulse_guide(2, 100));
-    REQUIRE(rig.clock.wait_for_wait_count(waits + 1, std::chrono::seconds(5)));
+    rig.wait_for_bodies(starts);
     if (aborted) {
         rig.mount.drift_ra_step_hours = 0.0;
         rig.abort();
@@ -7154,11 +7957,37 @@ TEST_CASE("Bisque MoveAxis - a PulseGuide waiting for a stop check sends nothing
     CHECK(rig.mount.guide_commands.load() == 0);
 }
 
+// #4115: a GOTO that lands while the pulse waits starts the settle time, in which no pulse may move the mount (#4113).
+TEST_CASE("Bisque MoveAxis - a PulseGuide waiting for a stop check fails when a settle time starts (#4115)",
+          "[bisque][telescope][goto-safety][moveaxis][pulseguide]") {
+    ClockedBisque rig;
+    rig.driver->set_slew_settle_time(30);
+    rig.move(0, kJogRate);
+    rig.stop(0);
+    const auto starts = rig.clock.task_start_count();
+    REQUIRE_NOTHROW(rig.driver->pulse_guide(0, 100));
+    rig.wait_for_bodies(starts);
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    // The next slew finds the first one complete, which starts its settle time, and is refused for Tracking off.
+    rig.mount.tracking = false;
+    require_alpaca_error([&] { rig.driver->slew_to_coordinates_async(6.0, 21.0); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    rig.mount.tracking = true;
+    REQUIRE_NOTHROW(rig.driver->set_tracking(true));
+    REQUIRE(rig.driver->get_slewing());
+    rig.advance_caps(std::chrono::seconds(0));
+    std::string message;
+    CHECK(wait_real([&] { return error_code_of([&] { (void)rig.driver->get_is_pulse_guiding(); }, &message) != 0; },
+                    std::chrono::seconds(5)));
+    CHECK(contains(message, "until the settle time has ended"));
+    CHECK(rig.mount.guide_commands.load() == 0);
+}
+
 // Clients stop both axes in a row: the second stop takes over the check the first one owes.
 TEST_CASE("Bisque MoveAxis - a stop of the other axis keeps the check of the first axis's stop",
           "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.drift_ra_step_hours = 0.01;
     rig.stop(0);
     rig.stop(1);
@@ -7171,7 +8000,7 @@ TEST_CASE("Bisque MoveAxis - a stop of the other axis keeps the check of the fir
 TEST_CASE("Bisque MoveAxis - a refused stop puts back the jog whose stop was not verified yet",
           "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
     REQUIRE_FALSE(rig.driver->get_slewing());
     rig.mount.fail_move_stop = true;
@@ -7184,7 +8013,7 @@ TEST_CASE("Bisque MoveAxis - a stop during a GOTO starts no check", "[bisque][te
     ClockedBisque rig;
     rig.mount.slew_polls_needed = 100000;
     REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.drift_ra_step_hours = 0.01;
     const auto waits = rig.clock.wait_count();
     REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
@@ -7200,7 +8029,7 @@ TEST_CASE("Bisque link loss - the MoveAxis stop a reconnect sends is verified",
     const bool ignored = GENERATE(false, true);
     CAPTURE(ignored);
     ClockedBisque rig;
-    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.5));
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
     lose_link(rig);
     if (ignored) rig.mount.drift_ra_step_hours = 0.01;
     const int aborts = rig.mount.abort_commands.load();
@@ -7225,7 +8054,7 @@ TEST_CASE("Bisque MoveAxis - a Park, a GOTO or a FindHome ends the jog and its c
     ClockedBisque rig;
     const int axis = GENERATE(0, 1);
     CAPTURE(axis);
-    rig.move(axis, 0.5);
+    rig.move(axis, kJogRate);
     const auto before = rig.mount.ledger().size();
     SECTION("Park") {
         REQUIRE_NOTHROW(rig.driver->park());
@@ -7262,7 +8091,7 @@ TEST_CASE("Bisque MoveAxis - a Park that runs past the jog's 60 s raises nothing
           "[bisque][telescope][goto-safety][taskclock][moveaxis][park]") {
     ClockedBisque rig;
     rig.mount.park_polls_needed = 100000;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     REQUIRE_NOTHROW(rig.driver->park());
     REQUIRE(advance_until(rig.clock, [&] { return rig.virtual_elapsed() >= std::chrono::seconds(70); }));
     CHECK(slewing_failure(*rig.driver).empty());
@@ -7275,7 +8104,7 @@ TEST_CASE("Bisque MoveAxis - a Park that runs past the jog's 60 s raises nothing
 TEST_CASE("Bisque MoveAxis - a Park, a GOTO or a FindHome is refused when the jog's stop fails",
           "[bisque][telescope][goto-safety][taskclock][moveaxis]") {
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     rig.mount.fail_move_stop = true;
     CHECK_THROWS(rig.driver->park());
     CHECK_THROWS(rig.driver->slew_to_coordinates_async(5.5, 20.0));
@@ -7297,7 +8126,7 @@ TEST_CASE("Bisque MoveAxis - a Park whose session a disconnect ends during the j
           "[bisque][telescope][goto-safety][taskclock][moveaxis][park]") {
     alpacacore::test::Latch held;
     ClockedBisque rig;
-    rig.move(0, 0.5);
+    rig.move(0, kJogRate);
     int stops = 0;  // the fake's server thread alone updates this
     rig.set_edit([&](const std::string& command, const std::string& reply) {
         if (has_text(command, "DoCommand(10,") && ++stops == 1) held.block();
@@ -7326,3 +8155,1543 @@ TEST_CASE("Bisque Telescope Driver - the test seams refuse another vendor's driv
     CHECK_THROWS_AS(alpacacore::vendor::bisque::seams_for_testing(*other), std::bad_cast);
 }
 #endif
+
+// ── #4012: a stop the driver still owes outlives its session, and a refused retarget changes nothing ─────────────
+
+namespace {
+
+using BisqueLedger = std::vector<std::string>;
+
+// Steps the clock until Slewing raises a failure that names `part`.
+bool fails_with(ClockedBisque& rig, std::string_view part) {
+    return advance_until(
+        rig.clock, [&] { return contains(slewing_failure(*rig.driver), part); }, 100,
+        std::chrono::milliseconds(500));  // two still reads fit in one 1 s round of a stop check
+}
+
+// Connects again: `first` went out before any other motion command or query and once only, Slewing reads true until the
+// stop is verified, and a later Connect sends no stop.
+void check_connect_sends_first(ClockedBisque& rig, BisqueLedger first) {
+    const auto before = rig.mount.ledger().size();
+    rig.connect();
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
+    first.emplace_back("IsParked");
+    CHECK(ledger_since(rig.mount, before) == first);
+    rig.driver->set_connected(false);
+    const auto verified = rig.mount.ledger().size();
+    rig.connect();
+    CHECK(ledger_since(rig.mount, verified) == BisqueLedger{"IsParked"});
+}
+
+// Ends the session while the next `command` waits for its reply, which is `reply` ("" for none).
+struct DisconnectDuring {
+    ClockedBisque& rig;
+    std::mutex mutex;
+    std::future<void> disconnected;  // under mutex
+    DisconnectDuring(ClockedBisque& r, const char* command, std::string reply) : rig(r) {
+        rig.set_edit([this, command, reply = std::move(reply)](const std::string& sent, const std::string& answer) {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!has_text(sent, command) || disconnected.valid()) return answer;
+            disconnected = alpacacore::test::async_running([this] { rig.driver->set_connected(false); });
+            // The state is cleared; the socket close waits for this exchange.
+            (void)alpacacore::test::wait_until([&] { return !rig.driver->get_connected(); });
+            return reply;
+        });
+    }
+    void finish() {
+        std::lock_guard<std::mutex> lock(mutex);
+        REQUIRE(disconnected.valid());
+        REQUIRE_NOTHROW(disconnected.get());
+    }
+    ~DisconnectDuring() { rig.set_edit(nullptr); }
+    DisconnectDuring(const DisconnectDuring&) = delete;
+    DisconnectDuring& operator=(const DisconnectDuring&) = delete;
+};
+
+// A slew whose first stop did not verify: the next one is due 10 s later, and the driver still owes it.
+struct OwedSlewStop : ClockedBisque {
+    OwedSlewStop() {
+        mount.slew_polls_needed = 100000;
+        mount.ignore_aborts = 3;
+        REQUIRE_NOTHROW(driver->slew_to_coordinates_async(5.5, 20.0));
+        clock.advance(std::chrono::seconds(301));
+        poll_now(*driver);
+        REQUIRE(fails_with(*this, "stopping it failed"));
+        REQUIRE(mount.abort_commands.load() == 3);
+    }
+};
+
+constexpr const char* kTheSkyXOk = "|No error. Error = 0.OK#";
+constexpr const char* kTheSkyXRefusal = "|No error. Error = 1.refused#";
+
+}  // namespace
+
+TEST_CASE("Bisque owed stop - a disconnect before the next stop of a slew leaves Abort() to the next connect (#4012)",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    SECTION("a slew past 300 s") {
+        OwedSlewStop rig;
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    }
+    SECTION("a slew TheSkyX did not confirm") {
+        ClockedBisque rig;
+        rig.mount.slew_polls_needed = 100000;
+        rig.mount.ignore_aborts = 3;
+        rig.mount.drop_slew_reply = true;
+        CHECK_THROWS(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        REQUIRE(fails_with(rig, "stopping it failed"));
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    }
+    SECTION("a slew in flight that the driver did not stop goes on") {
+        ClockedBisque rig;
+        rig.mount.slew_polls_needed = 100000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.driver->set_connected(false);
+        rig.connect();
+        CHECK(rig.mount.abort_commands.load() == 0);
+        CHECK(rig.mount.slewing.load());
+    }
+}
+
+TEST_CASE("Bisque owed stop - a session that ends while a Park or FindHome deadline stop verifies leaves it (#4012)",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    const bool park = GENERATE(true, false);
+    const bool lost = GENERATE(false, true);
+    CAPTURE(park, lost);
+    ClockedBisque rig;
+    rig.mount.park_polls_needed = 100000;
+    rig.mount.find_home_ms = 600000;
+    rig.mount.abort_ends_park = true;
+    rig.mount.ignore_aborts = 1;
+    REQUIRE_NOTHROW(park ? rig.driver->park() : rig.driver->find_home());
+    REQUIRE(advance_until(rig.clock, [&] { return rig.mount.abort_commands.load() == 1; }));
+    REQUIRE(slewing_failure(*rig.driver).empty());  // the stop has no verdict yet
+    if (lost) {
+        REQUIRE(rig.server.drop_connections());
+        poll_now(*rig.driver);
+        REQUIRE_FALSE(rig.driver->get_connected());
+    } else {
+        rig.driver->set_connected(false);
+    }
+    check_connect_sends_first(rig, {"Abort"});
+}
+
+// The driver's own stop of the Park is the one that is due again, 10 s later, not one after the time a Park may take.
+TEST_CASE(
+    "Bisque owed stop - an AbortSlew that fails while a Park's deadline stop verifies hands that stop back (#4012)",
+    "[bisque][telescope][goto-safety][park][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.park_polls_needed = 100000;
+    rig.mount.abort_ends_park = true;
+    rig.mount.ignore_aborts = 1;
+    REQUIRE_NOTHROW(rig.driver->park());
+    REQUIRE(advance_until(rig.clock, [&] { return rig.mount.abort_commands.load() == 1; }));
+    rig.mount.fail_abort = true;
+    CHECK_THROWS(rig.driver->abort_slew());
+    REQUIRE(fails_with(rig, alpacacore::util::kStopNotVerifiedText));  // its check sent the stop twice more
+    REQUIRE(rig.mount.abort_commands.load() == 4);
+    rig.mount.fail_abort = false;
+    rig.clock.advance(std::chrono::seconds(11));
+    poll_now(*rig.driver);
+    REQUIRE(fails_with(rig, "Park timed out after 300 seconds; the driver stopped the mount"));
+    CHECK(rig.mount.abort_commands.load() == 5);
+}
+
+TEST_CASE("Bisque owed stop - a disconnect during an AbortSlew that fails leaves its stops to the next connect (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock][link-lost]") {
+    const bool jog = GENERATE(false, true);
+    const bool before_the_send = GENERATE(false, true);  // else TheSkyX refuses the Abort()
+    CAPTURE(jog, before_the_send);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(jog ? rig.driver->move_axis(0, kJogRate) : rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.fail_abort = !before_the_send;
+    auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+    const auto disconnect = [&] { rig.driver->set_connected(false); };  // AbortSlew has cleared the motion flags
+    before_the_send ? seams.stopping.set(disconnect) : seams.stop_sent.set(disconnect);
+    CHECK_THROWS(rig.driver->abort_slew());
+    seams.stopping.set(nullptr);
+    seams.stop_sent.set(nullptr);
+    rig.mount.fail_abort = false;
+    CHECK(rig.mount.move_stops.load() == 0);
+    check_connect_sends_first(rig, {jog ? "MoveStop" : "Abort"});
+}
+
+TEST_CASE(
+    "Bisque owed stop - a disconnect during a slew TheSkyX does not take keeps the stop of the slew before (#4012)",
+    "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    const bool refused = GENERATE(true, false);  // else no reply
+    CAPTURE(refused);
+    OwedSlewStop rig;
+    DisconnectDuring disconnect(rig, "SlewToRaDec", refused ? kTheSkyXRefusal : "");
+    CHECK_THROWS(rig.driver->slew_to_coordinates_async(6.5, 10.0));
+    disconnect.finish();
+    check_connect_sends_first(rig, {"Abort"});
+}
+
+// The stop was the replaced slew's: at the next connect it would end the Park or FindHome the client started since.
+TEST_CASE("Bisque owed stop - a Park or FindHome TheSkyX takes during a disconnect gets no Abort() (#4012)",
+          "[bisque][telescope][goto-safety][park][taskclock][link-lost]") {
+    const bool park = GENERATE(true, false);
+    CAPTURE(park);
+    OwedSlewStop rig;
+    rig.mount.find_home_ms = 600000;
+    DisconnectDuring disconnect(rig, park ? "ParkAndDoNotDisconnect" : "FindHome", kTheSkyXOk);
+    REQUIRE_NOTHROW(park ? rig.driver->park() : rig.driver->find_home());
+    REQUIRE(alpacacore::test::wait_until([&] {
+        std::lock_guard<std::mutex> lock(disconnect.mutex);
+        return disconnect.disconnected.valid();
+    }));
+    disconnect.finish();
+    rig.connect();
+    CHECK(rig.mount.abort_commands.load() == 3);
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+namespace {
+
+enum class Motion { Slew, Park, FindHome, MoveAxis };
+
+// A motion command that TheSkyX refuses, up to its outcome (FindHome's is on its body).
+void send_refused(ClockedBisque& rig, Motion motion) {
+    rig.mount.reject_slew = true;
+    rig.mount.reject_park = true;
+    rig.mount.fail_find_home = 1;
+    switch (motion) {
+        case Motion::Slew:
+            CHECK_THROWS(rig.driver->slew_to_coordinates_async(6.5, 10.0));
+            break;
+        case Motion::Park:
+            CHECK_THROWS(rig.driver->park());
+            break;
+        case Motion::FindHome:
+            REQUIRE_NOTHROW(rig.driver->find_home());
+            REQUIRE(alpacacore::test::wait_until(
+                [&] { return contains(slewing_failure(*rig.driver), "FindHome failed"); }));
+            break;
+        case Motion::MoveAxis:
+            rig.set_edit([](const std::string& sent, const std::string& answer) {
+                return has_text(sent, "DoCommand(9,") ? kTheSkyXRefusal : answer;
+            });
+            CHECK_THROWS(rig.driver->move_axis(0, kJogRate));
+            rig.set_edit(nullptr);
+            break;
+    }
+}
+
+// The stop that is owed goes out again, once, and works.
+void check_stop_goes_out(ClockedBisque& rig, int aborts) {
+    poll_now(*rig.driver);
+    REQUIRE(advance_until(
+        rig.clock, [&] { return rig.mount.abort_commands.load() == aborts; }, 60,
+        std::chrono::milliseconds(500)));  // two still reads fit in one 1 s round of a stop check
+    rig.settle_slew_stop();                // it verifies
+    rig.clock.advance(std::chrono::seconds(11));
+    poll_now(*rig.driver);
+    rig.advance_caps(std::chrono::seconds(0));
+    CHECK(rig.mount.abort_commands.load() == aborts);
+}
+
+// A Park or FindHome past its 300 s whose first stop the mount ignored; the stop check still runs.
+struct OverrunMotion : ClockedBisque {
+    explicit OverrunMotion(bool park) {
+        mount.park_polls_needed = 100000;
+        mount.find_home_ms = 600000;
+        mount.abort_ends_park = true;
+        mount.ignore_aborts = 1;
+        REQUIRE_NOTHROW(park ? driver->park() : driver->find_home());
+        REQUIRE(advance_until(clock, [&] { return mount.abort_commands.load() == 1; }));
+    }
+};
+
+}  // namespace
+
+// The rule: a stop that is owed ends when it verifies or when TheSkyX takes a new motion.
+TEST_CASE("Bisque owed stop - a motion command TheSkyX refuses leaves the stop of an AbortSlew owed (#4012)",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    const auto motion = GENERATE(Motion::Slew, Motion::Park, Motion::FindHome, Motion::MoveAxis);
+    const bool disconnect = GENERATE(false, true);
+    CAPTURE(static_cast<int>(motion), disconnect);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    rig.abort();
+    send_refused(rig, motion);
+    REQUIRE(rig.mount.slewing.load());
+    if (disconnect) {
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    } else {
+        check_stop_goes_out(rig, 2);
+    }
+    CHECK_FALSE(rig.mount.slewing.load());
+}
+
+TEST_CASE("Bisque owed stop - a disconnect during a refused motion command keeps the stop of an AbortSlew (#4012)",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    const bool park = GENERATE(false, true);
+    CAPTURE(park);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    rig.abort();
+    DisconnectDuring disconnect(rig, park ? "ParkAndDoNotDisconnect" : "SlewToRaDec", kTheSkyXRefusal);
+    send_refused(rig, park ? Motion::Park : Motion::Slew);
+    disconnect.finish();
+    check_connect_sends_first(rig, {"Abort"});
+}
+
+TEST_CASE("Bisque owed stop - a slew TheSkyX takes ends the stop of the AbortSlew before it (#4012)",
+          "[bisque][telescope][goto-safety][slew][taskclock][link-lost]") {
+    const bool disconnect = GENERATE(false, true);
+    CAPTURE(disconnect);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    rig.abort();
+    if (disconnect) {
+        DisconnectDuring during(rig, "SlewToRaDec", kTheSkyXOk);
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.5, 10.0));
+        during.finish();
+        rig.connect();
+    } else {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.5, 10.0));
+        rig.advance_caps(std::chrono::seconds(10));
+        CHECK(rig.driver->get_slewing());
+    }
+    CHECK(rig.mount.abort_commands.load() == 1);
+    CHECK(rig.mount.slewing.load());
+}
+
+namespace {
+
+// Steps the clock until PulseGuide is accepted.
+bool guides_again(ClockedBisque& rig) {
+    return advance_until(
+        rig.clock, [&] { return alpacacore::test::error_code_of([&] { rig.driver->pulse_guide(0, 100); }) == 0; }, 60,
+        std::chrono::milliseconds(500));
+}
+
+}  // namespace
+
+// "Stop all" on a hand control is AbortSlew, then MoveAxis 0 on both axes.
+TEST_CASE("Bisque owed stop - a MoveAxis stop leaves the Abort() of an AbortSlew or a reconnect owed (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock][link-lost]") {
+    const bool relink = GENERATE(false, true);
+    const bool disconnect = GENERATE(false, true);
+    CAPTURE(relink, disconnect);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    if (relink) {
+        REQUIRE(rig.server.drop_connections());
+        poll_now(*rig.driver);
+        rig.connect();
+    } else {
+        rig.abort();
+    }
+    REQUIRE(rig.mount.abort_commands.load() == 1);
+    std::atomic<int> read_slewing{0};
+    rig.mount.on_stop = [&] { read_slewing += rig.driver->get_slewing() ? 1 : 0; };  // DoCommand(10) is on the wire
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
+    REQUIRE_NOTHROW(rig.driver->move_axis(1, 0.0));
+    rig.mount.on_stop = nullptr;
+    CHECK(read_slewing.load() == 2);
+    CHECK(rig.driver->get_slewing());
+    REQUIRE(rig.mount.slewing.load());
+    if (disconnect) {
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    } else {
+        check_stop_goes_out(rig, 2);
+        CHECK(slewing_failure(*rig.driver).empty());
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    CHECK_FALSE(rig.mount.slewing.load());
+}
+
+TEST_CASE("Bisque owed stop - MoveAxis stops sent every 500 ms do not put off the Abort() still owed (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    rig.abort();
+    for (int i = 0; i < 20 && rig.mount.slewing.load(); ++i) {
+        REQUIRE_NOTHROW(rig.driver->move_axis(i % 2, 0.0));
+        REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));  // a new check would wait on the clock too
+        rig.clock.advance(std::chrono::milliseconds(500));
+        REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
+    }
+    CHECK_FALSE(rig.mount.slewing.load());
+    CHECK(rig.mount.abort_commands.load() == 2);
+}
+
+// A MoveAxis does not end a GOTO. The Abort() that is owed waits for the end of the jog, so it does not cut the jog.
+TEST_CASE("Bisque owed stop - the Abort() of an AbortSlew waits for the end of a MoveAxis TheSkyX takes (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock][link-lost]") {
+    const bool failed = GENERATE(false, true);  // TheSkyX refuses the first Abort(), else the mount ignores it
+    CAPTURE(failed);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.fail_abort = failed;
+    rig.mount.ignore_aborts = 1;
+    const auto starts = rig.clock.task_start_count();
+    CHECK((alpacacore::test::error_code_of([&] { rig.driver->abort_slew(); }) != 0) == failed);
+    rig.wait_for_bodies(starts);
+    const int aborts = rig.mount.abort_commands.load();
+    rig.mount.fail_abort = false;
+    rig.mount.ignore_aborts = 0;
+    rig.move(0, kJogRate);
+    rig.move(1, kJogRate);
+    rig.advance_caps(std::chrono::seconds(11));
+    REQUIRE(rig.mount.abort_commands.load() == aborts);
+    CHECK(rig.driver->get_slewing());
+    REQUIRE(rig.mount.slewing.load());
+
+    SECTION("MoveAxis 0") {
+        rig.stop(0);
+        check_stop_goes_out(rig, aborts + 1);
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("the 60 s cap") {
+        rig.advance_caps(std::chrono::seconds(50));
+        check_stop_goes_out(rig, aborts + 1);
+        CHECK(contains(slewing_failure(*rig.driver), "MoveAxis on axis"));
+        CHECK(guides_again(rig));  // the jogs ended too
+    }
+    SECTION("a slew, Park or FindHome that TheSkyX refuses") {
+        const auto motion = GENERATE(Motion::Slew, Motion::Park, Motion::FindHome);
+        CAPTURE(static_cast<int>(motion));
+        send_refused(rig, motion);
+        check_stop_goes_out(rig, aborts + 1);
+    }
+    SECTION("a slew that TheSkyX takes ends it") {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.5, 10.0));
+        rig.advance_caps(std::chrono::seconds(11));
+        CHECK(rig.mount.abort_commands.load() == aborts);
+        return;
+    }
+    SECTION("Disconnect") {
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    }
+    CHECK_FALSE(rig.mount.slewing.load());
+}
+
+// The usual case: the Abort() worked, and the client starts a MoveAxis before the stop check has seen it.
+TEST_CASE("Bisque owed stop - after a MoveAxis cap the check verifies an Abort() that worked (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.abort();
+    rig.mount.slew_polls_needed = 0;
+    rig.move(0, kJogRate);
+    rig.advance_caps(std::chrono::seconds(61));
+    CHECK(contains(slewing_failure(*rig.driver), "the driver stopped both axes"));
+    CHECK(guides_again(rig));  // refused while a stop is owed to a slew
+    CHECK(rig.mount.abort_commands.load() == 1);
+}
+
+// The cap's body starts the check that waited for its jog with no initiator lock held, so a client's whole AbortSlew,
+// with the start of its own check, can run first. The older check must not take the place of the newer one, which alone
+// ends the record that refuses PulseGuide.
+TEST_CASE("Bisque owed stop - an AbortSlew before a MoveAxis cap starts the owed check keeps its own check (#4057)",
+          "[bisque][telescope][unit][goto-safety][moveaxis][pulseguiding][taskclock][issue4057]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.abort();
+    rig.mount.slew_polls_needed = 0;
+    rig.move(0, kJogRate);  // the check of the Abort() waits for the end of this jog
+    std::atomic<bool> stopped{false};
+    std::atomic<int> stop_code{-1};
+    auto& seam = alpacacore::vendor::bisque::seams_for_testing(*rig.driver).abort_verify;
+    seam.set([&](const char* where) {
+        if (std::string_view(where) != "before_start" || stopped.exchange(true)) return;  // the client's own check
+        stop_code = alpacacore::test::worker_code_of([&] { rig.driver->abort_slew(); });
+    });
+    rig.advance_caps(std::chrono::seconds(61));  // the cap's stop verifies, and its body starts the owed check
+    seam.set({});
+    REQUIRE(stop_code.load() == 0);
+    CHECK(rig.mount.move_stops.load() == 1);
+    CHECK(rig.mount.abort_commands.load() == 2);
+    CHECK(guides_again(rig));
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+TEST_CASE("Bisque owed stop - a cap leaves the owed Abort() to a MoveAxis the client started since (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock]") {
+    const bool worked = GENERATE(true, false);  // the first Abort(), so the cap's stop verifies too
+    CAPTURE(worked);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = worked ? 0 : 1;
+    rig.abort();
+    if (worked) rig.mount.slew_polls_needed = 0;
+    rig.move(0, kJogRate);
+    rig.clock.advance(std::chrono::seconds(58));
+    const int last_stop = worked ? 1 : 3;
+    REQUIRE(advance_until(
+        rig.clock, [&] { return rig.mount.move_stops.load() == last_stop; }, 60, std::chrono::milliseconds(500)));
+    rig.move(1, kJogRate);
+    const auto starts = rig.clock.task_start_count();
+    REQUIRE(fails_with(rig, worked ? "the driver stopped both axes" : "the stop failed"));
+    CHECK_FALSE(rig.clock.wait_for_started_tasks(starts, 1, std::chrono::milliseconds(200)));  // no stop check
+    rig.mount.drift_ra_step_hours = 0.01;  // the jog moves the mount
+    rig.advance_caps(std::chrono::seconds(11));
+    CHECK(rig.mount.abort_commands.load() == 1);
+    rig.mount.drift_ra_step_hours = 0.0;
+    rig.stop(1);
+    if (!worked) check_stop_goes_out(rig, 2);
+    CHECK_FALSE(rig.mount.slewing.load());
+}
+
+// The poll may see the link go down at any time: here between the cap's failed stop and the Abort() that follows it.
+TEST_CASE(
+    "Bisque owed stop - a link lost as a MoveAxis cap's stop fails leaves the Abort() to the next connect (#4012)",
+    "[bisque][telescope][goto-safety][moveaxis][taskclock][link-lost]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 1;
+    rig.abort();
+    rig.move(0, kJogRate);
+    std::atomic<bool> lost{false};
+    std::atomic<std::size_t> starts{0};
+    const auto previous = alpacacore::logging::get_log_sink();
+    alpacacore::logging::set_log_sink(
+        [&](alpacacore::logging::LogLevel, std::string_view component, std::string_view message) {
+            if (component != "Bisque" || message.find("the stop failed") == std::string_view::npos || lost) return;
+            rig.server.drop_connections();
+            starts = rig.clock.task_start_count();
+            try {
+                static_cast<void>(alpacacore::vendor::bisque::BisqueProtocolWrapper::instance().is_slew_complete());
+            } catch (const std::exception&) {
+                lost = true;
+            }
+        });
+    rig.clock.advance(std::chrono::seconds(61));
+    const bool dropped = advance_until(rig.clock, [&] { return lost.load(); });
+    alpacacore::logging::set_log_sink(previous);
+    REQUIRE(dropped);
+    REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
+    CHECK(rig.clock.task_start_count() == starts.load());  // no stop check on a link that is gone
+    REQUIRE_FALSE(rig.driver->get_connected());
+    REQUIRE(rig.mount.abort_commands.load() == 1);
+    check_connect_sends_first(rig, {"Abort", "MoveStop"});
+    CHECK_FALSE(rig.mount.slewing.load());
+}
+
+TEST_CASE("Bisque owed stop - no Abort() goes out for an earlier motion while a MoveAxis TheSkyX takes runs (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock]") {
+    const auto jog_goes_on = [](ClockedBisque& rig, int aborts) {
+        poll_now(*rig.driver);
+        rig.advance_caps(std::chrono::seconds(11));
+        CHECK(rig.mount.abort_commands.load() == aborts);
+        CHECK(slewing_failure(*rig.driver).empty());
+        CHECK(rig.driver->get_slewing());
+    };
+    SECTION("an AbortSlew that took over the driver's own stop of a slew") {
+        OwedSlewStop rig;
+        rig.mount.ignore_aborts = 1;
+        rig.abort();
+        rig.move(0, kJogRate);
+        jog_goes_on(rig, 4);
+    }
+    SECTION("the deadline stop of a FindHome, with a status poll while the command is on the wire") {
+        OverrunMotion rig(/*park=*/false);
+        poll_now(*rig.driver);  // a fresh frame: the MoveAxis drops the next one
+        std::future<void> poll;
+        rig.mount.on_move_start = [&] {
+            poll = alpacacore::test::async_running([&] { poll_now(*rig.driver); });
+            // The poll starts a stop that is due before it waits for the wire.
+            static_cast<void>(poll.wait_for(std::chrono::milliseconds(100)));
+        };
+        REQUIRE_NOTHROW(rig.driver->move_axis(0, kJogRate));
+        poll.get();
+        jog_goes_on(rig, 1);
+    }
+}
+
+TEST_CASE("Bisque owed stop - a command that starts no motion leaves the deadline stop of a Park or FindHome (#4012)",
+          "[bisque][telescope][goto-safety][park][taskclock][link-lost]") {
+    struct Case {
+        const char* name;
+        bool park;
+        std::function<void(ClockedBisque&)> send;
+    };
+    const auto refused = [](Motion motion) { return [motion](ClockedBisque& rig) { send_refused(rig, motion); }; };
+    const std::vector<Case> cases{
+        {"Park, a refused Park", true, refused(Motion::Park)},
+        {"Park, Unpark", true, [](ClockedBisque& rig) { REQUIRE_NOTHROW(rig.driver->unpark()); }},
+        {"FindHome, a refused slew", false, refused(Motion::Slew)},
+        {"FindHome, a refused Park", false, refused(Motion::Park)},
+        {"FindHome, a refused FindHome", false, refused(Motion::FindHome)},
+        {"FindHome, a refused MoveAxis", false, refused(Motion::MoveAxis)},
+        {"FindHome, a MoveAxis stop", false,
+         [](ClockedBisque& rig) { REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0)); }},
+    };
+    const auto index = GENERATE(range(0, 7));
+    const Case& test = cases.at(static_cast<std::size_t>(index));
+    CAPTURE(test.name);
+    OverrunMotion rig(test.park);
+    test.send(rig);
+    SECTION("the stop goes out again, and the Park or FindHome raises its own failure") {
+        check_stop_goes_out(rig, 2);
+        CHECK(fails_with(rig, test.park ? "Park timed out after 300 seconds" : "FindHome timed out after 300 s"));
+        std::string failure;
+        CHECK(alpacacore::test::error_code_of(
+                  [&] { (void)(test.park ? rig.driver->get_at_park() : rig.driver->get_at_home()); }, &failure) ==
+              alpacacore::AlpacaError::DriverException);
+        CHECK(contains(failure, test.park ? "Park timed out after 300 seconds" : "FindHome timed out after 300 s"));
+    }
+    SECTION("a disconnect leaves it to the next connect") {
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    }
+}
+
+TEST_CASE("Bisque owed stop - after an Unpark the mount still counts as moving, and AbortSlew stops it (#4012)",
+          "[bisque][telescope][goto-safety][park][taskclock]") {
+    OverrunMotion rig(/*park=*/true);
+    REQUIRE_NOTHROW(rig.driver->unpark());
+    CHECK(rig.driver->get_slewing());
+    alpacacore::test::require_alpaca_error([&] { rig.driver->pulse_guide(0, 100); },
+                                           alpacacore::AlpacaError::InvalidOperation);
+    rig.abort();
+    poll_now(*rig.driver);  // the check has the stop: the poll does not start the driver's own beside it
+    CHECK(alpacacore::test::slewing_ends_verified(*rig.driver, rig.clock));
+    CHECK(rig.mount.abort_commands.load() == 2);
+}
+
+// The connect waits for the answer that the command has not applied yet: only that command knows what is still owed.
+TEST_CASE("Bisque owed stop - a connect waits for the outcome of the command its disconnect overtook (#4012)",
+          "[bisque][telescope][goto-safety][park][taskclock][link-lost]") {
+    const bool park = GENERATE(false, true);  // a Park that TheSkyX takes, else a slew that it refuses
+    CAPTURE(park);
+    OwedSlewStop rig;
+    rig.mount.reject_slew = true;
+    alpacacore::test::Latch answered;
+    auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+    seams.motion_answered.set([&] { answered.block(); });
+    auto command = alpacacore::test::async_running([&] {
+        return alpacacore::test::worker_code_of(
+            [&] { park ? rig.driver->park() : rig.driver->slew_to_coordinates_async(6.5, 10.0); });
+    });
+    const bool held = answered.wait_entered();
+    rig.driver->set_connected(false);
+    const auto before = rig.mount.ledger().size();
+    auto connect = alpacacore::test::async_running(
+        [&] { return alpacacore::test::worker_code_of([&] { rig.driver->set_connected(true); }); });
+    const bool early = connect.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready;
+    answered.release();
+    CHECK(connect.get() == 0);
+    CHECK((command.get() == 0) == park);
+    seams.motion_answered.set(nullptr);
+    CHECK(held);
+    CHECK_FALSE(early);
+    CHECK(ledger_since(rig.mount, before) == (park ? BisqueLedger{"IsParked"} : BisqueLedger{"Abort", "IsParked"}));
+}
+
+TEST_CASE("Bisque owed stop - a start with no reply keeps the stop the driver owed before it (#4012)",
+          "[bisque][telescope][goto-safety][moveaxis][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    SECTION("a slew after a MoveAxis stop: DoCommand(10) goes out again beside Abort()") {
+        rig.move(0, kJogRate);
+        rig.stop(0);
+        REQUIRE(rig.mount.move_stops.load() == 1);
+        rig.mount.drop_slew_reply = true;
+        CHECK_THROWS(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        REQUIRE(fails_with(rig, "the driver stopped the mount"));
+        // The jog's stop has a check of its own, which may be a step behind the slew's.
+        CHECK(advance_until(rig.clock, [&] { return rig.mount.move_stops.load() == 2; }));
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.move_stops.load() == 2);
+        CHECK(rig.mount.abort_commands.load() == 1);
+    }
+    SECTION("a MoveAxis after an AbortSlew: Abort() goes out again") {
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+        rig.mount.ignore_aborts = 1;
+        rig.abort();
+        rig.set_edit([](const std::string& sent, const std::string& answer) {
+            return has_text(sent, "DoCommand(9,") ? std::string() : answer;
+        });
+        CHECK_THROWS(rig.driver->move_axis(0, kJogRate));
+        CHECK(advance_until(rig.clock, [&] { return !rig.mount.slewing.load(); }));
+        CHECK(rig.mount.abort_commands.load() == 2);
+    }
+}
+
+TEST_CASE("Bisque owed stop - an AbortSlew that three stops did not verify is not given up (#4012)",
+          "[bisque][telescope][goto-safety][taskclock][link-lost]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0));
+    rig.mount.ignore_aborts = 3;
+    rig.abort();
+    REQUIRE(fails_with(rig, alpacacore::util::kStopNotVerifiedText));
+    REQUIRE(rig.mount.abort_commands.load() == 3);
+    SECTION("the next stop goes out 10 s later") {
+        rig.clock.advance(std::chrono::seconds(11));
+        poll_now(*rig.driver);
+        CHECK(fails_with(rig, "The stop of the motion did not verify; the driver stopped the mount"));
+        CHECK(rig.mount.abort_commands.load() == 4);
+    }
+    SECTION("a disconnect leaves it to the next connect") {
+        rig.driver->set_connected(false);
+        check_connect_sends_first(rig, {"Abort"});
+    }
+}
+
+TEST_CASE("Bisque refused retarget - the slew in flight lands on its own target, with no error (#4012)",
+          "[bisque][telescope][goto-safety][slew][taskclock]") {
+    const bool sync = GENERATE(false, true);
+    CAPTURE(sync);
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 25.0));
+    rig.clock.advance(std::chrono::seconds(20));
+    rig.mount.reject_slew = true;
+    CHECK_THROWS(sync ? rig.driver->slew_to_coordinates(14.0, -30.0)
+                      : rig.driver->slew_to_coordinates_async(14.0, -30.0));
+    CHECK(rig.driver->get_slewing());
+    rig.mount.ra_hours = 6.0;
+    rig.mount.dec_degrees = 25.0;
+    rig.mount.slew_polls_needed = 0;
+    for (int i = 0; i < 2; ++i) {
+        poll_now(*rig.driver);
+        rig.clock.advance(std::chrono::seconds(1));
+    }
+    CHECK(slewing_failure(*rig.driver).empty());
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+TEST_CASE("Bisque refused retarget - the slew in flight keeps its first 300 s limit, and its one stop (#4012)",
+          "[bisque][telescope][goto-safety][slew][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.slew_polls_needed = 100000;
+    REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 25.0));
+    const auto refuse_retarget = [&] {
+        rig.mount.reject_slew = true;
+        CHECK_THROWS(rig.driver->slew_to_coordinates_async(14.0, -30.0));
+        rig.mount.reject_slew = false;
+    };
+    rig.clock.advance(std::chrono::seconds(200));
+    refuse_retarget();
+    rig.clock.advance(std::chrono::seconds(99));
+    poll_now(*rig.driver);
+    CHECK(rig.mount.abort_commands.load() == 0);
+    rig.clock.advance(std::chrono::seconds(2));
+    SECTION("the stop goes out at 300 s and names the limit") {
+        poll_now(*rig.driver);
+        CHECK(fails_with(rig, "The slew did not end within 300 s; the driver stopped the mount"));
+        CHECK(rig.mount.abort_commands.load() == 1);
+    }
+    SECTION("a stop that could not start, and sent its one Abort(), is not sent again") {
+        auto& seams = alpacacore::vendor::bisque::seams_for_testing(*rig.driver);
+        seams.slew_stop_spawn.set([](std::function<void()>) -> std::thread { throw std::runtime_error("no thread"); });
+        rig.mount.ignore_aborts = 1;
+        poll_now(*rig.driver);
+        seams.slew_stop_spawn.set({});
+        REQUIRE(rig.mount.abort_commands.load() == 1);
+        refuse_retarget();
+        poll_now(*rig.driver);
+        rig.advance_caps(std::chrono::seconds(0));
+        CHECK(rig.mount.abort_commands.load() == 1);
+    }
+}
+
+// #2719: a "complete" read early in a slew is judged by where and when that slew started, not the refused one.
+TEST_CASE("Bisque refused retarget - the slew in flight keeps its start for the early landing check (#4012)",
+          "[bisque][telescope][hold-window][goto-safety][slew][taskclock]") {
+    ClockedBisque rig;  // the fake starts at RA 5.5 h, Dec 20 deg and reports every slew complete at once
+    const auto refuse_retarget = [&] {
+        rig.mount.reject_slew = true;
+        CHECK_THROWS(rig.driver->slew_to_coordinates_async(14.0, -30.0));
+        rig.mount.reject_slew = false;
+    };
+    const auto two_polls = [&] {
+        for (int i = 0; i < 2; ++i) {
+            rig.clock.advance(std::chrono::seconds(1));
+            poll_now(*rig.driver);
+        }
+    };
+    SECTION("the start position: a short slew that left it lands before 8 s") {
+        rig.mount.slew_polls_needed = 1000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(5.5, 20.0 + 480.0 / 3600.0));
+        refuse_retarget();
+        rig.mount.slew_polls_needed = 0;
+        rig.mount.dec_degrees = 20.0 + 360.0 / 3600.0;
+        two_polls();
+        CHECK(slewing_failure(*rig.driver).empty());
+        CHECK_FALSE(rig.driver->get_slewing());
+    }
+    SECTION("the start time: a far miss is raised once the slew is 8 s old") {
+        rig.mount.slew_polls_needed = 1000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 25.0));
+        rig.clock.advance(std::chrono::seconds(7));
+        refuse_retarget();
+        rig.mount.slew_polls_needed = 0;
+        two_polls();
+        rig.clock.advance(std::chrono::seconds(1));
+        poll_now(*rig.driver);
+        CHECK(contains(slewing_failure(*rig.driver), "arcsec from its target"));
+    }
+    SECTION("no frame shows where an earlier slew came to rest: the start of the next slew stays unknown") {
+        rig.mount.slew_polls_needed = 1000;
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 25.0));
+        rig.mount.ra_hours = 5.75;  // the last frame shows the slew on its way
+        rig.mount.dec_degrees = 22.5;
+        rig.clock.advance(std::chrono::seconds(9));
+        poll_now(*rig.driver);
+        rig.mount.ra_hours = 6.0;
+        rig.mount.dec_degrees = 25.0;
+        rig.mount.slew_polls_needed = 0;
+        refuse_retarget();  // its guard sees the earlier slew landed
+        REQUIRE_NOTHROW(rig.driver->slew_to_coordinates_async(6.0, 25.0 + 4.0 / 60.0));
+        two_polls();
+        CHECK(slewing_failure(*rig.driver).empty());
+        CHECK(rig.driver->get_slewing());
+    }
+}
+
+// ── #4049: a Park or FindHome that goes on keeps its record ─────────────────────────────────────────────────────
+// Fake-only: what TheSkyX does with a FindHome when it gets one of these commands was not checked on hardware.
+namespace {
+
+const char* const kHomeStoppedShort = "FindHome: the mount stopped within 5 s of another command";
+
+// A FindHome (or a Park) TheSkyX took and that runs until the case ends it. Returns once its body waits on the clock
+// after its first poll.
+void start_long_home(ClockedBisque& rig) {
+    rig.mount.find_home_ms = 100000000;
+    const auto before = rig.clock.wait_count();
+    REQUIRE_NOTHROW(rig.driver->find_home());
+    REQUIRE(rig.clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+}
+
+void start_long_park(ClockedBisque& rig) {
+    rig.mount.park_polls_needed = 100000;
+    const auto before = rig.clock.wait_count();
+    REQUIRE_NOTHROW(rig.driver->park());
+    REQUIRE(rig.clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+}
+
+// Steps the clock until `seconds` have passed since the connect.
+void run_to(ClockedBisque& rig, int seconds) {
+    REQUIRE(advance_until(rig.clock, [&] { return rig.virtual_elapsed() >= std::chrono::seconds(seconds); }));
+}
+
+// Lets `seconds` pass in the 250 ms steps a verified stop reads in, whether or not a driver body waits on the clock.
+void let_pass(ClockedBisque& rig, int seconds) {
+    for (int i = 0; i < 4 * seconds; ++i) {
+        rig.clock.advance(std::chrono::milliseconds(250));
+        REQUIRE(rig.clock.wait_for_woken_settled(std::chrono::seconds(5)));
+    }
+}
+
+// Slewing says that the mount moves: it reads true, or it raises the AbortSlew that failed (#3921).
+bool reports_motion(ClockedBisque& rig) {
+    const std::string failure = slewing_failure(*rig.driver);
+    return failure.empty() ? rig.driver->get_slewing()
+                           : (contains(failure, "AbortSlew") || contains(failure, "Abort refused"));
+}
+
+// The motion started at the connect has its own 300 s limit still: no stop at 299 s, and one just after 300 s.
+void check_first_time_limit(ClockedBisque& rig, const char* text) {
+    const int before = rig.mount.abort_commands.load();
+    run_to(rig, 298);
+    CHECK(rig.mount.abort_commands.load() == before);
+    CHECK(reports_motion(rig));
+    REQUIRE(advance_until(rig.clock, [&] { return rig.mount.abort_commands.load() > before; }, 10));
+    REQUIRE(advance_until(rig.clock, [&] { return motion_failed(*rig.driver); }, 40, std::chrono::milliseconds(250)));
+    CHECK(contains(slewing_failure(*rig.driver), text));
+}
+
+}  // namespace
+
+TEST_CASE("Bisque FindHome - Tracking or Unpark during the home leaves Slewing true and AtHome true at its end (#4049)",
+          "[bisque][telescope][findhome][taskclock]") {
+    ClockedBisque rig;
+    const int command = GENERATE(0, 1, 2);  // Tracking on, Tracking off, Unpark
+    CAPTURE(command);
+    start_long_home(rig);
+    if (command == 2) {
+        REQUIRE_NOTHROW(rig.driver->unpark());
+    } else {
+        REQUIRE_NOTHROW(rig.driver->set_tracking(command == 0));
+    }
+    CHECK(rig.driver->get_slewing());
+    CHECK_FALSE(rig.driver->get_at_home());
+    require_alpaca_error([&] { rig.driver->pulse_guide(2, 100); }, alpacacore::AlpacaError::InvalidOperation);
+
+    SECTION("the home goes on and ends") {
+        run_to(rig, 10);
+        CHECK(rig.driver->get_slewing());
+        rig.mount.find_home_ms = 0;
+        REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 10));
+        CHECK(rig.driver->get_at_home());
+    }
+    SECTION("the home keeps its 300 s limit") {
+        check_first_time_limit(rig, "FindHome timed out after 300 seconds; the driver stopped the mount");
+    }
+}
+
+TEST_CASE("Bisque FindHome - a home that another command may have stopped short raises, and AtHome is not true (#4049)",
+          "[bisque][telescope][findhome][taskclock]") {
+    ClockedBisque rig;
+    const int command = GENERATE(0, 1, 2, 3, 4, 5);  // Tracking on, off, Unpark, and three with no reply
+    CAPTURE(command);
+    start_long_home(rig);
+    // The home runs on until find_home_ms below ends it. An Abort() that ended it here would let the body that takes
+    // the home over again raise the failure before Slewing is read.
+    rig.mount.ignore_aborts = 1;
+    rig.set_edit([](const std::string& sent, const std::string& reply) {
+        const bool silent = contains(sent, ".Abort()") || contains(sent, "DoCommand(");
+        return silent && !contains(sent, "Pier Side") ? std::string() : reply;
+    });
+    if (command <= 1) {
+        REQUIRE_NOTHROW(rig.driver->set_tracking(command == 0));
+    } else if (command == 2) {
+        REQUIRE_NOTHROW(rig.driver->unpark());
+    } else if (command == 3) {
+        CHECK_THROWS_AS(rig.driver->abort_slew(), alpacacore::AlpacaException);
+    } else {
+        CHECK_THROWS_AS(rig.driver->move_axis(0, command == 4 ? 0.0 : kJogRate), alpacacore::AlpacaException);
+    }
+    CHECK(reports_motion(rig));
+    if (command == 5) {  // the axis may jog, so that MoveAxis owns the mount and the driver stops it (#3905)
+        CHECK_FALSE(rig.driver->get_at_home());
+        return;
+    }
+    rig.mount.find_home_ms = 0;  // the mount stopped with the command
+    REQUIRE(advance_until(rig.clock, [&] { return motion_failed(*rig.driver); }, 10));
+    require_alpaca_error([&] { (void)rig.driver->get_at_home(); }, alpacacore::AlpacaError::DriverException);
+    CHECK(contains(slewing_failure(*rig.driver), kHomeStoppedShort));
+}
+
+TEST_CASE("Bisque FindHome - a command TheSkyX refuses leaves the running home its record (#4049)",
+          "[bisque][telescope][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const int command = GENERATE(0, 1, 2, 3, 4, 5, 6);
+    CAPTURE(command);
+    start_long_home(rig);
+    run_to(rig, 100);
+    rig.mount.reject_park = true;
+    rig.mount.reject_slew = true;
+    rig.mount.fail_abort = true;
+    rig.mount.fail_move_stop = true;
+    rig.mount.fail_find_home = 1;
+    rig.set_edit([](const std::string& sent, const std::string& reply) {
+        return contains(sent, "DoCommand(9,") ? std::string("|No error. Error = 1.move refused#") : reply;
+    });
+    const auto refused = [&](const std::function<void()>& call) {
+        require_alpaca_error(call, alpacacore::AlpacaError::DriverException);
+    };
+    if (command == 0) refused([&] { rig.driver->park(); });
+    if (command == 1) refused([&] { rig.driver->slew_to_coordinates_async(5.5, 20.0); });
+    if (command == 2) refused([&] { rig.driver->slew_to_coordinates(5.5, 20.0); });
+    if (command == 3) refused([&] { rig.driver->move_axis(1, kJogRate); });
+    if (command == 4) refused([&] { rig.driver->move_axis(1, 0.0); });
+    if (command == 5) refused([&] { rig.driver->abort_slew(); });
+    if (command == 6) {  // FindHome returns at once: its body meets the refusal
+        const auto before = rig.clock.wait_count();
+        REQUIRE_NOTHROW(rig.driver->find_home());
+        REQUIRE(rig.clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+        CHECK(rig.mount.find_home_commands.load() == 2);
+    }
+    CHECK(reports_motion(rig));
+    CHECK_FALSE(rig.driver->get_at_home());
+
+    SECTION("AtHome reads true at its end") {
+        rig.mount.find_home_ms = 0;
+        REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_home(); }, 10));
+        CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed") == (command == 5));
+        CHECK((command == 5 || !rig.driver->get_slewing()));
+    }
+    SECTION("the home keeps its 300 s limit") {
+        if (command == 5) return;  // the driver goes on with that Abort() (#4012)
+        rig.mount.fail_abort = false;
+        check_first_time_limit(rig, "FindHome timed out after 300 seconds; the driver stopped the mount");
+    }
+}
+
+TEST_CASE("Bisque FindHome - a refused command keeps the proof that the home ran on after Tracking (#4049)",
+          "[bisque][telescope][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const int command = GENERATE(0, 1, 2, 3);
+    CAPTURE(command);
+    start_long_home(rig);
+    REQUIRE_NOTHROW(rig.driver->set_tracking(false));
+    run_to(rig, 100);            // "not complete" reads long after the Tracking write
+    rig.mount.find_home_ms = 0;  // at home, and no poll has read it yet
+    rig.mount.reject_park = true;
+    rig.mount.reject_slew = true;
+    rig.mount.fail_abort = true;
+    rig.mount.fail_find_home = 1;
+    const auto refused = [&](const std::function<void()>& call) {
+        require_alpaca_error(call, alpacacore::AlpacaError::DriverException);
+    };
+    if (command == 0) refused([&] { rig.driver->park(); });
+    if (command == 1) refused([&] { rig.driver->slew_to_coordinates_async(5.5, 20.0); });
+    if (command == 2) refused([&] { rig.driver->abort_slew(); });
+    if (command == 3) REQUIRE_NOTHROW(rig.driver->find_home());
+    REQUIRE(advance_until(rig.clock, [&] { return motion_failed(*rig.driver) || rig.driver->get_at_home(); }, 10));
+    CHECK(slewing_failure(*rig.driver).empty() == (command != 2));
+    CHECK(rig.driver->get_at_home());
+}
+
+TEST_CASE("Bisque Park - a Park or AbortSlew that fails leaves the running Park its record (#4049)",
+          "[bisque][telescope][park][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const int command = GENERATE(0, 1, 2);  // a refused Park, a refused AbortSlew, a Park with no reply
+    CAPTURE(command);
+    rig.mount.abort_ends_park = true;
+    start_long_park(rig);
+    run_to(rig, 100);
+    rig.mount.reject_park = command == 0;
+    rig.mount.fail_abort = true;
+    if (command == 2) {
+        rig.set_edit([](const std::string& sent, const std::string& reply) {
+            return contains(sent, "ParkAndDoNotDisconnect") ? std::string() : reply;
+        });
+    }
+    require_alpaca_error([&] { command == 1 ? rig.driver->abort_slew() : rig.driver->park(); },
+                         alpacacore::AlpacaError::DriverException);
+    CHECK(reports_motion(rig));
+    CHECK_FALSE(rig.driver->get_at_park());
+    require_alpaca_error([&] { rig.driver->slew_to_coordinates_async(5.5, 20.0); },
+                         alpacacore::AlpacaError::InvalidWhileParked);
+
+    SECTION("AtPark reads true at its end") {
+        rig.mount.park_polls_needed = 0;
+        REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_park(); }, 10));
+        // The Park ended the stop check of the failed AbortSlew: no Abort() goes to a parked mount.
+        const int aborts = rig.mount.abort_commands.load();
+        let_pass(rig, 20);
+        CHECK(rig.mount.abort_commands.load() == aborts);
+        CHECK(rig.driver->get_at_park());
+    }
+    SECTION("the Park keeps its 300 s limit") {
+        if (command == 1) return;  // the driver goes on with that Abort() (#4012)
+        rig.mount.fail_abort = false;
+        check_first_time_limit(rig, "Park timed out after 300 seconds; the driver stopped the mount");
+    }
+}
+
+// #3921 beside #4049: the stop check of a refused AbortSlew sends Abort() again. Once TheSkyX takes it, the Park or
+// FindHome that went on is over: a mount it stopped short is not at park and not at home.
+TEST_CASE("Bisque Park - a resent Abort() that TheSkyX takes ends the Park or FindHome that went on (#4049)",
+          "[bisque][telescope][park][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool home = GENERATE(false, true);
+    CAPTURE(home);
+    rig.mount.abort_ends_park = true;
+    home ? start_long_home(rig) : start_long_park(rig);
+    run_to(rig, 100);
+    rig.mount.fail_abort = true;
+    require_alpaca_error([&] { rig.driver->abort_slew(); }, alpacacore::AlpacaError::DriverException);
+    CHECK(reports_motion(rig));
+    // After three refusals the stop check ends, and the slew stop goes on (#4012).
+    const bool from_slew_stop = GENERATE(false, true);
+    CAPTURE(from_slew_stop);
+    if (from_slew_stop) {
+        let_pass(rig, 20);
+        REQUIRE(rig.mount.abort_commands.load() == 3);
+        CHECK(reports_motion(rig));
+    }
+    rig.mount.fail_abort = false;
+    const int aborts = rig.mount.abort_commands.load();
+    if (from_slew_stop) poll_now(*rig.driver);  // the status poll starts it, 10 s after the last failure
+    REQUIRE(advance_until(
+        rig.clock, [&] { return rig.mount.abort_commands.load() > aborts; }, 80, std::chrono::milliseconds(250)));
+    rig.mount.find_home_ms = 0;
+    let_pass(rig, 20);
+    CHECK_FALSE(rig.driver->get_at_home());
+    CHECK_FALSE(rig.driver->get_at_park());
+    CHECK(rig.mount.abort_commands.load() == aborts + 1);
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));  // clears the failure: nothing moves any more
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// The body of a FindHome starts after FindHome's state write. A command that lands in between and is refused leaves
+// the home to one body only, which sends the one FindHome().
+TEST_CASE("Bisque FindHome - a slew refused before the home went out leaves the home to go out once (#4049)",
+          "[bisque][telescope][findhome][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.find_home_ms = 100000000;
+    rig.mount.reject_slew = true;
+    int code = 0;
+    std::size_t waits = 0;
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set([&] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set(nullptr);
+        code = error_code_of([&] { rig.driver->slew_to_coordinates_async(5.5, 20.0); });
+        // The slew's refusal has started the home's body: it waits on the clock once FindHome() was answered.
+        static_cast<void>(rig.clock.wait_for_waiters(1, std::chrono::seconds(5)));
+        waits = rig.clock.wait_count();
+    });
+    REQUIRE_NOTHROW(rig.driver->find_home());
+    CHECK(code == alpacacore::AlpacaError::DriverException);
+    CHECK(waits > 0);
+    CHECK(rig.driver->get_slewing());
+    run_to(rig, 10);
+    CHECK(rig.driver->get_slewing());
+    rig.mount.find_home_ms = 0;
+    REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 10));
+    CHECK(rig.driver->get_at_home());
+    CHECK(rig.mount.find_home_commands.load() == 1);
+}
+
+TEST_CASE("Bisque FindHome - an AbortSlew refused before the home went out keeps the home off the wire (#4049)",
+          "[bisque][telescope][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.fail_abort = true;
+    int code = 0;
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set([&] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_start.set(nullptr);
+        code = error_code_of([&] { rig.driver->abort_slew(); });
+    });
+    REQUIRE_NOTHROW(rig.driver->find_home());
+    CHECK(code == alpacacore::AlpacaError::DriverException);
+    CHECK(contains(slewing_failure(*rig.driver), "AbortSlew failed"));
+    REQUIRE_NOTHROW(rig.driver->set_connected(false));  // joins every body
+    CHECK(rig.mount.find_home_commands.load() == 0);
+}
+
+TEST_CASE("Bisque Park - a running Park the driver cannot watch again after a refusal raises from Slewing (#4049)",
+          "[bisque][telescope][park][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    start_long_park(rig);
+    rig.mount.reject_park = true;
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver)
+        .motion_spawn.set([](const std::function<void()>&) -> std::thread {
+            throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+        });
+    require_alpaca_error([&] { rig.driver->park(); }, alpacacore::AlpacaError::DriverException);
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).motion_spawn.set([](std::function<void()> body) {
+        return std::thread(std::move(body));
+    });
+    CHECK(contains(slewing_failure(*rig.driver),
+                   "The driver cannot watch the Park or FindHome that still runs: Bisque park/home: could not start"));
+    // The next command clears the error, and the Park nobody watches does not come back as Slewing.
+    REQUIRE_NOTHROW(rig.driver->move_axis(0, 0.0));
+    CHECK_FALSE(rig.driver->get_slewing());
+}
+
+// The refusal ends the new Park and puts the first motion back in one step, so no read between the two says "stopped".
+TEST_CASE("Bisque Park - Slewing never reads false while a refused Park gives the motion its record back (#4049)",
+          "[bisque][telescope][park][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool home = GENERATE(false, true);
+    CAPTURE(home);
+    home ? start_long_home(rig) : start_long_park(rig);
+    rig.mount.reject_park = true;
+    std::atomic<bool> done{false};
+    std::atomic<int> read_false{0};
+    std::vector<std::thread> readers;
+    readers.reserve(2);
+    for (int i = 0; i < 2; ++i) {
+        readers.emplace_back([&] {
+            while (!done) {
+                if (!rig.driver->get_slewing()) ++read_false;
+            }
+        });
+    }
+    int refused = 0;
+    for (int i = 0; i < 500; ++i) {
+        const int code = alpacacore::test::worker_code_of([&] { rig.driver->park(); });
+        if (code == alpacacore::AlpacaError::DriverException) ++refused;
+    }
+    done = true;
+    for (auto& reader : readers) reader.join();
+    CHECK(refused == 500);
+    CHECK(read_false.load() == 0);
+    CHECK(rig.driver->get_slewing());
+}
+
+// #4049: a command goes out only in the session in which it passed its checks. The wrapper's hook stands where a
+// command waits for the link; what ends the session there is what a client's Disconnect and Connect do meanwhile.
+namespace {
+
+// Runs `hook` once, where the next command that answers OK waits for the link.
+struct WhileCommandWaits {
+    explicit WhileCommandWaits(std::function<void()> hook) {
+        auto& wrapper = alpacacore::vendor::bisque::BisqueProtocolWrapper::instance();
+        wrapper.set_before_command_hook_for_testing([hook = std::move(hook), &wrapper] {
+            wrapper.set_before_command_hook_for_testing(nullptr);
+            hook();
+        });
+    }
+    ~WhileCommandWaits() {
+        alpacacore::vendor::bisque::BisqueProtocolWrapper::instance().set_before_command_hook_for_testing(nullptr);
+    }
+    WhileCommandWaits(const WhileCommandWaits&) = delete;
+    WhileCommandWaits& operator=(const WhileCommandWaits&) = delete;
+};
+
+}  // namespace
+
+TEST_CASE("Bisque Telescope Driver - a command that waited through a reconnect does not go out (#4049)",
+          "[bisque][telescope][goto-safety]") {
+    struct Command {
+        const char* script;
+        std::function<void(alpacacore::TelescopeDriver&)> send;
+    };
+    // Not MoveAxis: a Disconnect waits until it has its answer (transition_mutex_).
+    const std::vector<Command> commands{
+        {"SlewToRaDec", [](auto& d) { d.slew_to_coordinates_async(5.5, 20.0); }},
+        {"SlewToRaDec", [](auto& d) { d.slew_to_coordinates(5.5, 20.0); }},
+        {"ParkAndDoNotDisconnect", [](auto& d) { d.park(); }},
+        {"SetTracking", [](auto& d) { d.set_tracking(true); }},
+        {"Sync(", [](auto& d) { d.sync_to_coordinates(5.5, 20.0); }},
+        {"sky6RASCOMTele.Unpark()", [](auto& d) { d.unpark(); }},
+        {"SetParkPosition", [](auto& d) { d.set_park(); }},
+    };
+    const auto& command = commands[GENERATE(range(0, 7))];
+    CAPTURE(command.script);
+    ClockedBisque rig;
+    std::atomic<int> sent{0};
+    rig.set_edit([&](const std::string& script, const std::string& reply) {
+        if (contains(script, command.script)) ++sent;
+        return reply;
+    });
+    std::atomic<bool> reconnected{false};
+    // On its own thread: a slew that goes out may wait on the clock for its landing. No step before the reconnect is
+    // over: until pause_poll() joins it, the new session's poll waits on the clock and reads nothing, so steps past
+    // kLinkStalenessBound there would lose the new link.
+    const auto send = [&] {
+        auto call = std::async(std::launch::async,
+                               [&] { return alpacacore::test::worker_code_of([&] { command.send(*rig.driver); }); });
+        REQUIRE(wait_real([&] { return reconnected.load(); }));
+        REQUIRE(advance_until(rig.clock, [&] { return ready(call); }));
+        return call.get();
+    };
+    {
+        // On its own thread, as a client's: the Connect waits for the answer of a slew or Park on the wire. The command
+        // goes on once the new session is open.
+        std::future<void> client;
+        const WhileCommandWaits reconnect([&] {
+            auto& wrapper = alpacacore::vendor::bisque::BisqueProtocolWrapper::instance();
+            const auto old_session = wrapper.session();
+            client = alpacacore::test::async_running([&] {
+                rig.driver->set_connected(false);
+                rig.driver->set_connected(true);
+                pause_poll(*rig.driver);
+                reconnected = true;
+            });
+            CHECK(wait_real([&] { return wrapper.is_connected() && wrapper.session() != old_session; }));
+        });
+        CHECK(send() == alpacacore::AlpacaError::NotConnected);
+        REQUIRE(wait_real([&] { return reconnected.load(); }));
+        client.get();
+    }
+    CHECK(sent.load() == 0);
+    CHECK(rig.driver->get_connected());
+    CHECK_FALSE(rig.driver->get_slewing());
+    CHECK_FALSE(rig.driver->get_at_park());
+    CHECK(send() == 0);  // the new session takes it
+    CHECK(sent.load() == 1);
+}
+
+// A disconnect joins the bodies of PulseGuide and FindHome before a connect of the same device can start, but another
+// Bisque device can take the wrapper before that join ends.
+TEST_CASE("Bisque Telescope Driver - a PulseGuide or FindHome body does not send in another device's session (#4049)",
+          "[bisque][telescope][goto-safety]") {
+    const bool guide = GENERATE(true, false);
+    CAPTURE(guide);
+    auto& wrapper = alpacacore::vendor::bisque::BisqueProtocolWrapper::instance();
+    alpacacore::test::FakeBisqueMount other;
+    alpacacore::test::FakeMountServer other_server{other.responder()};
+    REQUIRE(other_server.ok());
+    ClockedBisque rig;
+    const DisconnectBisqueWrapper disconnect_at_exit{wrapper};
+    {
+        std::promise<void> taken;
+        const WhileCommandWaits other_device([&] {
+            wrapper.disconnect();
+            wrapper.connect(loopback(other_server.port()));
+            taken.set_value();
+        });
+        if (guide) {
+            REQUIRE_NOTHROW(rig.driver->pulse_guide(2, 100));
+        } else {
+            REQUIRE_NOTHROW(rig.driver->find_home());
+        }
+        REQUIRE(taken.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+        rig.driver->set_connected(false);  // joins the body
+    }
+    REQUIRE(wrapper.is_connected());
+    CHECK(other.transactions.load() == 0);
+}
+
+// The commands below wait for the link in the wrapper's hook, so the case decides what the home does meanwhile.
+TEST_CASE("Bisque FindHome - a command that overlaps the FindHome exchange or another command keeps its doubt (#4049)",
+          "[bisque][telescope][findhome][taskclock]") {
+    ClockedBisque rig;
+    const bool unpark = GENERATE(false, true);
+    CAPTURE(unpark);
+    const auto command = [&] { REQUIRE_NOTHROW(unpark ? rig.driver->unpark() : rig.driver->set_tracking(true)); };
+    // The mount stops with the command.
+    rig.set_edit([&](const std::string& sent, const std::string& reply) {
+        if (contains(sent, unpark ? "sky6RASCOMTele.Unpark()" : "SetTracking")) rig.mount.find_home_ms = 0;
+        return reply;
+    });
+
+    SECTION("sent while the FindHome reply is on the wire") {
+        alpacacore::test::Latch home_reply;
+        rig.mount.find_home_ms = 100000000;
+        rig.set_edit([&](const std::string& sent, const std::string& reply) {
+            if (contains(sent, "FindHome()")) home_reply.block();
+            if (contains(sent, unpark ? "sky6RASCOMTele.Unpark()" : "SetTracking")) rig.mount.find_home_ms = 0;
+            return reply;
+        });
+        REQUIRE_NOTHROW(rig.driver->find_home());
+        REQUIRE(home_reply.wait_entered());
+        // The FindHome body holds the link, and the initiator lock, where an Unpark waits.
+        const WhileCommandWaits release([&] { home_reply.release(); });
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set([&] {
+            home_reply.release();
+        });
+        command();
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set(nullptr);
+    }
+    SECTION("called before the FindHome, and sent after it") {
+        if (unpark) return;  // a FindHome called while an Unpark waits goes out after it
+        const WhileCommandWaits home([&] { start_long_home(rig); });
+        command();
+    }
+    SECTION("sent more than 5 s after a command that came later") {
+        start_long_home(rig);
+        const WhileCommandWaits other([&] {
+            REQUIRE_NOTHROW(rig.driver->set_tracking(false));
+            rig.mount.find_home_ms = 100000000;
+            run_to(rig, 10);
+        });
+        command();
+    }
+    SECTION("followed by a FindHome that TheSkyX refuses") {
+        start_long_home(rig);
+        command();
+        rig.mount.fail_find_home = 1;
+        REQUIRE_NOTHROW(rig.driver->find_home());
+    }
+    REQUIRE(advance_until(rig.clock, [&] { return motion_failed(*rig.driver) || !rig.driver->get_slewing(); }, 10));
+    require_alpaca_error([&] { (void)rig.driver->get_at_home(); }, alpacacore::AlpacaError::DriverException);
+    CHECK(contains(slewing_failure(*rig.driver), kHomeStoppedShort));
+}
+
+TEST_CASE("Bisque FindHome - a home that ends while a MoveAxis waits leaves no error to the MoveAxis (#4049)",
+          "[bisque][telescope][findhome][moveaxis][taskclock]") {
+    ClockedBisque rig;
+    const double rate = GENERATE(kJogRate, 0.0);
+    CAPTURE(rate);
+    start_long_home(rig);
+
+    SECTION("the home reads complete, and TheSkyX takes the MoveAxis") {
+        const WhileCommandWaits home_ends([&] {
+            const int before = rig.mount.slew_complete_queries.load();
+            rig.mount.find_home_ms = 0;
+            static_cast<void>(advance_until(rig.clock, [] { return false; }, 3));
+            CHECK(rig.mount.slew_complete_queries.load() > before);
+        });
+        REQUIRE_NOTHROW(rig.driver->move_axis(1, rate));
+        CHECK(rig.driver->get_slewing() == (rate != 0.0));
+        CHECK_FALSE(rig.driver->get_at_home());
+    }
+    SECTION("the home reads complete, and TheSkyX refuses the MoveAxis") {
+        rig.mount.fail_move_stop = true;
+        rig.set_edit([](const std::string& sent, const std::string& reply) {
+            return contains(sent, "DoCommand(9,") ? std::string("|No error. Error = 1.move refused#") : reply;
+        });
+        const WhileCommandWaits home_ends([&] {
+            rig.mount.find_home_ms = 0;
+            static_cast<void>(advance_until(rig.clock, [] { return false; }, 3));
+        });
+        require_alpaca_error([&] { rig.driver->move_axis(1, rate); }, alpacacore::AlpacaError::DriverException);
+        REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 10));
+        CHECK(rig.driver->get_at_home());
+    }
+    SECTION("the home reaches its 300 s limit") {
+        REQUIRE(advance_until(rig.clock, [&] { return rig.mount.abort_commands.load() > 0; }));
+        const WhileCommandWaits home_ends([&] {
+            CHECK(advance_until(
+                rig.clock, [&] { return motion_failed(*rig.driver); }, 40, std::chrono::milliseconds(250)));
+            if (rate == 0.0) return;
+            // The home is over, but the MoveAxis on the wire still owns its axis.
+            require_alpaca_error([&] { rig.driver->pulse_guide(0, 100); }, alpacacore::AlpacaError::InvalidOperation);
+        });
+        REQUIRE_NOTHROW(rig.driver->move_axis(1, rate));
+        CHECK(rig.driver->get_slewing() == (rate != 0.0));
+        CHECK_FALSE(rig.driver->get_at_home());
+    }
+}
+
+// Runs `call` on its own thread while another command holds the initiator lock and waits for the link, and returns
+// once the call has reached that lock. A call that does not wait there gets the time to go past it.
+std::future<int> call_that_waits_its_turn(ClockedBisque& rig, std::function<void()> call) {
+    auto at_lock = std::make_shared<std::promise<void>>();
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set([&rig, at_lock] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set(nullptr);
+        at_lock->set_value();
+    });
+    auto result =
+        std::async(std::launch::async, [call = std::move(call)] { return alpacacore::test::worker_code_of(call); });
+    CHECK(at_lock->get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    static_cast<void>(result.wait_for(std::chrono::milliseconds(200)));
+    return result;
+}
+
+TEST_CASE(
+    "Bisque FindHome - a FindHome or Unpark sent while a command that TheSkyX refuses waits keeps the home (#4049)",
+    "[bisque][telescope][findhome][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool abort = GENERATE(false, true);
+    const bool unpark = GENERATE(false, true);
+    CAPTURE(abort, unpark);
+    start_long_home(rig);
+    run_to(rig, 100);
+    rig.mount.reject_slew = true;
+    rig.mount.fail_abort = true;
+    rig.mount.fail_find_home = 1;
+    std::future<int> second;
+    {
+        const WhileCommandWaits overlap([&] {
+            second = call_that_waits_its_turn(rig, [&] { unpark ? rig.driver->unpark() : rig.driver->find_home(); });
+        });
+        require_alpaca_error(
+            [&] { abort ? rig.driver->abort_slew() : rig.driver->slew_to_coordinates_async(5.5, 20.0); },
+            alpacacore::AlpacaError::DriverException);
+    }
+    CHECK(second.get() == 0);
+    REQUIRE(advance_until(rig.clock, [&] { return rig.mount.find_home_commands.load() == (unpark ? 1 : 2); }));
+    run_to(rig, 110);
+    CHECK_FALSE(rig.driver->get_at_home());
+
+    SECTION("AtHome reads true at its end") {
+        rig.mount.find_home_ms = 0;
+        REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_home(); }, 10));
+    }
+    SECTION("the home keeps its 300 s limit") {
+        if (abort) return;  // the driver goes on with that Abort() (#4012)
+        rig.mount.fail_abort = false;
+        check_first_time_limit(rig, "FindHome timed out after 300 seconds; the driver stopped the mount");
+    }
+}
+
+TEST_CASE("Bisque Park - an Unpark that waited its turn through a reconnect leaves the new session's Park (#4049)",
+          "[bisque][telescope][park][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    const bool ended = GENERATE(false, true);
+    CAPTURE(ended);
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set([&] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set(nullptr);
+        rig.driver->set_connected(false);
+        rig.driver->set_connected(true);
+        pause_poll(*rig.driver);
+        start_long_park(rig);
+        if (!ended) return;
+        rig.mount.park_polls_needed = 0;
+        REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_park(); }, 10));
+    });
+    require_alpaca_error([&] { rig.driver->unpark(); }, alpacacore::AlpacaError::NotConnected);
+    CHECK(rig.driver->get_slewing() == !ended);
+    rig.mount.park_polls_needed = 0;
+    REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 10));
+    CHECK(rig.driver->get_at_park());
+}
+
+TEST_CASE("Bisque Park - a Park called while an Unpark waits goes out after it and keeps its record (#4049)",
+          "[bisque][telescope][park][goto-safety][taskclock]") {
+    ClockedBisque rig;
+    rig.mount.park_polls_needed = 100000;
+    std::future<int> park;
+    {
+        const WhileCommandWaits overlap([&] { park = call_that_waits_its_turn(rig, [&] { rig.driver->park(); }); });
+        REQUIRE_NOTHROW(rig.driver->unpark());
+    }
+    CHECK(park.get() == 0);
+    CHECK(rig.driver->get_slewing());
+    rig.mount.park_polls_needed = 0;
+    REQUIRE(advance_until(rig.clock, [&] { return !rig.driver->get_slewing(); }, 10));
+    CHECK(rig.driver->get_at_park());
+}
+
+TEST_CASE("Bisque FindHome - a FindHome called while a MoveAxis waits goes out after it (#4049)",
+          "[bisque][telescope][findhome][moveaxis][taskclock]") {
+    ClockedBisque rig;
+    const double rate = GENERATE(0.0, kJogRate);
+    CAPTURE(rate);
+    rig.mount.find_home_ms = 100000000;
+    const auto before = rig.clock.wait_count();
+    std::future<int> home;
+    {
+        const WhileCommandWaits overlap(
+            [&] { home = call_that_waits_its_turn(rig, [&] { rig.driver->find_home(); }); });
+        REQUIRE_NOTHROW(rig.driver->move_axis(0, rate));
+    }
+    CHECK(home.get() == 0);
+    // The FindHome stops the jog and its 60 s cap first (#3700). Its body waits on the clock after its first poll.
+    REQUIRE(wait_real([&] { return rig.mount.find_home_commands.load() == 1; }));
+    REQUIRE(rig.clock.wait_for_wait_count(before + 1, std::chrono::seconds(5)));
+    REQUIRE(rig.clock.wait_for_quiescent(std::chrono::seconds(5)));
+    CHECK(rig.driver->get_slewing());
+    rig.mount.find_home_ms = 0;
+    REQUIRE(advance_until(rig.clock, [&] { return rig.driver->get_at_home(); }, 10));
+}
+
+TEST_CASE("Bisque Telescope Driver - a command that waited its turn through a reconnect does not go out (#4049)",
+          "[bisque][telescope][goto-safety]") {
+    struct Command {
+        const char* script;
+        std::function<void(alpacacore::TelescopeDriver&)> send;
+    };
+    const std::vector<Command> commands{
+        {"SlewToRaDec", [](auto& d) { d.slew_to_coordinates_async(5.5, 20.0); }},
+        {"SlewToRaDec", [](auto& d) { d.slew_to_coordinates(5.5, 20.0); }},
+        {"ParkAndDoNotDisconnect", [](auto& d) { d.park(); }},
+        {"DoCommand(9,", [](auto& d) { d.move_axis(0, kJogRate); }},
+        {"FindHome()", [](auto& d) { d.find_home(); }},
+    };
+    const auto& command = commands[GENERATE(range(0, 5))];
+    CAPTURE(command.script);
+    ClockedBisque rig;
+    std::atomic<int> sent{0};
+    rig.set_edit([&](const std::string& script, const std::string& reply) {
+        if (contains(script, command.script)) ++sent;
+        return reply;
+    });
+    // The new session keeps the error of its own FindHome: the command of the old one must not clear it.
+    std::atomic<bool> home_failed{false};
+    std::atomic<bool> hook_done{false};
+    alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set([&] {
+        alpacacore::vendor::bisque::seams_for_testing(*rig.driver).before_initiator_lock.set(nullptr);
+        rig.driver->set_connected(false);
+        rig.driver->set_connected(true);
+        pause_poll(*rig.driver);
+        rig.mount.fail_find_home = 1;
+        rig.driver->find_home();
+        home_failed = advance_until(rig.clock, [&] { return motion_failed(*rig.driver); });
+        sent = 0;
+        hook_done = true;
+    });
+    auto call = std::async(std::launch::async,
+                           [&] { return alpacacore::test::worker_code_of([&] { command.send(*rig.driver); }); });
+    // No step from this thread during the reconnect: the new session's poll would lose the link (see the case above).
+    REQUIRE(wait_real([&] { return hook_done.load() || ready(call); }));
+    REQUIRE(advance_until(rig.clock, [&] { return ready(call); }));
+    CHECK(call.get() == alpacacore::AlpacaError::NotConnected);
+    CHECK(home_failed.load());
+    CHECK(contains(slewing_failure(*rig.driver), "FindHome failed: TheSkyX command failed"));
+    REQUIRE_NOTHROW(rig.driver->set_connected(false));  // joins every body
+    CHECK(sent.load() == 0);
+}

@@ -35,6 +35,9 @@
 //     accepted, as ASCOM requires;
 //   - :hP# and :hC# while moving, :hQ# during a GOTO or a guide move (code 22), and :hR# on an unparked mount (code
 //     11) are refused;
+//   - a GOTO follows its RA only while tracking is on. With tracking off it holds the hour angle its target had at the
+//     :MS# (Goto.cpp poll() moves the axis targets only while mount.isTracking()), so an Alt/Az slew ends on its Alt/Az
+//     and its RA has moved with the sky; a tracking command during the GOTO switches between the two;
 //   - a MoveAxis (:Mn#, :Ms#, :Me#, :Mw#) ends on its own kGuideTimeLimit after its last command, so a driver that
 //     does not re-send it loses it (GUIDE_TIME_LIMIT, OnStepX Guide.cpp), and a move or a pulse is ignored while the
 //     mount is parked or slewing.
@@ -46,7 +49,8 @@
 //   - A move or a pulse the mount ignores leaves :GE# 00, where the firmware leaves the refusal of its startAxis
 //     (Guide.command.cpp:37-74, af1d26bf); so do a setter that does not parse and an unknown command.
 //   - The limit-driven general error digit in :GU# stays 0.
-//   - A GOTO leaves the tracking state as it was (the firmware's behaviour at its end is not on rig evidence here).
+//   - A GOTO leaves the tracking state as it was. The firmware turns tracking on for the first GOTO after a boot or a
+//     home reset (Goto.cpp, firstGoto); ScriptedOnStep::first_goto_tracks covers that one.
 //
 // Every command is logged. The model owns time: a ConformU row runs it on the real clock, a unit case injects a clock
 // it advances by hand. The responder is called from the FakeMountServer's handler threads; the mount's own state is
@@ -95,9 +99,13 @@ public:
         return config;
     }
 
-    FakeMountMotionModel& motion() { return model_; }
+    FakeMountMotionModel& motion() {
+        source_.wait_received();  // as state()
+        return model_;
+    }
     /// The model's state with a MoveAxis told from a pulse: this fake runs both as model pulses.
     FakeMountMotionModel::State state() const {
+        source_.wait_received();  // the model has every command the driver sent, as count()
         std::lock_guard<std::mutex> lock(mutex_);
         auto s = model_.state();
         const TimePoint now = model_.now();
@@ -117,11 +125,34 @@ public:
         return answer_locked(command);
     }
 
+    /// The timezone the controller holds from an earlier session (what :SG# stores),
+    /// in hours added to local time to give UT.
+    void set_stored_timezone_hours(double hours) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        timezone_seconds_ = std::llround(hours * 3600.0);
+    }
+    /// A controller clock that is wrong by this many seconds before the driver writes it
+    /// (a later :SL#/:SC# replaces it).
+    void set_clock_error_seconds(std::int64_t seconds) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        clock_offset_s_ = seconds;
+    }
+    /// The controller's UT: what the model's clock plus every :SL#/:SC# write, read through the stored timezone, gives.
+    std::chrono::system_clock::time_point mount_ut() const {
+        source_.wait_received();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::chrono::system_clock::from_time_t(mount_utc_locked());
+    }
+
+    // commands() and count() first wait until the fake has every command the driver sent: the driver does not wait for
+    // a command with no reply (:Q#, :Qe#, :Mn#), so on a busy host it goes on before the fake reads it.
     std::vector<std::string> commands() const {
+        source_.wait_received();
         std::lock_guard<std::mutex> lock(mutex_);
         return log_;
     }
     int count(const std::string& prefix) const {
+        source_.wait_received();
         std::lock_guard<std::mutex> lock(mutex_);
         return static_cast<int>(
             std::count_if(log_.begin(), log_.end(), [&](const std::string& c) { return c.rfind(prefix, 0) == 0; }));
@@ -132,6 +163,7 @@ private:
 
     // The server may deliver two commands in one chunk (a blind :RA# and the :Mn# behind it) or one in two.
     std::string receive(const std::string& chunk) {
+        source_.note();
         std::lock_guard<std::mutex> lock(mutex_);
         pending_ += chunk;
         std::string out;
@@ -191,15 +223,16 @@ private:
     std::time_t mount_utc_locked() const {
         return std::chrono::system_clock::to_time_t(model_.now()) + clock_offset_s_;
     }
+    // :GL#/:GC# and the :SL#/:SC# read-modify-write work in local time: UT less the stored timezone.
     std::tm mount_tm_locked() const {
-        const std::time_t t = mount_utc_locked();
+        const std::time_t t = mount_utc_locked() - static_cast<std::time_t>(timezone_seconds_);
         std::tm tm{};
         gmtime_r(&t, &tm);
         return tm;
     }
     void write_time_locked(const std::tm& wanted) {
         std::tm copy = wanted;
-        clock_offset_s_ = static_cast<std::int64_t>(timegm(&copy)) -
+        clock_offset_s_ = static_cast<std::int64_t>(timegm(&copy)) + timezone_seconds_ -
                           static_cast<std::int64_t>(std::chrono::system_clock::to_time_t(model_.now()));
     }
 
@@ -284,7 +317,15 @@ private:
             std::snprintf(buf, sizeof(buf), "%02d/%02d/%02d#", tm.tm_mon + 1, tm.tm_mday, tm.tm_year % 100);
             return buf;
         }
-        if (command == ":GG#") return "+00:00#";  // the driver writes UTC as local time
+        if (command == ":GG#") {
+            // [s]HH:MM# of the stored timezone, as OnStepX does (Site.command.cpp :GG, ~46;
+            // Convert::doubleToHms, PM_LOWEST).
+            const int minutes = static_cast<int>(std::labs(static_cast<long>(timezone_seconds_)) / 60 % 1440);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%c%02d:%02d#", timezone_seconds_ < 0 ? '-' : '+', minutes / 60,
+                          minutes % 60);
+            return buf;
+        }
         if (command == ":GT#") {
             static const char* const kHz[] = {"60.16427", "57.90000", "60.00000", "60.13600"};
             return (model_.tracking() ? std::string(kHz[tracking_rate_]) : std::string("0")) + "#";
@@ -307,7 +348,7 @@ private:
         if (starts(":Sg")) return set_site_locked(payload(3), false);
         if (starts(":SL")) return set_clock_locked(payload(3), true);
         if (starts(":SC")) return set_clock_locked(payload(3), false);
-        if (starts(":SG")) return "1";
+        if (starts(":SG")) return set_timezone_locked(payload(3));
 
         // Tracking
         if (command == ":Te#" || starts(":ST")) return set_tracking_locked(command != ":ST0#");
@@ -393,9 +434,19 @@ private:
         }
         if (moving_locked()) return refuse_goto(kInMotion, '8');
         if (model_.altitude_degrees_of(target_ra_, target_dec_) < 0.0) return refuse_goto(kBelowHorizon, '1');
-        (void)model_.goto_radec(target_ra_, target_dec_);
+        goto_ra_ = target_ra_;
+        goto_dec_ = target_dec_;
+        aim_goto_locked();
         park_pending_ = home_pending_ = false;
         return "0";
+    }
+    // The running GOTO's target: an RA while tracking, the hour angle that RA has now while not.
+    void aim_goto_locked() {
+        if (model_.tracking()) {
+            (void)model_.goto_radec(goto_ra_, goto_dec_);
+        } else {
+            model_.goto_held_hour_angle(goto_ra_, goto_dec_);
+        }
     }
     std::string refuse_goto(Error code, char digit) {
         last_error_ = code;
@@ -412,6 +463,21 @@ private:
             model_.set_site(model_.site_latitude_degrees(), -*degrees);
         }
         return numeric(true, kNone);
+    }
+
+    // :SGsHH[:MM]# stores the hours added to local time to give UT (OnStepX Site.command.cpp :SG, ~166); the clock
+    // itself does not move. The range is the firmware's: -13.75 to 12.0 hours (Site.command.cpp ~169, the same in
+    // 10.30e and 10.30h), and minutes of 00, 30 or 45 only (Convert.cpp tzToDouble(), ~79); anything else answers 0.
+    std::string set_timezone_locked(const std::string& text) {
+        int hours = 0, minutes = 0;
+        const int n = std::sscanf(text.c_str(), "%d:%d", &hours, &minutes);
+        if (n < 1 || (n == 2 && minutes != 0 && minutes != 30 && minutes != 45)) return "0";
+        const double hour = std::fabs(hours) + (n == 2 ? minutes / 60.0 : 0.0);
+        const bool negative = !text.empty() && text[0] == '-';
+        const double signed_hours = negative ? -hour : hour;
+        if (signed_hours < -13.75 || signed_hours > 12.0) return "0";
+        timezone_seconds_ = std::llround(signed_hours * 3600.0);
+        return "1";
     }
 
     // :SLHH:MM:SS# then :SCMM/DD/YY#: each moves the mount's clock to the written part.
@@ -434,7 +500,10 @@ private:
 
     std::string set_tracking_locked(bool on) {
         if (on && model_.parked()) return numeric(false, kParked);  // only enabling is refused; off is a no-op
+        const auto before = model_.state();
+        const bool aims_again = before.slewing && !park_pending_ && !home_pending_ && before.tracking != on;
         model_.set_tracking(on);
+        if (aims_again) aim_goto_locked();
         return numeric(true, kNone);
     }
 
@@ -509,10 +578,12 @@ private:
 
     FakeMountMotionModel model_;
     const std::string version_;
+    FakeMountServer::Source source_;
     mutable std::mutex mutex_;  // everything below; takes only the model's own mutex
     std::string pending_;
     std::vector<std::string> log_;
     double target_ra_ = 0.0, target_dec_ = 0.0;
+    double goto_ra_ = 0.0, goto_dec_ = 0.0;  // the target the last :MS# took
     int tracking_rate_ = 0;  // 0 sidereal, 1 lunar, 2 solar, 3 King
     int last_error_ = kNone;
     bool park_pending_ = false;
@@ -521,6 +592,7 @@ private:
     double rate_offset_[2] = {0.0, 0.0};  // :SXTR#, :SXTD#
     TimePoint move_until_[2]{};           // a MoveAxis per axis ends here (RA, Dec)
     TimePoint pulse_until_[2]{};          // a pulse guide per axis ends here
+    std::int64_t timezone_seconds_ = 0;   // the stored :SG# timezone: seconds added to local time to give UT
     std::int64_t clock_offset_s_ = 0;     // the mount's clock less the model's, set by :SL#/:SC#
 };
 

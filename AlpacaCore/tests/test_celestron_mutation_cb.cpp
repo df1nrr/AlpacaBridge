@@ -631,7 +631,8 @@ TEST_CASE("Celestron CGX - AtPark raises a stop whose tracking restore failed",
           "[celestron][cgx][telescope][mutation]") {
     CbRig rig;
     rig.connect_home_track();
-    rig.mount.ack_next_with_payload(kRa, 0x06, {0x01});
+    rig.mount.ack_next_with_payload(kRa, 0x06, {});      // the stop's zero rate (#3908), as usual
+    rig.mount.ack_next_with_payload(kRa, 0x06, {0x01});  // the restore
     rig.driver->abort_slew();
     REQUIRE(wait_until([&] { return rig.slewing_raises(); }));
     require_alpaca_error([&] { static_cast<void>(rig.driver->get_at_park()); }, AlpacaError::DriverException);
@@ -888,15 +889,18 @@ TEST_CASE("Celestron CGX - an AbortSlew stop verifies through a one-count creep 
 // transition lock, (the mount gets the abort's whole stop sequence on top of the disconnect's).
 TEST_CASE("Celestron CGX - a stop body the destructor cancels before it runs sends no stop of its own",
           "[celestron][cgx][telescope][mutation]") {
+    std::atomic<bool> held{false};
     CbRig rig;
     rig.connect();
-    cel::cgx_seams_for_testing(*rig.driver).stop_start.set([](alpacacore::util::OperationContext& context) {
+    cel::cgx_seams_for_testing(*rig.driver).stop_start.set([&held](alpacacore::util::OperationContext& context) {
+        held = true;
         CHECK_FALSE(context.wait_for(1h));
     });
     const int ra_stops = rig.mount.count_command(kRa, 0x24);
     const int dec_stops = rig.mount.count_command(kDec, 0x24);
     rig.driver->abort_slew();
     rig.driver.reset();
+    CHECK(held);  // the body waited there, so the cancel came before its stop
     CHECK(rig.mount.count_command(kRa, 0x24) == ra_stops + 1);
     CHECK(rig.mount.count_command(kDec, 0x24) == dec_stops + 1);
 }

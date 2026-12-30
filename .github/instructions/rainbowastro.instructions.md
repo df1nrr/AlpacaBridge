@@ -96,23 +96,31 @@ stale means per getter:
 - `RightAscension`, `Declination`, `Altitude`, `Azimuth`, `Tracking`: the last reading; a frame older than 3 s
   refuses with the fault text once three polls failed, and the link is lost after `util::kLinkStalenessBound`
   ([decision 0009](../../docs/decisions/0009-link-loss-and-relink-policy.md)).
-- `Slewing`: true while a slew hold, a motion body, a jog or `CL1` says so; it never ends on the hold alone, only on a
-  device reading (`MM0`, `CL0` read after the dispatch, or a still position at the target).
+- `Slewing`: true while a slew hold, a motion body, a jog or `CL1` says so, and for the settle time after a GoTo landed;
+  a slew never ends on the hold alone, only on a device reading (`MM0`, `CL0` read after the dispatch, or a still
+  position at the target).
 - `SideOfPier`: mechanical, from the Dec axis angle `:CY#` minus the `:CG3#` offset (over 90 is `pierWest`).
   `:CY#` is re-read at every landing and verified stop check; when that re-read fails the stale angle is dropped, not
   served, until the next slow tick reads it. A `:CG3#` the connect missed is asked again in the slow poll tier (every
-  fifth poll, every 60th after three misses) until it answers, and a Sync drops whichever of the two it could not
-  re-read (`:CG3#` moves with a Sync). While either is missing the side is the one last read (`pier_side_latch_`,
+  fifth poll, every 60th after three misses) until it answers. A Sync drops both before it sends `:Ck` (`:CG3#`
+  moves with a Sync), so a Sync that fails at any later step keeps neither (#4018). While either is missing the side is the one last read (`pier_side_latch_`,
   under `mutex_`, no I/O). When none was read this session it is predicted from the hour angle (`past_pole_locked()`:
   the DestinationSideOfPier rule on the served RA, the mount clock and the site), once, when the fallback first
   applies, with one WARN per connection (a reconnect logs it again); `pierUnknown` only when the site or the mount
   clock is missing too. Without a reading the side is predicted again only when a GOTO, Park or FindHome ends
   (`repredict_pier_side_locked()`): landed (a flip the mount chose included), or failed or stopped after the mount was
   seen moving (`GotoWatch::moved`), from the RA held then (Park, an Alt/Az GOTO and a failure: the RA the poll last
-  read). The RST tracks past the meridian up to its handset limit and keeps its side, so a prediction made on every
-  read would flip SideOfPier and the Dec guide sense at hour angle 0 with no axis move. A Sync moves no axis, and
-  MoveAxis and PulseGuide keep the side too. A slew the driver did not command (the handset's) can leave the side
-  wrong until the next driver slew or axis reading. A `:CY#`/`:CG3#` reading always wins;
+  read). A MoveAxis on axis 1 that passes a pole turns it over (#3986, below). The RST tracks past the meridian up to
+  its handset limit and keeps its side, so a prediction made on every read would flip SideOfPier and the Dec guide sense at hour angle 0 with no axis move. A Sync moves no axis, and
+  an RA MoveAxis and PulseGuide keep the side too. A slew the driver did not command (the handset's) can leave the side
+  wrong until the next driver slew or axis reading. A `:CY#`/`:CG3#` reading always wins.
+  A Dec jog is followed on the position readings (`follow_dec_jog_locked()`): past either pole the RA reads 12 h away,
+  so a jump over 6 h, less what a MoveAxis on axis 0 moved, turns the side over. It is not predicted from the hour
+  angle there: past the meridian that would reverse the guide sense after any centring jog. The watch runs until 5 s
+  after the stop (stop, AbortSlew, cap or GOTO), and the next Dec PulseGuide or MoveAxis reads `:GR# :GD#` (and `:CY#`)
+  first, refused `DriverException` when the mount does not answer; so do a Sync, a clock and a site write, which end
+  the watch. While the jog is watched, after its stop too, a `:CY#` angle is served for its own poll tick only.
+  `TODO(rainbowastro-hw):` the RA jump at the pole was seen on the fake only (protocol section 9 item 16).
   `clear_session_state_locked()` forgets the side (disconnect, connect, abandoned connect). The same helper
   decides the Dec wire direction (Motion, below), so the two agree. `Action("motionsafety")` reports
   `pier_side_source` `mechanical` only while the reading is held, `ha_model` while the side is remembered, predicted or unknown
@@ -129,14 +137,38 @@ stale means per getter:
   `:CL#` poll, attributed by wire sequence so an event read before a dispatch never lands it. A `:Q#` the driver sends
   during its own GoTo expects one `MME` and consumes it. `TODO(rainbowastro-hw):` the `MML`/`MMU`/`MME` codes and
   whether a refused GoTo answers at once (protocol section 9 item 8).
+- SlewSettleTime (#3909, decision 0022 rule 6): `land_motion()` does the landing work first (Tracking back on, `:CY#`,
+  the position), ends the GoTo and starts a `util::SlewSettle`; the body does not wait. In the settle time the mount is
+  at rest: only `Slewing`, SetPark (refused, #3921), PulseGuide (refused, below) and a synchronous
+  slew's wait read it. AbortSlew, a slew, Park, FindHome, Unpark, MoveAxis (rate 0 too) and the end of the session clear it. A refused command, a Sync and a Tracking write do not. A PulseGuide
+  of any duration is refused `InvalidOperation` and sends nothing, so the settle time runs in full (owner decision,
+  2026-12-24, [ascom-contract](ascom-contract.instructions.md#slewsettletime-all-telescope-drivers)). Before the
+  landing the refusals above and below stay.
 - MoveAxis: one continuous `AxisRates` range per axis, 0.1x sidereal to the `:CU3#` max preset. A rate that is not
   exactly a preset is written into the matching preset slot (`:Cu0=D.D#` up to 1x, else `:Cu1=`-`:Cu3=` as an integer
   multiple of sidereal, nearest representable value, logged at INFO) and selected; the value read at connect is
-  written back when that axis's motion ends (stop, abort, supersede, failure, Disconnect with the link up), and the
+  written back when that axis's motion ends (stop, abort, supersede, failure, a Disconnect whose stop was confirmed), and the
   next Connect restores a value a lost link left behind before it reads the presets. The speed select (`:RG#`,
   `:RC#`, `:RM#`, `:RS#`) is global: a jog or pulse that needs another speed than the one the other axis is using is
-  refused `InvalidOperation` before anything is sent; the same speed is shared. `TODO(rainbowastro-hw):` whether
+  refused `InvalidOperation` before anything is sent; the same speed is shared. A pulse with Tracking off is refused
+  too (#3909, `PulseGateChecks`), but not while a GOTO, a jog or another pulse of the driver runs. `TODO(rainbowastro-hw):` whether
   `:Cu1=`-`:Cu3=` persist in flash (protocol section 9 item 19).
+- A Disconnect, a device removal and a service shutdown stop a running MoveAxis or pulse (#3904,
+  `stop_axes_before_close_locked()`): the axis's own stop (`:Qe#:Qw#` or `:Qs#:Qn#`), never the `:Q#` that would end a
+  GOTO, Park or FindHome, which run on. The stops have no reply, so one `:AT#` behind them tells whether the mount
+  still answers, and Tracking goes back to what it was. Then the written presets are restored: a write to the selected
+  preset retimes an axis that still moves. A stop that did not go out, an unanswered `:AT#`, or a poll that was
+  already failing owes the stop to the next Connect (`relink_stop_`), and the presets wait for that Connect too. So does
+  a stop of a time limit that is not verified. Every `:Q#` for a motion is owed from its send until a check verifies it,
+  status polls show the mount at rest after a stop that went out, or the mount accepts a GOTO, Park or FindHome
+  (`stop_motion_wire_locked()`, #4029).
+  An `AbortSlew` while only a guide pulse runs sends and checks its `:Q#`, but owes it only when that check fails: the
+  pulse ends by itself, and the next Connect would stop a GOTO that another client started since
+  (`stop_to_owe_locked()`, #4122). A pulse whose turn-off did not go out counts as a motion there.
+  A Park asked for again ends the record too, but not before the park slew has gone out: until then the owed stop is the
+  one of the GOTO that the Park replaces. The
+  Disconnect waits behind one exchange, not the rest of a poll tick, and a silent mount costs it one `:AT#` timeout.
+  `TODO(rainbowastro-hw):` checked on the fake only.
 - Guide rate: one value for both axes (`:Cu0=`, 0.1x to 1.0x sidereal); a write to either axis sets both, and a write
   is refused while a pulse or a slow jog uses that slot. The presets count in the vendor's 15"/s, but the argument
   bound's 1.0x is ASCOM's 15.0411"/s (the Celestron and SynScan constant), so a client's 1.0x is accepted and goes out
@@ -162,8 +194,9 @@ stale means per getter:
   that site back and logs the WARN).
 - AbortSlew sends `:Q#` before any check that can fail, verifies the stop and restores tracking from `:AT#`; on an
   idle mount (no stop check) and for a MoveAxis stop of an idle axis, `:AT#` is read and `:CtA#` sent when the stop
-  dropped Tracking. A kept motion failure (a GOTO, Park or FindHome error, a MoveAxis cap, an unverified stop) is
-  raised by `Slewing` until the next motion command of any kind, or a reconnect.
+  dropped Tracking. A kept motion failure (a GOTO, Park or FindHome error, a MoveAxis cap, a stop that is not verified
+  or whose check did not start, #4146) is raised by `Slewing` until the next motion command of any kind, or a
+  reconnect. A latched link fault is raised before it.
   `TODO(rainbowastro-hw):` whether `:Q#` stops tracking and whether the per-axis stops stop only their axis (protocol
   section 9 item 10).
 - Park is host-side: the mount has no park command or park state. Park runs an Alt/Az GoTo (`:Sa`, `:Sz`, `:MA#`) to
@@ -174,8 +207,8 @@ stale means per getter:
 - FindHome (RST series): `:Ch#`, ended by `CHO` (found) or `CH0`/`CH<` (RA or Dec search failed, kept as the error),
   bounded by `util::kMaxHomeSearchDuration`, never retried. `TODO(rainbowastro-hw):` `:AH#`/`:GH#` behaviour and
   `:Ch#` on the MC models (protocol section 9 item 12).
-- Sync (`:Ck`) has no reply: it is confirmed by reading the position back, and `:CG3#` is re-read after it (a
-  failed re-read drops the offset, see SideOfPier); a Sync never changes a remembered or predicted pier side.
+- Sync (`:Ck`) has no reply: it is confirmed by reading the position back, and `:CG3#` is re-read after it (the
+  old offset is dropped before the `:Ck`, see SideOfPier) and published together with the `:CY#` read behind it; a Sync never changes a remembered or predicted pier side.
   `CanSetPierSide` is false. `DestinationSideOfPier` validates its arguments, then predicts with the hour-angle rule
   (`util::pier_side_for_hour_angle`): a target east of the meridian lands `pierWest`, one on or west of it `pierEast`,
   from the local sidereal time of the mount clock (`utc_offset_`) and the mount's site. Without the site or the mount

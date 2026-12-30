@@ -282,7 +282,7 @@ struct SerialRig : SynScanRig<SerialHandset> {
               response_timeout_ms) {}
 };
 
-// The wrapper is a process-wide singleton, and ~PolledRig disconnects only a driver that still reads Connected: a
+// One SynScan link per process, and ~PolledRig disconnects only a driver that still reads Connected: a
 // serial case declares this right after its rig, so the driver is disconnected first whatever it reads, and the port
 // is released for the next case. It swallows a throw as ~PolledRig does: it runs while a failed REQUIRE unwinds, and a
 // throw then would reach std::terminate.
@@ -356,7 +356,7 @@ TEST_CASE("SynScan snapshot - getters and DeviceState make no handset transactio
     };
     for (const auto& [name, read] : reads) {
         CAPTURE(name);
-        CHECK(timed(read) < kGetterBudget);
+        CHECK(alpacacore::test::returns_within(kGetterBudget, read));
     }
     CHECK(st->transactions.load() == before);
     // DeviceState drops a getter that throws, so a read that quietly failed would still be fast: name what must be in
@@ -493,7 +493,7 @@ TEST_CASE("SynScan snapshot - past the staleness bound DeviceState is empty with
     rig.clock().advance(alpacacore::util::kLinkStalenessBound + seconds(1));
     rig.poll_now();
     CHECK_FALSE(driver->get_connected());
-    CHECK_FALSE(sc::SynScanProtocolWrapper::instance().is_connected());  // the loss from silence releases the port
+    CHECK(sc::SynScanProtocolWrapper::link_holder_for_testing() == nullptr);  // the loss from silence releases the port
     CHECK(driver->get_device_state().empty());
     CHECK_FALSE(has_entry(*driver, "TimeStamp"));
     try {
@@ -701,7 +701,7 @@ TEST_CASE("SynScan snapshot - a faulted or lost link refuses the targets and the
     rig.poll_now();
     REQUIRE(driver->get_link_fault().empty());
     CHECK(driver->get_target_right_ascension() == 5.0);  // the refused writes stored nothing
-    require_alpaca_error([&] { (void)driver->get_target_declination(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { (void)driver->get_target_declination(); }, alpacacore::AlpacaError::InvalidOperation);
     driver->set_target_declination(10.0);
     CHECK(driver->get_target_declination() == 10.0);
     CHECK(driver->get_target_right_ascension() == 5.0);
@@ -878,7 +878,7 @@ TEST_CASE("SynScan snapshot - an unread site refuses SiteLatitude and SiteLongit
             read();
             FAIL("an unread site must not read as 0.0");
         } catch (const alpacacore::AlpacaException& e) {
-            CHECK(e.error_code() == alpacacore::AlpacaError::ValueNotSet);
+            CHECK(e.error_code() == alpacacore::AlpacaError::InvalidOperation);
             CHECK(std::string(e.what()).find("not known yet") != std::string::npos);
         }
     }
@@ -901,8 +901,8 @@ TEST_CASE("SynScan snapshot - a poll retry of the site read that fails leaves th
         rig.poll_now();  // a full sample, which retries the site, comes every fourth tick
     }
     CHECK(st->w_count.load() > w_before);
-    require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::ValueNotSet);
-    require_alpaca_error([&] { (void)driver->get_site_longitude(); }, alpacacore::AlpacaError::ValueNotSet);
+    require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&] { (void)driver->get_site_longitude(); }, alpacacore::AlpacaError::InvalidOperation);
     driver->set_connected(false);
 }
 
@@ -972,7 +972,7 @@ TEST_CASE("SynScan snapshot - two SetParks within the retry delay send one site 
     driver->set_connected(false);
 }
 
-TEST_CASE("SynScan snapshot - SetPark during a slew sends no site read behind the slew",
+TEST_CASE("SynScan snapshot - SetPark or Park during a slew sends no site read behind the slew",
           "[synscan][telescope][snapshot]") {
     enum class Action { SetLegacy, SetHourAngle, Park };
     const auto action = GENERATE(Action::SetLegacy, Action::SetHourAngle, Action::Park);
@@ -991,8 +991,8 @@ TEST_CASE("SynScan snapshot - SetPark during a slew sends no site read behind th
         driver->park();  // no SetPark yet, so Park computes its default
     } else {
         const int e_before = st->e_count.load();
-        driver->set_park();
-        CHECK(st->e_count.load() == e_before);  // both hour-angle and legacy SetPark use the polled position
+        require_alpaca_error([&] { driver->set_park(); }, alpacacore::AlpacaError::InvalidOperation);  // #3921
+        CHECK(st->e_count.load() == e_before);
     }
     CHECK(st->w_count.load() == w_before);
     driver->set_connected(false);
@@ -1036,7 +1036,7 @@ TEST_CASE("SynScan snapshot - a configured, handset-read or set site is served",
         driver->set_connected(true);
         REQUIRE(driver->get_connected());
         rig.pause(true);
-        require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::ValueNotSet);
+        require_alpaca_error([&] { (void)driver->get_site_latitude(); }, alpacacore::AlpacaError::InvalidOperation);
         st->w_site = true;
         rig.clock().advance(seconds(3));  // past the site retry delay
         for (int tick = 0; tick < 20 && !site_served(*driver); ++tick) {
@@ -1050,6 +1050,29 @@ TEST_CASE("SynScan snapshot - a configured, handset-read or set site is served",
     }
 }
 
+// #3909: the site the handset reported in the last session is not this session's: it may be another handset.
+TEST_CASE("SynScan snapshot - SiderealTime and DestinationSideOfPier do not use the site of the last connection",
+          "[synscan][telescope][snapshot]") {
+    TcpRig rig(300, false);
+    const auto& st = rig.fake().st;
+    auto* const driver = &rig.driver();
+    st->w_site = true;
+    REQUIRE(rig.fake().server.ok());
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    CHECK_NOTHROW(driver->get_sidereal_time());
+    CHECK_NOTHROW(driver->get_destination_side_of_pier(6.0, 10.0));
+    driver->set_connected(false);
+    require_alpaca_error([&] { (void)driver->get_sidereal_time(); }, alpacacore::AlpacaError::NotConnected);
+    st->w_site = false;
+    driver->set_connected(true);
+    REQUIRE(driver->get_connected());
+    require_alpaca_error([&] { (void)driver->get_sidereal_time(); }, alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&] { (void)driver->get_destination_side_of_pier(6.0, 10.0); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    driver->set_connected(false);
+}
+
 TEST_CASE("SynScan snapshot - DestinationSideOfPier with no site refuses a faulted link like the other reads",
           "[synscan][telescope][snapshot]") {
     TcpRig rig(300, false);
@@ -1059,7 +1082,9 @@ TEST_CASE("SynScan snapshot - DestinationSideOfPier with no site refuses a fault
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     rig.pause(true);
-    CHECK(driver->get_destination_side_of_pier(6.0, 10.0) == 1);  // the frame's handset E: pierWest
+    require_alpaca_error([&] { (void)driver->get_destination_side_of_pier(6.0, 10.0); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    require_alpaca_error([&] { (void)driver->get_sidereal_time(); }, alpacacore::AlpacaError::InvalidOperation);
 
     st->mute = true;
     for (int i = 0; i < 3; ++i) rig.poll_now();
@@ -1075,7 +1100,7 @@ TEST_CASE("SynScan snapshot - DestinationSideOfPier with no site refuses a fault
 }
 
 // Without a site, DestinationSideOfPier reads `w` with mutex_ released. A reset met there is a lost link (decision 0009
-// rule 2a), so the frame read after it answers NotConnected, not the pier side of the last frame.
+// rule 2a), so the call answers NotConnected, not the missing site.
 TEST_CASE("SynScan snapshot - DestinationSideOfPier with no site answers NotConnected when its site read meets a reset",
           "[synscan][telescope][snapshot]") {
     TcpRig rig(300, false);
@@ -1084,8 +1109,9 @@ TEST_CASE("SynScan snapshot - DestinationSideOfPier with no site answers NotConn
     driver->set_connected(true);
     REQUIRE(driver->get_connected());
     rig.pause(true);
-    CHECK(driver->get_destination_side_of_pier(6.0, 10.0) == 1);  // the frame's handset E: pierWest
-    rig.clock().advance(seconds(3));                              // past the site retry delay: the next call reads `w`
+    require_alpaca_error([&] { (void)driver->get_destination_side_of_pier(6.0, 10.0); },
+                         alpacacore::AlpacaError::InvalidOperation);
+    rig.clock().advance(seconds(3));  // past the site retry delay: the next call reads `w`
     REQUIRE(rig.fake().server.drop_connections());
     std::string message;
     CHECK(alpacacore::test::error_code_of([&] { (void)driver->get_destination_side_of_pier(6.0, 10.0); }, &message) ==
@@ -1353,6 +1379,8 @@ void disconnect_interrupts_a_silent_read(Rig& rig) {
     auto* const driver = &rig.driver();
     REQUIRE(rig.timeout_ms == 5000);  // the default, not a test-shortened one
     REQUIRE(rig.connect());           // the poll is parked on the task clock
+    const auto* const wrapper = sc::SynScanProtocolWrapper::link_holder_for_testing();
+    REQUIRE(wrapper != nullptr);
     REQUIRE(driver->get_connected());
     st->mute = true;
     const int before = st->transactions.load();
@@ -1367,7 +1395,7 @@ void disconnect_interrupts_a_silent_read(Rig& rig) {
     CHECK(elapsed < seconds(1));
     CHECK_FALSE(driver->get_connected());
     CHECK(driver->get_link_fault().empty());
-    CHECK(sc::SynScanProtocolWrapper::instance().link_fault().empty());
+    CHECK(wrapper->link_fault().empty());
 
     st->mute = false;
     driver->set_connected(true);
@@ -1392,7 +1420,7 @@ TEST_CASE("SynScan snapshot - a disconnect interrupts a read a silent handset ne
     disconnect_interrupts_a_silent_read(rig);
 }
 
-// The wrapper is one per process: only a driver with a session of its own raises its interrupt (#2070). A second
+// Each driver interrupts only its own wrapper (#2070, #3906). A second
 // SynScan device that never connected, disconnected or destroyed while the first one's exchange is on the wire, must
 // leave that exchange to finish, or the connected mount takes a failed read for another device's teardown. The
 // exchange is a direct wrapper call, the same read the connected driver's poll and bodies make.
@@ -1416,7 +1444,7 @@ TEST_CASE("SynScan snapshot - a never-connected second device's teardown leaves 
     std::atomic<bool> threw{false};
     std::thread exchange([&threw] {
         try {
-            (void)sc::SynScanProtocolWrapper::instance().is_goto_in_progress();
+            (void)sc::SynScanProtocolWrapper::link_holder_for_testing()->is_goto_in_progress();
         } catch (const std::exception&) {
             threw = true;
         }
@@ -1434,7 +1462,7 @@ TEST_CASE("SynScan snapshot - a never-connected second device's teardown leaves 
     CHECK_FALSE(threw.load());
     CHECK(connected->get_connected());
     CHECK(connected->get_link_fault().empty());
-    CHECK(sc::SynScanProtocolWrapper::instance().link_fault().empty());
+    CHECK(sc::SynScanProtocolWrapper::link_holder_for_testing()->link_fault().empty());
     st->latency_ms = 0;
     connected->set_connected(false);
 }
@@ -1490,7 +1518,9 @@ std::function<bool(const std::string&)> after_goto() {
 // Rule 3: Connected false, operations NotConnected, DeviceState empty, the port released.
 void check_lost(alpacacore::TelescopeDriver& driver) {
     CHECK_FALSE(driver.get_connected());
-    CHECK_FALSE(sc::SynScanProtocolWrapper::instance().is_connected());
+    // The loss reads as Connected false before the port is closed, so a caller that saw it from outside waits here.
+    CHECK(
+        alpacacore::test::wait_until([] { return sc::SynScanProtocolWrapper::link_holder_for_testing() == nullptr; }));
     CHECK(driver.get_device_state().empty());
     require_alpaca_error([&] { (void)driver.get_right_ascension(); }, err::NotConnected);
     require_alpaca_error([&] { (void)driver.get_slewing(); }, err::NotConnected);
@@ -1722,7 +1752,7 @@ TEST_CASE("SynScan Link - a cable pulled during the connect fails the Connect wi
     rig.fake().handset->unplug_on(on_command('V'));  // the first handshake query; the connect swallows its failure
     require_alpaca_error([&] { driver.set_connected(true); }, err::NotConnected);
     CHECK_FALSE(driver.get_connected());
-    CHECK_FALSE(sc::SynScanProtocolWrapper::instance().is_connected());
+    CHECK(sc::SynScanProtocolWrapper::link_holder_for_testing() == nullptr);
     rig.fake().replug();
     driver.set_connected(true);
     CHECK(driver.get_connected());

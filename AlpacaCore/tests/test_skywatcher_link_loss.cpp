@@ -472,6 +472,7 @@ struct RestartedBoardRig {
     QuietWire wire;
     sw::SkyWatcherProtocolWrapper* protocol = nullptr;
     std::unique_ptr<alpacacore::TelescopeDriver> driver;
+    std::thread::id status_poll;
 
     // @p ra_axis_deg places the RA axis before the connect; @p limits arm the motion-limit guard.
     explicit RestartedBoardRig(double ra_axis_deg = 0.0, alpacacore::util::MotionLimits limits = {}) {
@@ -489,6 +490,8 @@ struct RestartedBoardRig {
             sw::create_skywatcher_telescope(0, info, -33.856784, 151.215297, 42.0, std::move(owned), limits, clock);
         driver->set_connected(true);
         REQUIRE(driver->get_connected());
+        REQUIRE(clock.wait_for_waiters(1, std::chrono::seconds(5)));
+        status_poll = *clock.waiter_threads().begin();  // the one thread a connect leaves on the clock
         driver->set_tracking(true);
     }
 
@@ -502,13 +505,14 @@ struct RestartedBoardRig {
         if (on) wire.quiet = true;
     }
 
-    // One poll tick of virtual time; returns once a woken task has registered its next wait, so the
-    // exchange it ran (real time on the pty) is done.
+    // One poll tick of virtual time, taken only while the status poll waits on the clock; returns once every
+    // task it woke waits again or has ended, so the exchanges they ran (real time on the pty) are done. A new
+    // wait of any one task does not show that: the duty worker's comes before the status poll's (#4034).
     void step(int ticks = 1) {
         for (int i = 0; i < ticks; ++i) {
-            const auto waits = clock.wait_count();
+            clock.wait_for_waiter_thread(status_poll, std::chrono::seconds(5));
             clock.advance(std::chrono::milliseconds(100));
-            clock.wait_for_wait_count(waits + 1, std::chrono::milliseconds(1000));
+            clock.wait_for_woken_settled(std::chrono::seconds(5));
         }
     }
 
@@ -537,6 +541,119 @@ struct RestartedBoardRig {
 };
 
 }  // namespace
+
+// open-astro#4009: a mains cut of a few seconds ends before the third failed exchange, so no fault latches and no
+// recovery is counted. The cleared initialization bit is the only sign of the restart.
+TEST_CASE("SkyWatcher link loss - a board restart too short to latch a link fault is found by the status poll",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_tracking(false);
+    r.board.set_init_done(false);
+    for (int i = 0; i < 50 && r.driver->get_link_fault().empty(); ++i) r.step();
+    CHECK(r.driver->get_link_fault().find("restarted") != std::string::npos);
+    CHECK_FALSE(r.protocol->link_faulted());
+
+    std::size_t from = r.board.frames().size();
+    CHECK_THROWS(r.driver->set_tracking(true));
+    CHECK(r.frames_since(from, "GIJ") == 0);
+
+    // Once latched, a poll reads each axis once: the check does not run again on every frame.
+    r.step(2);
+    from = r.board.frames().size();
+    r.step(30);
+    CHECK(r.frames_since(from, "f") > 0);
+    CHECK(r.frames_since(from, "f") <= r.frames_since(from, "j") + 1);
+
+    // A reconnect initializes the board again and clears the fault.
+    r.driver->set_connected(false);
+    r.driver->set_connected(true);
+    CHECK(r.driver->get_link_fault().empty());
+    CHECK_NOTHROW(r.driver->set_tracking(true));
+}
+
+TEST_CASE("SkyWatcher link loss - one status reply with the initialization cleared is checked, not latched",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.board.answer_next('f', "=110", 1);
+    r.step(5);
+    CHECK(r.driver->get_link_fault().empty());
+    CHECK_NOTHROW(r.driver->get_right_ascension());
+}
+
+TEST_CASE("SkyWatcher link loss - a board that never reports its initialization connects without a fault",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_connected(false);
+    r.board.answer_next('f', "=100", 100000);
+    r.driver->set_connected(true);
+    r.step(5);
+    CHECK(r.driver->get_link_fault().empty());
+    CHECK_NOTHROW(r.driver->get_right_ascension());
+}
+
+TEST_CASE("SkyWatcher link loss - a refused start that moved the axis is followed by a stop",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_tracking(false);
+    r.board.reject_but_start(1, 1);
+    CHECK_THROWS(r.driver->set_tracking(true));
+    CHECK_FALSE(r.board.axis_running(1));
+    CHECK_FALSE(r.driver->get_tracking());
+}
+
+TEST_CASE("SkyWatcher link loss - a failed stop after a refused start keeps the error of the start",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_tracking(false);
+    r.board.reject_but_start(1, 1);
+    r.board.answer_next('K', "!2", 1, 1);  // the start's own ":K" is acked, the one after the failed ":J" is not
+    CHECK_THROWS_WITH(r.driver->set_tracking(true), Catch::Matchers::ContainsSubstring("Not initialized"));
+    CHECK(r.board.axis_running(1));
+
+    // The poll reads RA turning, so the client can still stop it.
+    r.step(3);
+    r.driver->set_tracking(false);
+    CHECK_FALSE(r.board.axis_running(1));
+}
+
+TEST_CASE("SkyWatcher link loss - Tracking=false stops an RA axis that turns while tracking is off",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_tracking(false);
+    r.step(3);
+    std::size_t from = r.board.frames().size();
+    r.driver->set_tracking(false);
+    CHECK(r.frames_since(from, "KL") == 0);  // at rest: still a no-op
+
+    r.board.set_axis_running(1, true);
+    r.step(3);
+    from = r.board.frames().size();
+    r.driver->set_tracking(false);
+    CHECK(r.frames_since(from, "K") == 1);
+    CHECK_FALSE(r.board.axis_running(1));
+
+    // The same once the restart fault is latched: a stop still goes out (open-astro#2068).
+    r.restart_board();
+    r.board.set_axis_running(1, true);
+    r.step(3);
+    from = r.board.frames().size();
+    CHECK_NOTHROW(r.driver->set_tracking(false));
+    CHECK(r.frames_since(from, "K") == 1);
+    CHECK_FALSE(r.board.axis_running(1));
+}
+
+TEST_CASE("SkyWatcher link loss - Tracking=false with tracking off leaves a MoveAxis running",
+          "[skywatcher][linkloss][serial]") {
+    RestartedBoardRig r;
+    r.driver->set_tracking(false);
+    r.driver->move_axis(0, 1.0);
+    r.step(3);  // a poll reads RA turning, for the jog
+    REQUIRE(r.board.axis_running(1));
+    const std::size_t from = r.board.frames().size();
+    r.driver->set_tracking(false);
+    CHECK(r.frames_since(from, "KL") == 0);
+    CHECK(r.board.axis_running(1));
+}
 
 TEST_CASE("SkyWatcher link loss - a rate-applied check in flight does not re-kick a board that restarted",
           "[skywatcher][linkloss][serial]") {
@@ -618,15 +735,17 @@ TEST_CASE("SkyWatcher link loss - a MoveAxis stop that completes after the board
     CHECK(r.frames_since(from, "KGIJ") == 0);
 }
 
-TEST_CASE("SkyWatcher link loss - a pulse sent with Tracking off and ended after the board restarted leaves RA alone",
+TEST_CASE("SkyWatcher link loss - a pulse sent with no live drive rate that ends after a board restart leaves RA alone",
           "[skywatcher][linkloss][serial]") {
     RestartedBoardRig r;
-    r.driver->set_tracking(false);
+    r.driver->set_right_ascension_rate(0.99);  // under the slow-mode floor: RA runs in bursts
+    REQUIRE(
+        r.clock.wait_for_quiescent(std::chrono::seconds(5)));  // the first burst is out: the next ":J" is the pulse's
     const std::size_t sent = r.board.frames().size();
     r.driver->pulse_guide(2, 12000);
     REQUIRE(alpacacore::test::wait_until([&] { return r.frames_since(sent, "J") >= 1; }, std::chrono::seconds(5)));
     r.step(20);
-    r.driver->set_tracking(true);  // lands mid-pulse: the end would normally put RA back on the drive
+    r.driver->set_right_ascension_rate(0.0);  // the end would normally put RA back on the drive
     r.restart_board();
     const std::size_t from = r.board.frames().size();
     r.step(200);  // past the end of the hold
@@ -662,6 +781,75 @@ TEST_CASE("SkyWatcher link loss - a MoveAxis stop checks for a board restart its
     sw::set_status_poll_paused_for_testing(*r.driver, false);
 }
 
+// #3921: a pulse whose stop or drive restore is the first exchange after a link fault. Its answer clears the latch, so
+// the pulse asks itself whether the board restarted before it starts RA again. The paused poll cannot do it.
+TEST_CASE("SkyWatcher link loss - an RA pulse checks for a board restart itself before it drives RA again (#3921)",
+          "[skywatcher][linkloss][serial][pulse]") {
+    const bool dispatch_fails = GENERATE(false, true);
+    const bool latched = GENERATE(true, false);
+    const bool restarted = GENERATE(true, false);
+    CAPTURE(dispatch_fails, latched, restarted);
+    RestartedBoardRig r;
+    struct HookReset {
+        ~HookReset() { sw::detail::set_pulse_dispatch_failure_hook(nullptr); }
+    } reset;
+    const auto fault = [&] {
+        sw::set_status_poll_paused_for_testing(*r.driver, true);
+        r.mute(true);
+        for (int i = 0; i < 3; ++i) CHECK_THROWS(r.protocol->inquire_position(sw::kAxisRa));
+        CHECK(r.protocol->link_faulted());
+        if (restarted) r.board.set_init_done(false);
+        r.mute(false);
+        for (int i = 0; !latched && i < 20 && r.protocol->link_faulted(); ++i) {
+            try {
+                r.protocol->inquire_status(sw::kAxisRa);
+            } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): still recovering
+            }
+            r.clock.advance(std::chrono::milliseconds(100));
+        }
+        CHECK(r.protocol->link_faulted() == latched);
+    };
+    std::atomic<std::size_t> from{0};
+    const std::size_t sent = r.board.frames().size();
+    if (dispatch_fails) {
+        sw::detail::set_pulse_dispatch_failure_hook([&] {
+            fault();
+            from = r.board.frames().size();
+        });
+        r.board.reject_start_motion(1, 1);  // the dispatch ":J" after the live ":I"
+        r.driver->pulse_guide(2, 12000);
+        REQUIRE(alpacacore::test::wait_until([&] { return from > 0; }, std::chrono::seconds(20)));
+    } else {
+        r.driver->pulse_guide(2, 12000);
+        REQUIRE(alpacacore::test::wait_until([&] { return r.frames_since(sent, "I") >= 1; }, std::chrono::seconds(5)));
+        r.step(60);  // dispatch and its rate check are done; the hold is in flight
+        fault();
+        from = r.board.frames().size();
+    }
+    // The pulse is through once RA was started, the restart was found and RA stopped, or (a failed dispatch on a
+    // latched fault) RA was stopped for good. The exchange after a fault takes real time, so each step waits for it a
+    // little.
+    const auto through = [&] {
+        return r.frames_since(from, "J") >= 1 ||
+               (!r.driver->get_link_fault().empty() && r.frames_since(from, "K") >= 1) ||
+               (dispatch_fails && latched && !restarted && r.frames_since(from, "K") >= 1);
+    };
+    const auto settled = [&] { return !(latched && r.protocol->link_faulted()) && through(); };
+    for (int i = 0; i < 400 && !alpacacore::test::wait_until(settled, std::chrono::milliseconds(20)); ++i) r.step();
+    REQUIRE(settled());
+    r.step(10);
+
+    if (restarted) {
+        CHECK(r.frames_since(from, "K") >= 1);
+        CHECK(r.frames_since(from, "GIJ") == 0);
+        CHECK(r.driver->get_link_fault().find("restarted") != std::string::npos);
+    } else {
+        // The session is intact: RA is back on its drive, but for the dispatch that ended on the latched fault.
+        CHECK((r.frames_since(from, "J") >= 1) == !(dispatch_fails && latched));
+    }
+    sw::set_status_poll_paused_for_testing(*r.driver, false);
+}
+
 // open-astro#2068: a client's stop must still reach the board while the link fault is latched (best
 // effort); starts stay refused. The fault is latched by muting the fake board for three exchanges and then
 // unmuting it (a board that would obey a stop); no step() runs, so the status poll cannot clear the latch.
@@ -680,6 +868,17 @@ TEST_CASE("SkyWatcher link loss - AbortSlew sends its stop while the link fault 
           "[skywatcher][linkloss][serial][stop-while-faulted]") {
     RestartedBoardRig r;
     r.driver->move_axis(0, 1.0);
+    latch_fault_then_unmute(r);
+    const std::size_t from = r.board.frames().size();
+    CHECK_NOTHROW(r.driver->abort_slew());
+    CHECK(r.frames_since(from, "L") >= 1);
+}
+
+// #3921: no motion of ours is flagged, so AbortSlew asks the polled frame, and that read raises the fault. A goto that
+// failed on the same fault leaves this state, with its axes perhaps still running.
+TEST_CASE("SkyWatcher link loss - AbortSlew sends its stop on a latched fault with no motion flagged (#3921)",
+          "[skywatcher][linkloss][serial][stop-while-faulted]") {
+    RestartedBoardRig r;
     latch_fault_then_unmute(r);
     const std::size_t from = r.board.frames().size();
     CHECK_NOTHROW(r.driver->abort_slew());

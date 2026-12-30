@@ -5,7 +5,7 @@
   },
   "altair/camera": {
     "defaults": {"deviceType": "camera", "deviceNumber": 2, "vendor": "altair", "connectionType": null, "cameraIndex": 0},
-    "filled": {"deviceType": "camera", "deviceNumber": 2, "vendor": "altair", "connectionType": null, "cameraIndex": 27.5}
+    "filled": {"deviceType": "camera", "deviceNumber": 2, "vendor": "altair", "connectionType": null, "cameraIndex": 27.5, "serialNumber": "Example"}
   },
   "astroasis/focuser": {
     "defaults": {"deviceType": "focuser", "deviceNumber": 2, "vendor": "astroasis", "connectionType": null, "focuserIndex": 0},
@@ -248,6 +248,11 @@
     "defaults": {"deviceType": "camera", "deviceNumber": 2, "vendor": "svbony", "connectionType": null, "cameraIndex": 0},
     "filled": {"deviceType": "camera", "deviceNumber": 2, "vendor": "svbony", "connectionType": null, "cameraIndex": 27.5}
   },
+  "svbony/focuser": {
+    "defaults": {"deviceType": "focuser", "deviceNumber": 2, "vendor": "svbony", "connectionType": "auto", "sv242Index": 0},
+    "filled": {"deviceType": "focuser", "deviceNumber": 2, "vendor": "svbony", "connectionType": "auto", "sv242Index": 27.5},
+    "connectionType=serial": {"deviceType": "focuser", "deviceNumber": 2, "vendor": "svbony", "connectionType": "serial", "portPath": "Example"}
+  },
   "svbony/switch": {
     "defaults": {"deviceType": "switch", "deviceNumber": 2, "vendor": "svbony", "connectionType": "auto", "sv241Index": 0},
     "filled": {"deviceType": "switch", "deviceNumber": 2, "vendor": "svbony", "connectionType": "auto", "sv241Index": 27.5},
@@ -261,7 +266,7 @@
   },
   "touptek/camera": {
     "defaults": {"deviceType": "camera", "deviceNumber": 2, "vendor": "touptek", "connectionType": null, "cameraIndex": 0},
-    "filled": {"deviceType": "camera", "deviceNumber": 2, "vendor": "touptek", "connectionType": null, "cameraIndex": 27.5}
+    "filled": {"deviceType": "camera", "deviceNumber": 2, "vendor": "touptek", "connectionType": null, "cameraIndex": 27.5, "serialNumber": "Example"}
   },
   "touptek/filterwheel": {
     "defaults": {"deviceType": "filterwheel", "deviceNumber": 2, "vendor": "touptek", "connectionType": null, "filterwheelIndex": 0},

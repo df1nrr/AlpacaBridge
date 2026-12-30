@@ -18,6 +18,7 @@
 
 #include <alpacacore/telescope_driver.h>
 #include <alpacacore/util/error_handling.h>
+#include <alpacacore/util/link_health.h>
 #include <alpacacore/util/logging.h>
 #include <alpacacore/util/pointing.h>
 #include <alpacacore/vendor/synscan/synscan_protocol_wrapper.h>
@@ -28,6 +29,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
@@ -878,7 +880,8 @@ std::unique_ptr<alpacacore::TelescopeDriver> connect_default_park_driver(alpacac
     return driver;
 }
 
-// The pole GOTO counterweights down: Dec +90 or -90 at hour angle +6 h (RA = LST - 6 h at longitude 0).
+// The pole GOTO counterweights down: Dec +89.5 or -89.5 (0.5 degrees short of the pole, #4173) at hour angle +6 h
+// (RA = LST - 6 h at longitude 0).
 void check_pole_park_goto(const std::string& cmd, double pole_dec) {
     INFO("Park GOTO: " << cmd);
     CHECK(goto_second_degrees(cmd) == Catch::Approx(pole_dec).margin(0.001));
@@ -900,7 +903,7 @@ TEST_CASE("SynScan Park without SetPark - a northern equatorial mount parks at t
     REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
     const auto gotos = st->goto_snapshot();
     REQUIRE(gotos.size() == 1);
-    check_pole_park_goto(gotos.front(), 90.0);
+    check_pole_park_goto(gotos.front(), 89.5);
     driver->set_connected(false);
 }
 
@@ -917,7 +920,38 @@ TEST_CASE("SynScan Park without SetPark - a southern equatorial mount parks at t
     REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
     const auto gotos = st->goto_snapshot();
     REQUIRE(gotos.size() == 1);
-    check_pole_park_goto(gotos.front(), -90.0);
+    check_pole_park_goto(gotos.front(), -89.5);
+    driver->set_connected(false);
+}
+
+// #4173: SetPark with the mount at its home position saves the pole. The GOTO still stops 0.5 degrees short of it, on
+// the hour-angle target (a known site) and on the saved RA and Dec (no site), and the Park lands on what was sent.
+TEST_CASE("SynScan Park after SetPark at the pole - the GOTO stops 0.5 degrees short of the pole",
+          "[synscan][telescope][park]") {
+    struct Case {
+        const char* position;
+        double dec;
+        bool site;
+    };
+    const auto c = GENERATE(Case{"40000000,40000000#", 89.5, true}, Case{"40000000,C0000000#", -89.5, true},
+                            Case{"40000000,C0000000#", -89.5, false}, Case{"40000000,20000000#", 45.0, true});
+    CAPTURE(c.position, c.site);
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->no_location.store(!c.site);
+    st->set_position(c.position);  // RA 6 h
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    auto driver = connect_default_park_driver(server, clock);
+
+    driver->set_park();
+    driver->park();
+    REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
+    const auto gotos = st->goto_snapshot();
+    REQUIRE(gotos.size() == 1);
+    INFO("Park GOTO: " << gotos.front());
+    CHECK(goto_second_degrees(gotos.front()) == Catch::Approx(c.dec).margin(0.001));
+    CHECK(goto_ra_hours(gotos.front()) == Catch::Approx(6.0).margin(0.001));
     driver->set_connected(false);
 }
 
@@ -955,7 +989,7 @@ TEST_CASE("SynScan Park without SetPark - a second Park after a slew elsewhere g
     REQUIRE(advance_until(clock, [&] { return driver->get_at_park(); }));
     const auto gotos = st->goto_snapshot();
     REQUIRE(gotos.size() == 2);
-    check_pole_park_goto(gotos.back(), 90.0);
+    check_pole_park_goto(gotos.back(), 89.5);
     driver->set_connected(false);
 }
 
@@ -1001,7 +1035,7 @@ TEST_CASE("SynScan Park without SetPark - an unknown alignment with no site park
     REQUIRE(driver->get_at_park());
     const auto retried = st->goto_snapshot();
     REQUIRE(retried.size() == 2);
-    check_pole_park_goto(retried.back(), 90.0);
+    check_pole_park_goto(retried.back(), 89.5);
     driver->set_connected(false);
 }
 
@@ -1324,11 +1358,13 @@ TEST_CASE("SynScan async - malformed Park status reply persists through Slewing"
 
     REQUIRE_NOTHROW(driver->park());
     bool surfaced = false;
+    bool at_park_refused = false;
     // 120 steps: the stop after the failed Park is verified on the task clock (#2412).
     for (int i = 0; i < 120 && !surfaced; ++i) {
         REQUIRE((park_ended->load() || clock.wait_for_waiter_thread(park_thread.load(), std::chrono::seconds(5))));
         clock.advance(std::chrono::milliseconds(250));
         REQUIRE(clock.wait_for_woken_settled(std::chrono::seconds(5)));
+        if (park_ended->load()) st->invalid_slew_status.store(false);  // the link answers again
         if (i % 4 == 3) {
             alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
         }
@@ -1336,20 +1372,22 @@ TEST_CASE("SynScan async - malformed Park status reply persists through Slewing"
             (void)driver->get_slewing();
         } catch (const alpacacore::AlpacaException& ex) {
             CHECK(ex.error_code() == alpacacore::AlpacaError::DriverException);
-            // The poll's own fault latches first (three bad replies of its own); the stored Park error takes
-            // precedence over it once the Park has failed, and carries the reply the handset sent.
+            // The poll's own fault latches first (three bad replies of its own), and Slewing raises it while it
+            // stands (#4146). The stored Park error follows once the link answers, with the reply the handset sent.
             const std::string text = ex.what();
             if (text.find("communications compromised") == std::string::npos) {
                 CHECK(text.find("Invalid response to SynScan slew-status query") != std::string::npos);
                 surfaced = true;
+            } else {  // AtPark refuses with the link fault too (decision 0009 rule 1)
+                alpacacore::test::require_alpaca_error([&] { (void)driver->get_at_park(); },
+                                                       alpacacore::AlpacaError::DriverException);
+                at_park_refused = true;
             }
         }
     }
     REQUIRE(surfaced);
     CHECK(st->slew_status_polls.load() > 0);
-    // The three bad replies also latched the link fault (decision 0009 rule 1): AtPark refuses with its text.
-    alpacacore::test::require_alpaca_error([&] { (void)driver->get_at_park(); },
-                                           alpacacore::AlpacaError::DriverException);
+    CHECK(at_park_refused);
     driver->set_connected(false);
 }
 
@@ -1439,8 +1477,9 @@ TEST_CASE("SynScan sync slew - superseded by AbortSlew, Park or MoveAxis throws 
         REQUIRE(wait_until([&] { return st->goto_seen.load(); }, 5s));  // the GOTO is on the wire
         c.supersede(*driver, clock);
         // The slewer sleeps on the task clock between polls; step it until it has noticed.
+        CHECK(alpacacore::test::wait_for_caller(clock, slewer.get_id(), [&] { return done.load(); }));
         const bool finished = advance_until(clock, [&] { return done.load(); });
-        slewer.join();
+        alpacacore::test::join_or_abort(slewer, [&] { return done.load(); }, clock, std::chrono::seconds(1));
         REQUIRE(finished);
         CHECK(code.load() == static_cast<int>(alpacacore::AlpacaError::InvalidOperation));
         driver->set_connected(false);
@@ -1466,8 +1505,10 @@ TEST_CASE("SynScan sync slew - uncontended slew returns normally", "[synscan][te
         }
         done.store(true);
     });
+    // The clock does not know the slewer before its first wait: stepping sooner spends the whole bound without it.
+    CHECK(alpacacore::test::wait_for_caller(clock, slewer.get_id(), [&] { return done.load(); }));
     const bool finished = advance_until(clock, [&] { return done.load(); });
-    slewer.join();
+    alpacacore::test::join_or_abort(slewer, [&] { return done.load(); }, clock, std::chrono::seconds(1));
     REQUIRE(finished);
     REQUIRE_FALSE(threw.load());
     CHECK(st->goto_count.load() == 1);
@@ -1485,6 +1526,246 @@ std::unique_ptr<alpacacore::TelescopeDriver> mk(int port, alpacacore::util::Task
         std::nullopt, alpacacore::vendor::synscan::SynScanAlignmentSetting::Auto, clock);
 }
 }  // namespace
+
+// Steps a Park from its start into its settle time: the GOTO ends after 1.5 s.
+static void step_into_settle(alpacacore::test::FakeTaskClock& clock, const ParkBodyThread& park_body) {
+    for (int step = 0; step < 20; ++step) {
+        REQUIRE(park_body.parked(clock));
+        clock.advance(250ms);
+        REQUIRE(clock.wait_for_woken_settled(2s));
+    }
+    REQUIRE(park_body.parked(clock));
+}
+
+// #4015: the park position is fixed to the ground, and the handset tracks after a GOTO. With tracking on through the
+// settle time, the mount leaves the position that was checked, by 1.2 degrees in 300 s.
+TEST_CASE("SynScan Park - the mount stays at the park position through the settle time (#4015)",
+          "[synscan][telescope][park]") {
+    const int model = GENERATE(128, 50);  // AZ GOTO, EQM-35 Pro
+    CAPTURE(model);
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->model_id.store(static_cast<unsigned char>(model));
+    st->set_position("40000000,20000000#");
+    st->sky_drift_arcsec_per_s.store(15.0);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread park_body;
+    auto driver = mk(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    driver->set_tracking(false);
+    driver->set_park();
+    const double park_azimuth = driver->get_azimuth();
+    st->set_position("50000000,20000000#");
+    driver->set_tracking(true);
+    driver->set_slew_settle_time(300);
+    park_body.install(*driver);
+    const auto start = clock.now();
+    driver->park();
+    step_into_settle(clock, park_body);
+    CHECK(driver->get_slewing());  // the settle time runs
+    CHECK(st->tracking_mode.load() == 0);
+    REQUIRE(park_body.finish(clock));
+    CHECK(clock.now() - start >= 300s);
+    REQUIRE(driver->get_at_park());
+    if (model == 128) CHECK(std::abs(driver->get_azimuth() - park_azimuth) * 3600.0 < 60.0);
+    driver->set_connected(false);
+}
+
+// #4015: Park stops tracking before its settle time, and an AbortSlew in that time turns on what the client had on.
+TEST_CASE("SynScan Park - AbortSlew in the settle time leaves Tracking as the client set it (#4015)",
+          "[synscan][telescope][park]") {
+    enum class Client : std::uint8_t { On, Off, OffInSettle };
+    const auto client = GENERATE(Client::On, Client::Off, Client::OffInSettle);
+    CAPTURE(static_cast<int>(client));
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread park_body;
+    auto driver = mk(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    alpacacore::vendor::synscan::set_status_poll_paused_for_testing(*driver, true);
+    driver->set_park();
+    driver->set_tracking(client != Client::Off);
+    driver->set_slew_settle_time(300);
+    park_body.install(*driver);
+    driver->park();
+    step_into_settle(clock, park_body);
+    REQUIRE(driver->get_slewing());
+    CHECK_FALSE(driver->get_tracking());
+    if (client == Client::OffInSettle) driver->set_tracking(false);
+    park_body.freeze();
+    alpacacore::test::abort_slew_stepping(clock, *driver);
+    CHECK(driver->get_tracking() == (client == Client::On));
+    CHECK((st->tracking_mode.load() != 0) == (client == Client::On));
+    CHECK_FALSE(driver->get_at_park());
+    driver->set_connected(false);
+}
+
+// #4015: the first Park of a connection, with no Tracking write and no slew before it. Only the status poll has read
+// the tracking mode then, and the settle time's AbortSlew must turn that mode on again.
+TEST_CASE("SynScan Park - AbortSlew in the settle time of the first Park of a connection keeps Tracking (#4015)",
+          "[synscan][telescope][park]") {
+    enum class Handset : std::uint8_t { Tracks, ReadInTheGoto, OffSinceTheLastConnection };
+    const auto handset = GENERATE(Handset::Tracks, Handset::ReadInTheGoto, Handset::OffSinceTheLastConnection);
+    CAPTURE(static_cast<int>(handset));
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->tracking_mode.store(2);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread park_body;
+    auto driver = mk(server.port(), clock);
+    if (handset == Handset::OffSinceTheLastConnection) {
+        REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+        driver->set_tracking(true);
+        driver->set_connected(false);
+        st->tracking_mode.store(0);  // the keypad
+    }
+    st->reject_tracking_read.store(handset == Handset::ReadInTheGoto);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    alpacacore::vendor::synscan::set_status_poll_paused_for_testing(*driver, true);
+    driver->set_park();
+    driver->set_slew_settle_time(300);
+    park_body.install(*driver);
+    driver->park();
+    REQUIRE(park_body.parked(clock));
+    if (handset == Handset::ReadInTheGoto) {
+        st->reject_tracking_read.store(false);
+        alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
+    }
+    const bool tracks = handset != Handset::OffSinceTheLastConnection;
+    CHECK(driver->get_tracking() == tracks);
+    step_into_settle(clock, park_body);
+    REQUIRE(driver->get_slewing());
+    CHECK_FALSE(driver->get_tracking());
+    CHECK(st->tracking_mode.load() == 0);
+    park_body.freeze();
+    alpacacore::test::abort_slew_stepping(clock, *driver);
+    CHECK(driver->get_tracking() == tracks);
+    CHECK(st->tracking_mode.load() == (tracks ? 2 : 0));
+    CHECK_FALSE(driver->get_at_park());
+    driver->set_connected(false);
+}
+
+// #4015: the link fails in the settle time, when the Park has stopped tracking already. The next Connect stops the
+// mount, and it turns on the tracking that the Park turned off.
+TEST_CASE("SynScan Park - a Connect after a link loss in the settle time keeps Tracking (#4015)",
+          "[synscan][telescope][park]") {
+    enum class Tracking : std::uint8_t { WrittenOn, OnBeforeTheConnection, Off };
+    enum class Loss : std::uint8_t { ConnectInTheSettleTime, ConnectAfterTheSettleTime, FoundByUnpark, AfterUnpark };
+    const auto tracking = GENERATE(Tracking::WrittenOn, Tracking::OnBeforeTheConnection, Tracking::Off);
+    const auto loss =
+        GENERATE(Loss::ConnectInTheSettleTime, Loss::ConnectAfterTheSettleTime, Loss::FoundByUnpark, Loss::AfterUnpark);
+    CAPTURE(static_cast<int>(tracking), static_cast<int>(loss));
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->tracking_mode.store(2);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread park_body;
+    auto driver = mk(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    alpacacore::vendor::synscan::set_status_poll_paused_for_testing(*driver, true);
+    driver->set_park();
+    if (tracking != Tracking::OnBeforeTheConnection) driver->set_tracking(tracking == Tracking::WrittenOn);
+    driver->set_slew_settle_time(30);
+    park_body.install(*driver);
+    driver->park();
+    step_into_settle(clock, park_body);
+    REQUIRE(driver->get_slewing());
+    REQUIRE(st->tracking_mode.load() == 0);
+    const auto unpark = [&] {
+        alpacacore::test::call_stepping(clock, [&] {
+            alpacacore::test::require_alpaca_error([&] { driver->unpark(); }, alpacacore::AlpacaError::DriverException);
+        });
+    };
+    if (loss == Loss::AfterUnpark) {
+        st->drift_counts.store(0x10000);  // the stop goes out, and the mount still moves
+        unpark();
+        REQUIRE(driver->get_connected());
+        CHECK_FALSE(driver->get_tracking());
+        st->drift_counts.store(0);
+    }
+    REQUIRE(server.drop_connections());
+    if (loss == Loss::FoundByUnpark) {
+        unpark();
+    } else {
+        alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
+    }
+    REQUIRE_FALSE(driver->get_connected());
+    if (loss == Loss::ConnectAfterTheSettleTime) REQUIRE(park_body.finish(clock));
+    alpacacore::test::call_stepping(clock, [&] { driver->set_connected(true); });
+    REQUIRE(driver->get_connected());
+    const bool tracks = tracking != Tracking::Off;
+    CHECK(driver->get_tracking() == tracks);
+    CHECK(st->tracking_mode.load() == (tracks ? 2 : 0));
+    CHECK_FALSE(driver->get_at_park());
+    driver->set_connected(false);
+}
+
+// #4015: the handset stops answering after the Park has stopped tracking, and the settle time ends before the driver
+// finds the link loss (30 s). The Park must not end at the park position over a mount that does not answer, and the
+// next Connect turns on the tracking that the Park turned off.
+TEST_CASE("SynScan Park - a handset that is silent when the settle time ends fails the Park and keeps Tracking (#4015)",
+          "[synscan][telescope][park]") {
+    enum class Silent : std::uint8_t { InTheSettleTime, AtThePositionCheck };
+    const auto [tracks, silent] =
+        GENERATE(std::pair(true, Silent::InTheSettleTime), std::pair(false, Silent::InTheSettleTime),
+                 std::pair(true, Silent::AtThePositionCheck));
+    CAPTURE(tracks, static_cast<int>(silent));
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->tracking_mode.store(2);
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread park_body;
+    auto driver = mk(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, 10s));
+    alpacacore::vendor::synscan::set_status_poll_paused_for_testing(*driver, true);
+    driver->set_park();
+    if (!tracks) driver->set_tracking(false);  // else on since before the connection
+    driver->set_slew_settle_time(10);
+    if (silent == Silent::AtThePositionCheck) {
+        std::lock_guard<std::mutex> lock(st->before_reply_mutex);
+        st->before_reply = [state = st.get()](const std::string& command) {
+            const bool position =
+                !command.empty() && std::string_view("eEzZ").find(command[0]) != std::string_view::npos;
+            if (position && state->goto_seen.load()) state->silent.store(true);
+        };
+    }
+    park_body.install(*driver);
+    driver->park();
+    if (silent == Silent::InTheSettleTime) {
+        step_into_settle(clock, park_body);
+        REQUIRE(driver->get_slewing());
+        REQUIRE(st->tracking_mode.load() == 0);
+        st->silent.store(true);
+    }
+    REQUIRE(park_body.finish(clock));
+    REQUIRE(st->tracking_mode.load() == 0);
+    REQUIRE(driver->get_connected());  // the driver has not found the loss
+    CHECK_FALSE(driver->get_at_park());
+    alpacacore::test::require_alpaca_error([&] { (void)driver->get_slewing(); },
+                                           alpacacore::AlpacaError::DriverException);
+    REQUIRE(st->silent.load());
+    for (int poll = 0; poll < 3; ++poll) alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
+    clock.advance(alpacacore::util::kLinkStalenessBound + 1s);
+    alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
+    REQUIRE_FALSE(driver->get_connected());
+    {
+        std::lock_guard<std::mutex> lock(st->before_reply_mutex);
+        st->before_reply = nullptr;
+    }
+    st->silent.store(false);
+    alpacacore::test::call_stepping(clock, [&] { driver->set_connected(true); });
+    REQUIRE(driver->get_connected());
+    CHECK(driver->get_tracking() == tracks);
+    CHECK(st->tracking_mode.load() == (tracks ? 2 : 0));
+    CHECK_FALSE(driver->get_at_park());
+    driver->set_connected(false);
+}
 
 // Case A: saved park Dec 0; mount reads Dec +30 deg; GOTO acked, mount never moves.
 TEST_CASE("SynScan case A - refused park GOTO must not report AtPark", "[park][synscan]") {
@@ -2198,6 +2479,49 @@ TEST_CASE("SynScan - an alt-az park GOTO the handset ends 49 arcmin off in azimu
     driver->set_connected(false);
 }
 
+// The handset fake uses the same counts for equatorial and horizontal reads. A Sync moves the
+// reported start from 0 to 4.21875 degrees. A 49 arcmin miss is within a quarter of the old
+// distance to 5.625 degrees, so the old start would permit a repeat. With no read since the Sync the
+// Park has no start at all and does not repeat.
+TEST_CASE("SynScan - an alt-az Park after Sync cannot repeat from the old position",
+          "[park][synscan][goto-safety][4224]") {
+    alpacacore::test::FakeTaskClock clock;
+    auto st = make_handset(clock);
+    st->model_id.store(128);
+    st->set_position("04000000,00000000#");
+    alpacacore::test::FakeMountServer server(st->responder());
+    REQUIRE(server.ok());
+    ParkBodyThread body;
+    auto driver = mk(server.port(), clock);
+    REQUIRE(alpacacore::test::settle_connected(*driver, true, std::chrono::seconds(10)));
+    driver->set_park();
+    st->set_position("00000000,00000000#");
+    REQUIRE(advance_until(clock, [&] { return std::abs(driver->get_azimuth()) < 0.01; }));
+    alpacacore::vendor::synscan::set_status_poll_paused_for_testing(*driver, true);
+    const bool fresh = GENERATE(false, true);
+    driver->sync_to_coordinates(4.21875 / 15.0, 0.0);
+    st->set_position("03000000,00000000#");
+    CHECK(std::abs(driver->get_azimuth()) < 0.01);  // getters keep the last sample between polls
+    if (fresh) {
+        // A full read after a second Sync back to zero establishes a legitimate start again.
+        driver->sync_to_coordinates(0.0, 0.0);
+        st->set_position("00000000,00000000#");
+        alpacacore::vendor::synscan::poll_status_now_for_testing(*driver);
+    }
+    st->miss_gotos.store(1);
+    body.install(*driver);
+    driver->park();
+    REQUIRE(body.finish(clock));
+    CHECK(st->goto_count.load() == (fresh ? 2 : 1));
+    CHECK(driver->get_at_park() == fresh);
+    if (!fresh) {
+        const auto [code, message] = alpacacore::test::thrown_by([&] { driver->get_slewing(); });
+        CHECK(code == alpacacore::AlpacaError::DriverException);
+        CHECK(message.find("not repeated") != std::string::npos);
+    }
+    driver->set_connected(false);
+}
+
 // A repeat that is refused when the mount covered less than three quarters of the way: the miss is judged against the
 // distance from the Park's start to its target, with RA in degrees on both sides.
 TEST_CASE("SynScan - a park GOTO that stops 0.5 degrees short of 1.5 is not repeated", "[park][synscan][goto-safety]") {
@@ -2565,8 +2889,9 @@ TEST_CASE("SynScan SetPark - an Alt-Az mount moved since the last poll parks whe
     driver->set_connected(false);
 }
 
-// While a slew body owns the mount SetPark serves the polled position and sends no read behind the body's exchange.
-TEST_CASE("SynScan SetPark - an Alt-Az SetPark during a slew saves the polled position", "[synscan][telescope][park]") {
+// #3921: a SetPark during a slew stored a passing position. Refused, it leaves Park its default (Az 0, Alt 0, #3204).
+TEST_CASE("SynScan SetPark - an Alt-Az SetPark during a slew is refused and stores nothing",
+          "[synscan][telescope][park]") {
     alpacacore::test::FakeTaskClock clock;
     auto st = make_handset(clock);
     st->model_id.store(128);  // AZ GOTO
@@ -2581,7 +2906,7 @@ TEST_CASE("SynScan SetPark - an Alt-Az SetPark during a slew saves the polled po
     REQUIRE(wait_until([&] { return st->goto_seen.load(); }, 5s));
 
     st->set_position("60000000,10000000#");  // the mount has moved on from the frame the poll holds
-    driver->set_park();
+    alpacacore::test::require_alpaca_error([&] { driver->set_park(); }, alpacacore::AlpacaError::InvalidOperation);
     alpacacore::test::call_stepping(clock, [&] { driver->abort_slew(); });
     st->set_position("00000000,00000000#");
     driver->park();
@@ -2589,7 +2914,7 @@ TEST_CASE("SynScan SetPark - an Alt-Az SetPark during a slew saves the polled po
 
     const auto gotos = st->goto_snapshot();
     INFO("Alt-Az Park GOTO: " << gotos.back());
-    CHECK((gotos.back() == "b40000000,20000000" || gotos.back() == "B4000,2000"));
+    CHECK((gotos.back() == "b00000000,00000000" || gotos.back() == "B0000,0000"));
     driver->set_connected(false);
 }
 
@@ -2769,8 +3094,8 @@ TEST_CASE("SynScan Park - an equatorial park overtaken during its GOTO reply lea
     alpacacore::vendor::synscan::seams_for_testing(*driver).wire_turn_wait.set({});
     REQUIRE(park_body.finish(clock));
     alpacacore::test::require_alpaca_error([&] { static_cast<void>(driver->get_target_right_ascension()); },
-                                           alpacacore::AlpacaError::ValueNotSet);
+                                           alpacacore::AlpacaError::InvalidOperation);
     alpacacore::test::require_alpaca_error([&] { static_cast<void>(driver->get_target_declination()); },
-                                           alpacacore::AlpacaError::ValueNotSet);
+                                           alpacacore::AlpacaError::InvalidOperation);
     driver->set_connected(false);
 }

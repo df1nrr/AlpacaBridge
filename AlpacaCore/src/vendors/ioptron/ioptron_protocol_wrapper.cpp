@@ -10,6 +10,7 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
+#include <alpacacore/util/command_unanswered.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/logging.h>
 #include <alpacacore/util/serial_io.h>
@@ -17,6 +18,7 @@
 #include <alpacacore/util/serial_port_registry.h>
 #include <alpacacore/util/serial_read.h>
 #include <alpacacore/util/serial_scan.h>
+#include <alpacacore/util/single_link.h>
 #include <alpacacore/util/tcp_connect.h>
 #include <alpacacore/util/units.h>
 #include <alpacacore/vendor/ioptron/ioptron_protocol_wrapper.h>
@@ -422,7 +424,9 @@ std::vector<iOptronNetworkHostInfo> enumerate_ioptron_network_hosts() {
                 pfds[i].events = POLLOUT;
                 pfds[i].revents = 0;
             }
-            poll(pfds.data(), static_cast<nfds_t>(pfds.size()), KNOWN_ADDR_TIMEOUT_MS);
+            util::poll_until(pfds.data(), pfds.size(),
+                             std::chrono::steady_clock::now() +
+                                 hooks.connect_wait.value_or(std::chrono::milliseconds(KNOWN_ADDR_TIMEOUT_MS)));
 
             for (std::size_t i = 0; i < pending.size(); ++i) {
                 bool connected = false;
@@ -565,7 +569,9 @@ std::vector<iOptronNetworkHostInfo> enumerate_ioptron_network_hosts() {
                 pfds[i].revents = 0;
             }
 
-            poll(pfds.data(), static_cast<nfds_t>(pfds.size()), CONNECT_TIMEOUT_MS);
+            util::poll_until(pfds.data(), pfds.size(),
+                             std::chrono::steady_clock::now() +
+                                 hooks.connect_wait.value_or(std::chrono::milliseconds(CONNECT_TIMEOUT_MS)));
 
             for (std::size_t i = 0; i < pending.size(); ++i) {
                 bool connected = false;
@@ -676,7 +682,16 @@ int64_t parse_signed_int(const std::string& str) {
 // PIMPL implementation class
 class iOptronProtocolWrapper::Impl {
 public:
-    Impl() : connected_(false), connection_type_(ConnectionType::Serial) { socket_fd_ = -1; }
+    // One iOptron mount per bridge.
+    static util::SingleLink<iOptronProtocolWrapper>& the_link() {
+        static util::SingleLink<iOptronProtocolWrapper> link;
+        return link;
+    }
+
+    explicit Impl(iOptronProtocolWrapper& owner)
+        : owner_(owner), connected_(false), connection_type_(ConnectionType::Serial) {
+        socket_fd_ = -1;
+    }
 
     ~Impl() {
         disconnect();
@@ -699,19 +714,16 @@ public:
             }
             ALPACA_LOG_INFO("iOptron", "Network connection - host: [" + info.host + "], port: " + std::to_string(info.tcp_port));
         }
-        
+
+        std::lock_guard<std::mutex> one_connect(the_link().connect_mutex());
         std::lock_guard<std::mutex> lock(mutex_);
         ALPACA_LOG_INFO("iOptron", "Got mutex lock");
-        
-        if (connected_) {
-            // The protocol wrapper is a per-vendor singleton: a second device
-            // connecting through it would silently steal/tear down the first
-            // device's connection. Refuse instead.
-            throw AlpacaException(
-                "Only one iOptron mount per bridge: the shared iOptron "
-                "protocol wrapper is already connected");
+
+        // Before this wrapper's own state is touched: a refused Connect leaves the loss it still reports.
+        if (the_link().holder() != nullptr) {
+            throw AlpacaException("Only one iOptron mount per bridge: another iOptron mount is connected");
         }
-        
+
         ALPACA_LOG_INFO("iOptron", "Connection type: " + std::string(info.type == ConnectionType::Serial ? "Serial" : "Network"));
         last_connect_error_.clear();
         connection_type_ = info.type;
@@ -736,6 +748,7 @@ public:
         
         if (success) {
             connected_ = true;
+            the_link().hold(&owner_);
             reply_overdue_ = false;
             link_lost_.store(false);
             std::string conn_type = (info.type == ConnectionType::Serial ? "Serial" : "Network");
@@ -764,7 +777,7 @@ public:
 
     bool link_alive() const noexcept { return !link_lost_.load(); }
 
-    void set_send_fault(std::function<int(const std::string&)> hook) {
+    static void set_send_fault(std::function<int(const std::string&)> hook) {
         std::lock_guard<std::mutex> lock(send_fault_mutex_);
         send_fault_ = std::move(hook);
     }
@@ -795,6 +808,7 @@ public:
         } else {
             disconnect_network();
         }
+        the_link().release(&owner_);
 
         ALPACA_LOG_INFO("iOptron", "Disconnected from mount");
     }
@@ -903,10 +917,14 @@ public:
         // (the reason these are sent blind) costs the whole wait, so a
         // command known never to ack passes a shorter one (pulse_guide(),
         // kPulseGuideAckWait, issue #2421).
-        if (connection_type_ == ConnectionType::Network) {
-            drain_network_stale(static_cast<int>(network_ack_wait.count()));
-        } else {
-            drain_serial_stale(static_cast<int>(serial_ack_wait.count()));
+        try {
+            if (connection_type_ == ConnectionType::Network) {
+                drain_network_stale(static_cast<int>(network_ack_wait.count()));
+            } else {
+                drain_serial_stale(static_cast<int>(serial_ack_wait.count()));
+            }
+        } catch (const AlpacaException& e) {
+            throw util::CommandUnanswered(e);
         }
     }
 
@@ -1064,7 +1082,7 @@ private:
         return util::send_all(socket_fd_, data.c_str(), data.length(), MSG_NOSIGNAL);
     }
 
-    int send_fault_for(const std::string& data) const {
+    static int send_fault_for(const std::string& data) {
         std::function<int(const std::string&)> hook;
         {
             std::lock_guard<std::mutex> lock(send_fault_mutex_);
@@ -1215,6 +1233,7 @@ public:
 
 private:
     mutable std::mutex mutex_;
+    iOptronProtocolWrapper& owner_;
     bool connected_;
     // Set when a reply timed out, cleared by the next send_command(), which drains the late reply first. Under mutex_.
     bool reply_overdue_ = false;
@@ -1224,9 +1243,10 @@ private:
     // getter never waits on the wire.
     mutable std::mutex fault_mutex_;
     std::string fault_;
-    // set_send_fault_for_testing() (#2753); empty in production. Its own leaf mutex, never held across the hook.
-    mutable std::mutex send_fault_mutex_;
-    std::function<int(const std::string&)> send_fault_;
+    // set_send_fault_for_testing() (#2753), for every wrapper; empty in production. Its own leaf mutex, never held
+    // across the hook.
+    static inline std::mutex send_fault_mutex_;
+    static inline std::function<int(const std::string&)> send_fault_;
     ConnectionType connection_type_;
     ConnectionInfo connection_info_;
 
@@ -1235,17 +1255,11 @@ private:
     std::string last_connect_error_;  // operator-facing reason the last connect failed (guarded by mutex_)
 };
 
-// Singleton instance
-iOptronProtocolWrapper& iOptronProtocolWrapper::instance() {
-    static iOptronProtocolWrapper wrapper;
-    return wrapper;
-}
+iOptronProtocolWrapper* iOptronProtocolWrapper::link_holder_for_testing() noexcept { return Impl::the_link().holder(); }
 
 // Public interface implementation
 // Constructor must initialize pimpl_
-iOptronProtocolWrapper::iOptronProtocolWrapper() 
-    : pimpl_(std::make_unique<Impl>()) {
-}
+iOptronProtocolWrapper::iOptronProtocolWrapper() : pimpl_(std::make_unique<Impl>(*this)) {}
 
 iOptronProtocolWrapper::~iOptronProtocolWrapper() = default;
 
@@ -1268,7 +1282,7 @@ bool iOptronProtocolWrapper::link_alive() const noexcept { return pimpl_->link_a
 std::string iOptronProtocolWrapper::link_fault() const { return pimpl_->link_fault(); }
 
 void iOptronProtocolWrapper::set_send_fault_for_testing(std::function<int(const std::string& command)> hook) {
-    pimpl_->set_send_fault(std::move(hook));
+    Impl::set_send_fault(std::move(hook));
 }
 
 void iOptronProtocolWrapper::lose_link(const std::string& reason) { pimpl_->lose_link(reason); }

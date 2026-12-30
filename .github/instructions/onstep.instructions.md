@@ -12,7 +12,7 @@ No vendor SDK — OnStep is open-source LX200-protocol firmware (Arduino Mega/Du
 ESP32, STM32) for DIY/retrofit mounts. The protocol reference is the firmware's own OnStepX
 command reference, kept unmodified in [`AlpacaCore/external/OnStep/`](../../AlpacaCore/external/OnStep/README.md)
 (GPL-3.0, with its license; upstream
-[at the same commit](https://github.com/hjd1964/OnStepX/blob/b5ec2dc828b6ade56fe89fcff54bb650e982815b/docs/reference/commands.md),
+[at the same commit](https://github.com/hjd1964/OnStepX/blob/02f95e39af219e7be252a55e5f136688a1420687/docs/reference/commands.md),
 the one read for the table below), then the firmware source itself
 ([OnStepX](https://github.com/hjd1964/OnStepX), and [OnStep](https://github.com/hjd1964/OnStep)
 `Command.ino` for the older firmware). Check a reply format there before a driver change or a
@@ -44,7 +44,7 @@ also first drops whatever is already buffered, as `tcflush()` does on serial.
 | `:GX93#` / `:GXE4#` | base slew period in us/step / axis 1 steps per degree (park and home bound, #2296; GOTO bound, #3755) | `n.nnn#` / `n#` | `#`-terminated, at connect; a reply that does not parse, or `0`, keeps 20 minutes for a park or home and 120 s for a GOTO |
 | `:MNe#` / `:MNw#` | GOTO the current RA/Dec on the east / west side of the pier (the flip, #2179; OnStepX) | one digit, codes as `:MS#` | bare digit, no `#` (suppressFrame, like `:MS#`); `0` accepted; with the flips off the firmware answers the unknown-command `0`, so only a `CanSetPierSide` mount sends it |
 | `:GRa#` / `:GDe#` | RA / Dec | `HH:MM:SS.SSSS#` / `sDD*MM:SS.SSS#` | `#`-terminated. Not in the reference: aliases of `:GRH#`/`:GDH#` (OnStepX `Mount.command.cpp`, the `'a'`/`'e'` parameter) |
-| `:GA#` / `:GZ#` | altitude / azimuth | `sDD*MM#` or `sDD*MM'SS#` / `DDD*MM#` or `DDD*MM'SS#` | `#`-terminated |
+| `:GA#` / `:GZ#` | altitude / azimuth | `sDD*MM#` or `sDD*MM'SS#` / `DDD*MM#` or `DDD*MM'SS#` | `#`-terminated; OnStepX 10.30h answers `360*00:00` at home, so `get_alt_az()` wraps the azimuth into [0, 360) once and every reader sees 0 |
 | `:Gh#` / `:Go#` | horizon / overhead limit (MoveAxis gate, #1378) | `sDD*#` / `DD*#` | `#`-terminated |
 | `:GS#` | sidereal time | `HH:MM:SS#` | `#`-terminated |
 | `:Gt#` / `:Gg#` | latitude / longitude (west-positive on the wire) | `sDD*MM#` / `sDDD*MM#` | `#`-terminated |
@@ -52,7 +52,7 @@ also first drops whatever is already buffered, as `tcflush()` does on serial.
 | `:GE#` | last command error (after a refused `:hP#`/`:hC#`, #1430, or `:ST`/`:hQ#`/`:hR#`, #1379, or a refused focuser `:F<n>s`/`:F<n>c0`/`:F<n>c1`, #2223) | 2-digit code `#` | `#`-terminated; codes below; read inside the link's sequence lock, right after its command (#2223) |
 | `:SrHH:MM:SS#` / `:SdsDD*MM:SS#` | GOTO target | `0`/`1` | bare digit, `1` accepted |
 | `:StsDD*MM#` / `:SgsDDD*MM#` | site latitude / longitude | `0`/`1` | bare digit |
-| `:SLHH:MM:SS#` / `:SCMM/DD/YY#` / `:SGsHH[:MM]#` | time sync (UTC as local, offset 0) | `0`/`1` | bare digit |
+| `:SGsHH[:MM]#` then `:SLHH:MM:SS#` / `:SCMM/DD/YY#` | time sync (UTC as local, offset 0; `:SG#` first, because OnStepX reads `:SL#`/`:SC#` as local time through the stored zone) | `0`/`1` | bare digit |
 | `:MS#` | GOTO | one digit `0`..`9` | bare digit; `0` accepted, the rest below |
 | `:CM#` | sync | `N/A#`, or `E1#`..`E9#` on failure (the `:MS#` digits) | `#`-terminated; `E<n>` throws with the digit's reason (#1379) |
 | `:Q#` | stop all slews, abort GOTO | none | blind |
@@ -67,7 +67,7 @@ also first drops whatever is already buffered, as `tcflush()` does on serial.
 | `:GT#` | tracking rate in Hz (`60.16427` sidereal, `57.90000` lunar, `60.00000` solar, `60.13600` King), `0` when not tracking (OnStepX, #2214) | `n.nnnnn#` | `#`-terminated; read at connect, by a rate offset write before it judges, and on the slow tick while compensation hides the `:GU#` letter, or while the driver's rate is King and the frame shows no letter, and the mount tracks; matched within 0.01 Hz, else the last rate stays |
 | `:SXTR,n.n#` / `:SXTD,n.n#` | RA / Dec rate offset, arcseconds per sidereal second (`RightAscensionRate` x 15, `DeclinationRate` x 0.9972695663): a client write on OnStepX 10.30d and later only (#3815); on any OnStepX the driver also sends `0.000000` before a `TrackingRate` change while a stored offset is non-zero (#2214, #3614) | `0`/`1` | bare digit; `0` throws with the `:GE#` reason; the firmware clamps silently at +/-1800, so the driver refuses a larger request first |
 | `:GXTR#` / `:GXTD#` | RA / Dec rate offset in arcseconds per sidereal second: the mount's actual offsets, which `RightAscensionRate` and `DeclinationRate` report; read back after a write (OnStepX, #2214) | `n.nnnnnnnn#` | `#`-terminated; needs a decimal point (an unknown command answers `0`), else the previous value stays |
-| `:GX90#` | pulse-guide rate as a multiple of sidereal (`GuideRate`, both firmwares, #2214) | `n.nn#` | `#`-terminated; a positive decimal, else `GuideRate` keeps its informational value |
+| `:GX90#` | pulse-guide rate as a multiple of sidereal (`GuideRate`, both firmwares, #2214) | `n.nn#` | `#`-terminated; a positive decimal, else `GuideRate` is unknown, or keeps the last answer |
 | `:hP#` | park | `0`/`1` | bare digit; then `:GE#` for the reason |
 | `:hC#` | find home | none | blind; then `:GE#` for the reason |
 | `:hR#` | unpark | `0`/`1` | bare digit; `0` throws with the `:GE#` reason, except `11` (not parked), ASCOM's no-op; on OnStepX an unpark the mount took (`1`, or `0` with `:GE#` `00` or `25`) turns tracking on (`Park.cpp` `Park::restore(true)`), so `Tracking` reads true at once |
@@ -96,7 +96,7 @@ also first drops whatever is already buffered, as `tcflush()` does on serial.
 `:MS#` refusal digits (OnStepX `Goto.command.cpp`, OnStep `Command.ino`; the same digits follow
 `E` in a `:CM#` failure): `1` below the horizon limit, `2` above the overhead limit, `3` controller
 in standby, `4` parked or parking (OnStepX leaves the park running), `5` GOTO in progress (OnStepX
-also stops the running GOTO), `6` outside limits, `7` hardware fault, `8` already in motion, `9`
+also stops the running GOTO), `6` outside limits (OnStepX answers it for any `Limits::isGotoError()`, `Goto.cpp:448`, `Limits.cpp:273`: an open limit switch, an NV or init error, no date/time; with `:GU#` general error 3 showing, the GOTO refusal names the switch, "outside the limits (:GU# general error 3, at a limit switch)", `send_goto_locked()`), `7` hardware fault, `8` already in motion, `9`
 unspecified.
 
 `:GE#` codes the driver acts on (the full list is in the command reference): `00` none and `25`
@@ -156,7 +156,8 @@ standalone `OnStepProtocolWrapper` and calls `connect()`/`disconnect()` on it, a
   thread: one exchange answered at once, so a refusal throws from `Move` itself, and the motion is followed by the
   poll (whose slot is the `AsyncOperation`); IsMoving is written through: true unless the target is the position of a
   poll that no `Move` or `Halt` has followed. After one, the position is out of date and `Move` reads moving until
-  the next poll (#3922, also the rotator). `Halt` sends `:F<n>Q#` and writes
+  the next poll (#3922). When neither the goto nor its `:GE#` has a usable answer (none, another text, or one
+  too long to read), `Move` throws `DriverException` and reads moving until the next poll; a `0` is a refusal, also when its `:GE#` is lost. The rotator does the same. `Halt` sends `:F<n>Q#` and writes
   not-moving through; it is not refused for a fault. `TempCompAvailable` needs a temperature at connect as well as
   a `:F<n>c#` answer: OnStepX turns a compensation request into off while the sensor reads NAN
   (`Focuser.cpp` `setTcfEnable()`, af1d26bf), so a probe-less focuser would accept `TempComp=true` and read false.
@@ -194,7 +195,8 @@ poll and loss rules, `onstep_rotator_driver.cpp`), and is OnStepX only. Commands
 - **`Reverse`** is the driver's own: IRotatorV4 says `CanReverse` "must always return True" and `Reverse` must be
   implemented, and OnStepX has no reverse for a goto (`:rR#` reverses only the derotator). While it is set the driver
   mirrors the firmware angle (`MechanicalPosition` is the negated angle wrapped into 0-360) and each move's target, so
-  `Position` still equals `MechanicalPosition` without a Sync. It changes nothing on the wire and lasts for the driver
+  `Position` still equals `MechanicalPosition` without a Sync
+  ([ascom-contract](ascom-contract.instructions.md#rotator-reverse-and-mechanicalposition-all-rotator-drivers)). It changes nothing on the wire and lasts for the driver
   object (a reconnect keeps it, a service restart or a device edit clears it). The issue asked for `CanReverse` false;
   the interface does not allow it.
 - **`Sync`** reads `:rG#` live, sets the offset (Position - MechanicalPosition) and saves it through
@@ -379,7 +381,18 @@ command channel. Nothing scans the network; the host is typed in.
   and when the mount takes a park or home), `I` or `h` (`refuse_pulse_during_slew_locked()`; it reads the frame, not
   `:GU#`, so a pulse costs no extra exchange, and a handset GOTO, park or home refuses it too, once the poll sees
   it), or the driver's own slew, Park or FindHome claim (below). A pulse on the axis a non-zero `MoveAxis` drives is
-  refused the same way and the jog runs on (#2503, the #2467 rule); the other axis is accepted.
+  refused the same way and the jog runs on (#2503, the #2467 rule); the other axis is accepted. With Tracking off a
+  pulse is refused too (#3909): `PulseGateChecks` reads the served frame, and refuses nothing while the frame or the
+  driver shows a motion or a tracking restore is owed. One refusal comes first, before that test: on OnStepX, while a
+  frame shows general error 3 (a limit switch open), `PulseGateChecks::check_tracking()` throws InvalidOperation
+  "PulseGuide is not allowed while a limit switch is open (:GU# general error 3)", whatever Tracking reads or a
+  motion owes (a pulse moves nothing then). It reads the served frame (no I/O, decision 0016), so a frame up to one
+  poll period old can still refuse one pulse just after the switch closes (decision 0010 rule 6: a stale frame is
+  served as it is). The reason: OnStepX `Axis::poll()` sets the base rate of an axis that senses its switch, and is
+  not on an auto-slew, to 0 (`Axis.cpp` ~659-661), so the pulse moves nothing. That is per axis: with the default
+  single `LIMIT_SENSE_PIN` both axes sense it, but a custom pinmap with separate RA and Dec limit pins could let a
+  pulse on the other axis move, and the driver refuses it anyway (`:GU#` does not say which axis). OnStep 4.x
+  latches its codes until `:Te#`, so nothing is refused there.
 - **Motion claims: `util::MotionOwner` (#2522).** `motion_owner_` decides who owns the axes, under `mutex_`; the
   hand-rolled `park_home_claim_` and `supersede_park_or_home_locked()` are gone. A GOTO (the coordinate and Alt/Az
   slews, the flip), a `Park` and a `FindHome` claim both axes (`claim_motion_locked()`), a non-zero `MoveAxis` and a
@@ -389,7 +402,7 @@ command channel. Nothing scans the network; the host is typed in.
   GOTO, park and home, so no driver body ends one: the slew, Park or FindHome claim (`slew_claim_`) is held from the
   command until the first status after the mount took it that shows the motion ended, read as the #2296 watch reads
   it (a GOTO with no GOTO; a park with no GOTO and no `I`; a home with no GOTO, no `h` and no `g`, so an OnStep 4.x
-  switch home, which shows only `g`, holds it), or until an `AbortSlew` whose stops went out, a disconnect or a
+  switch home, which shows only `g`, holds it; a pulse guide, `g` with `G`, is no home and holds nothing), or until an `AbortSlew` whose stops went out, a disconnect or a
   relink. A command the mount never took (refused, a no-op, given up before it was sent) gives its claim up at once.
   The pulse claim checks the jog first (#3305) and then the slew, Park or FindHome claim (#2504).
   `JogStart` confirms the move after the rate goes out. A failed stop leaves the jog recorded until a stop goes
@@ -449,7 +462,8 @@ command channel. Nothing scans the network; the host is typed in.
   dispatch as the coordinate slews (`dispatch_goto_locked()`: re-checks, arms the slew hold, raises the digit as
   the `:MS#` refusals do, and writes `Slewing` through). It sends no `:Sr`/`:Sd`/`:MS#`, leaves
   `TargetRightAscension`/`TargetDeclination` alone, does not touch the preferred-side setting, and writes nothing
-  to the mount's non-volatile memory. The call returns once the GOTO is accepted. Notes: with the meridian-flip
+  to the mount's non-volatile memory. The call returns once the GOTO is accepted. The end of the flip starts
+  `SlewSettleTime` (`send_goto_locked()` sets `goto_running_` for each GOTO the mount takes, #4018). Notes: with the meridian-flip
   pause-at-home setting the flip waits at home for the user; the GOTO is refused by the mount's own limits like any
   other (`:MS#` reply 6). Fork, alt-az and alt-alt mounts (`K`, `A`, `L`) and OnStep 4.x keep `CanSetPierSide` false.
 - **`:GU#` status-character table**, confirmed against real hardware traces (`nNpHrsEo180` etc.
@@ -589,19 +603,18 @@ command channel. Nothing scans the network; the host is typed in.
   time at matching instants): longitude=0 gave a near-exact match; the correct (site) longitude
   with the ASCOM sign gave a large, systematic LST error; negating it gave an exact match to the
   second. `format_longitude()` negates on write, `get_site_info()` negates on read.
-- **Local time is sent as UTC directly, with offset=0.0**: `:SL#`/`:SC#`/`:SG#` accept a "local
-  time + UTC offset" pair, but combining a nonzero offset with local time produced a further,
-  not-cleanly-explained ~85-minute LST error on real hardware (not a clean multiple of the
-  offset). Fixed pragmatically — an established pattern for LX200-family mounts — by always
-  computing UTC via `gmtime_r()` and sending it as "local" time with `offset_hours=0.0`,
-  sidestepping the firmware's own timezone/DST handling entirely. Verified via hardware:
-  offset=0 + longitude=0 gave a GMST match within 6 seconds.
+- **Local time is sent as UTC directly, with offset=0.0**: `:SG#`/`:SL#`/`:SC#` accept a "local
+  time + UTC offset" pair, but the driver computes UTC via `gmtime_r()` and sends it as "local" time with
+  `offset_hours=0.0`: simple, and it skips the firmware's own timezone/DST handling. An early hardware run
+  saw a ~85-minute LST error with a non-zero offset; it was not reproduced on OnStepX 10.30h (a DIY
+  controller, 2026-12-28) or on 10.23a (an HM-17, 2026-12-29), offset +05 in both write orders, once #4082
+  made `:SG#` go first. Verified via hardware: offset=0 + longitude=0 gave a GMST match within 6 seconds.
 - **`:SG#` (UTC offset) parser is strict integer-hour ± optional fixed minutes**: accepts
   `sHH#` or `sHH:MM#` with `MM` restricted to `{00,30,45}` (`atoi2()`-based parser) — a decimal
   form like `"+01.0"` is rejected outright. `set_time()` builds whole-hour + nearest-of-{00,30,45}
   minutes rather than a naive `%+05.1f` format.
 - **Bare-ack, no-`#`-terminator quirk on "set" commands**: `:Sr#`/`:Sd#`/`:MS#`/`:St#`/`:Sg#`/
-  `:SL#`/`:SC#`/`:SG#` all reply with a bare `"0"`/`"1"` digit and **no trailing `#`** (firmware's
+  `:SG#`/`:SL#`/`:SC#` all reply with a bare `"0"`/`"1"` digit and **no trailing `#`** (firmware's
   `supress_frame=true`/`boolReply=false`), unlike the vast majority of LX200 commands. Every one
   of these call sites must use `send_command(cmd, /*require_hash_terminator=*/false,
   kSetAckTimeoutMs)` — using `require_hash_terminator=true` here (the initial, wrong
@@ -646,7 +659,7 @@ command channel. Nothing scans the network; the host is typed in.
   2.5 degrees at 0.25 deg/s in #1241; it moves from the home position too, HM-17 2026-10-19), so the reconnect after a recorded loss sends AbortSlew's stops (`:Q#`, `:Qn/s/e/w#`) before
   anything else, whatever the outage length (#2406, #2396 AB-9; the #521 window,
   `util::kRelinkMotionPreserveWindow`, no longer keeps motion alive here); a connect with no
-  recorded loss stops nothing (#521). A park still running is left to finish (#1289 item 5): the reconnect reads `:GU#` first and sends no stops while it shows `I` (parking), since `:Q#` would abort the park and leave the mount unparked where it stopped (OnStepX `Park::requestAborted()`); a status it cannot read stops anyway, after waiting out that read's reply timeout. Those stops get AbortSlew's stop check (`relink_stop_check_`, #3348); meanwhile Slewing also reads true for a guide move (`g`), the MoveAxis the lost link left running. A park, or a GOTO or home, the driver started that the reconnect leaves running (a park, or a link with no recorded loss) stays watched (#2296, the stop bullet).
+  recorded loss and no stop left unverified (`relink_stop_`) stops nothing (#521). A park still running is left to finish (#1289 item 5): the reconnect reads `:GU#` first and sends no stops while it shows `I` (parking), since `:Q#` would abort the park and leave the mount unparked where it stopped (OnStepX `Park::requestAborted()`); a status it cannot read stops anyway, after waiting out that read's reply timeout. Those stops get AbortSlew's stop check (`relink_stop_check_`, #3348); meanwhile Slewing also reads true for a guide move (`g`), the MoveAxis the lost link left running. A park, or a GOTO or home, the driver started that the reconnect leaves running (a park, or a link with no recorded loss) stays watched (#2296, the stop bullet).
   They leave tracking as it was: `:Q#` stops a GOTO through `goTo.abort()` and the guide stop and
   never calls `mount.tracking(false)` (HM-17 2026-10-24: `:GU#` `pEW160` before, `NpEW160` after a
   `:Q#` sent mid-GOTO), so nothing has to restore tracking after them.
@@ -667,14 +680,16 @@ command channel. Nothing scans the network; the host is typed in.
   the frame is still served, the third latches a fault (ERROR): the
   getters throw `DriverException` "OnStep mount communications compromised" while `Connected` stays
   true and `get_link_fault()` reads "Mount not answering (...)". The poll keeps asking every second,
-  and one good tick clears the fault (INFO). A failed `:GA#`/`:GZ#` read on a slow tick is logged and
-  keeps the last Alt/Az; it does not count. Altitude and Azimuth can therefore be older than
+  and one good tick clears the fault (INFO). A failed `:GA#`/`:GZ#` read on a slow tick or the motion-end tick
+  is logged and keeps the last Alt/Az; it does not count. After a motion, a failed read is retried on the next
+  tick when a control path ended the motion; when the poll saw the end, the mid-motion Alt/Az stays until the
+  next slow tick. Altitude and Azimuth can therefore be older than
   `DeviceState`'s `TimeStamp` when `:GA#`/`:GZ#` reads fail while `:GU#` and RA/Dec answer, because they keep
   their last values. The reads that answer from the driver's own state,
   `SiteLatitude`, `SiteLongitude`, `UTCDate`, `SiderealTime`, `DestinationSideOfPier`, `GuideRate` (the mount's `:GX90#` value),
   `TargetRightAscension`/`TargetDeclination` (#2075),
   `DoesRefraction`, `IsPulseGuiding`, `Slewing` (also while a `Park` or `FindHome` is pending or within
-  the slew grace) and the rate getters (`DeclinationRate`, `RightAscensionRate`, `TrackingRate`, which
+  the slew grace, and while `:GU#` shows `h`) and the rate getters (`DeclinationRate`, `RightAscensionRate`, `TrackingRate`, which
   answer from the driver's rate state, below), throw the fault too (decision 0009 rule 1, as in
   Sky-Watcher, open-astro#882). The client's own values answer: `SlewSettleTime`, `SiteElevation` (the device config) and the `Can*` constants. A getter asks the mount nothing while faulted, so a faulted
   `DeviceState` costs no reply timeout (the 2 s back-off of #1626 is gone with the getter reads). Writes
@@ -705,7 +720,18 @@ command channel. Nothing scans the network; the host is typed in.
   `start_slew_locked()`. OnStepX turns tracking on only for the first GOTO after a boot or a
   home reset (`firstGoto`, `Goto.cpp`; the `isHome()` line there is in `requestSync`, not in a GOTO; an HM-17 run on
   2026-10-18 read `Tracking` true after a GOTO), otherwise it leaves tracking as it was, so the
-  refusal is the interface contract. A slew that started untracked and ended tracked (that first GOTO) gets
+  refusal is the interface contract. On OnStepX, while a frame shows general error 3 the refusal names the cause:
+  "<member> requires Tracking to be true (:GU# general error 3, at a limit switch)" (`tracking_required_text_locked()`,
+  the slew and the flip). That only names an open switch beside a refusal Tracking already caused: OnStepX turns
+  tracking off for a switch only through `Limits::stopAxis1(GA_FORWARD)` or, on a non-equatorial mount, either axis
+  (`Limits.cpp` ~325-338), and with the default shared min/max pin and `LIMIT_SENSE_STRICT OFF`
+  (`Config.defaults.h:794`) only on the edge, so `Tracking=true` is not refused for a switch (the driver cannot read the
+  firmware's config). With a limit switch open, `Tracking=true` is accepted and reads true while the axis that senses the switch does
+  not move (`Axis.cpp:661`, same line in 10.30h: `baseFreq = 0.0F` for a sensed shared min/max switch, a motion
+  error or a motor fault); it tracks again once the switch closes. That is the firmware's own flag, not something the driver refuses,
+  by design (#4112). The text reads the served frame (no I/O, decision 0016), so a frame up to one poll period old can
+  still name a switch just after it closes (decision 0010 rule 6: a stale frame is served as it is). OnStep 4.x
+  is unchanged. A slew that started untracked and ended tracked (that first GOTO) gets
   `:ST0#` from the driver, once, so the mount does not track away from the Alt/Az it was sent to; a stop code or a
   far miss does not cancel it. The `:ST0#` covers any GOTO sent untracked that ends tracked, since
   `dispatch_goto_locked()` owes it: the `SideOfPier` flip and OnStep 4.x included. Tracking turned on from a hand
@@ -714,7 +740,7 @@ command channel. Nothing scans the network; the host is typed in.
   from the Alt/Az (a DIY OnStepX controller, 2026-12-18, 52 s slew). After a `:ST0#` the mount took, an Alt/Az slew
   therefore gets ONE correcting GOTO (`send_alt_az_correction_locked()`, from `finish_slew_tracking_locked()`, so on the
   poll tick and in the synchronous wait alike): a fresh `:GA#`/`:GZ#` read (not the polled frame, which can be a poll
-  old at the end of a GOTO); a landing within `kAltAzCorrectionSkipArcsec` (60 arcsec) on both axes, the azimuth on the sky (times cos of the requested altitude), is left alone (DEBUG
+  old at the end of a GOTO) in the synchronous wait; on the poll tick the Alt/Az the end tick's own frame read right after its `:GU#` (`altaz_read_now`, `sample_locked()`: the tick that first shows a motion ended reads them), with no second read, and a fresh read only when that frame's read failed; a landing within `kAltAzCorrectionSkipArcsec` (60 arcsec) on both axes, the azimuth on the sky (times cos of the requested altitude), is left alone (DEBUG
   log); a failed read (link up) sends the correction without that check (WARN log); otherwise the request is converted again at the current time and sent as a GOTO that keeps the slew's claim, with
   the hold window, the GOTO bound and the landing check started again (judged in hour angle, tracking being off). The
   request (`alt_az_correction_`) is kept by `SlewToAltAz(Async)` only, and a new slew or sync, AbortSlew, a `Tracking`
@@ -722,7 +748,7 @@ command channel. Nothing scans the network; the host is typed in.
   clear it; a second Alt/Az slew (no `firstGoto`) ends untracked, owes no `:ST0#` and gets no correction. The tick's
   frame carries the correction itself (Slewing, tracking off), not a write-through, which the publish would drop
   (decision 0010). A refused `:ST0#` sends none; a correction the mount refuses (the `:MS#` digit) or fails other than by a lost
-  link (an `:MS#` with no reply gets `:Q#`) is kept in `bound_error_` ("Alt/Az GOTO correction refused: ..." for a digit,
+  link (an `:MS#` with no reply gets `:Q#`; a timeout is not a refusal) is kept in `bound_error_` ("Alt/Az GOTO correction refused: ..." for a digit,
   "... failed: ..." for the rest; "...; the mount is N arcsec from the requested Alt/Az"), so Slewing, and the synchronous call, raise it; a lost link is rethrown and the `:MS#` not sent again.
   A `:ST0#` the mount refuses, or a
   tracking stop or restore (#1230) that fails, is not retried: `keep_tracking_failure_locked()` keeps it in
@@ -774,6 +800,20 @@ command channel. Nothing scans the network; the host is typed in.
   `note_status_read_locked()`), so `Slewing` never reads an end before it is judged. From the firmware sources (OnStepX
   `83857454`, OnStep 4.x `3b73bffcfb` and the `release-4.24` tip), not seen on a rig. Tests: the `OnStep limit stop -`,
   `OnStep park watch -` and `OnStep home watch -` cases.
+  - **A switch home the mount did not finish on OnStepX before 10.30f** (released 10.30e and earlier; 10.27m): `:Q#`
+    ends the search and `Home::guideDone()` calls `reset()`, and a limit switch stop ends the same way, so the axes are
+    re-zeroed at home where they stopped and `:GU#` shows `H` (`Mount::isHome()` is position only, Status.command.cpp
+    :48). Upstream 76a6e0a8 (first released in 10.30f) drops the coordinate trust at the start of the search and shows
+    `H` only with it. The driver sets `home_position_untrusted_` (version rule `home_rezeroed_on_stop_version()`; an
+    OnStepX version that does not parse counts as before) when `AbortSlew` stops a switch home (whether its `:Q#` went out or failed, and whatever a later stop did: a failed write may still have reached the mount, so distrust is the safe side; a watched home that
+    showed the search, or an `h` frame with no GOTO on a mount that homes on switches) or `note_motion_end_locked()`
+    fails a switch home on code 3 or code 1 (a motor fault). While set, `AtHome` reads false and `FindHome` does not return early on `H` (it still
+    does on `h`), so it sends `:hC#` again. A watched home seen running that then completes clears it, and a disconnect
+    or reconnect forgets it. Not covered: OnStepX 10.30f and later, OnStep 4.x, tangent-arm and sector-gear mounts, and
+    an abort from a hand controller the driver did not see (AtHome reads the `H`). Two cases err on the safe side: an
+    AbortSlew in a watched home's move to the sense offset sets the flag too, though 10.30e has already set the axes
+    there (`guideDone(true)` resets before that move), and a home a hand controller completes does not clear it; either
+    way AtHome reads false at home until a FindHome completes.
   - **A slew** ends with no GOTO. With no stop code it landed, as before. With one, where the mount is decides, the
     same way on both firmwares, since the code alone is not evidence: OnStepX writes the limits as they stand, so a
     GOTO that lands close to a limit (a target may lie right at it: `Limits::validateTarget()` refuses only one beyond)
@@ -822,20 +862,36 @@ command channel. Nothing scans the network; the host is typed in.
   - **A home** ends with no GOTO, no `h` and no `g`. At home (`H`) succeeded. A home that ran as a GOTO (no switches:
     OnStepX `Home::request()` sets `HS_HOMING` and starts the GOTO before `:hC#` returns; OnStep 4.x `goHome()`) and
     ends elsewhere fails: "FindHome failed: the mount ended the home without reaching home", as does one whose end
-    frame carries a stop code before any status showed it running. A home with switches (`h` or `g` with no GOTO) is
-    not judged from such a frame: after the switches OnStepX moves on to the sense offset (up to
-    180 degrees, `Home.command.cpp` `:hC1`/`:hC2`) as an axis move with nothing in `:GU#` (`Home.cpp` `guideDone()`),
-    and OnStep 4.x is idle between its fast and slow search (`Home.ino` `FH_IDLE`). Neither is a home not yet seen
-    running. Those are left to the bound. A switch home that fails is not always seen. An OnStepX search that a
+    frame carries a stop code before any status showed it running. A home with switches (`h` or `g` with no GOTO; on 4.x not a pulse guide, `g` with `G`) is
+    not judged from an end frame with no limit code: after the switches OnStepX moves on to the sense offset (up to
+    180 degrees, `Home.command.cpp` `:hC1`/`:hC2`) as an axis move. Before upstream 76a6e0a8 (first released in 10.30f) that move shows nothing in `:GU#`
+    (10.30e `Home.cpp` `guideDone()` sets `HS_NONE` first), so `Slewing` reads false for it. From that commit
+    it keeps `HS_HOMING`, so `h` shows until `H` (DIY OnStepX 10.30h, 0.2 s polling: no gap). OnStep 4.x has no `h` in `:GU#` (`Command.ino` ~721): its switch home shows `g`. A switch home's end with no limit code, and a home not yet seen
+    running, are left to the bound. On 4.x `Slewing` is true while a frame shows `g` (no GOTO) and the watched
+    FindHome is this driver's own, not for the whole watch (`checkHome()` in `Home.ino` starts the slow pass in the call that sees the fast pass
+    stopped and sets `atHome` in the call that sees the slow pass stop, so on ESP32 no frame falls between the passes or before `H`; on AVR, Teensy and STM32 the timer interrupt can open a
+    sub-millisecond window between those steps, where `Slewing` can read false for one frame); a frame
+    with no `g` and no `H` reads false, and a bare `g` with no such home, or a pulse guide (`g` plus `G`), is a guide move, not a slew (`get_slewing_locked()`). A 4.x Home watch can outlive a home that ended without `H` (left to the bound), and in that window a hand-controller guide (`g` without `G`) reads Slewing true, since the status cannot tell it from the home. On OnStepX (not 4.x) a watched switch home whose end frame shows a limit
+    switch (general error 3) or a motor fault (1: `Limits::errorCode()` ranks it above 3, it is the live `Mount::motorFault()`,
+    and `Home::guideDone()` fails the home on it) fails at once ("FindHome failed: the mount ended the home without reaching home (:GU# general error
+    N, ...)"): OnStepX writes the limit codes as they stand (`Limits.cpp` `poll()`), so the code is a limit holding
+    now. One whose end frame shows `H` with general error 3 or 1 standing fails too, with "the mount ended the home on a
+    limit stop". Any other code is left as before (`H` is home, no `H` waits for the bound): OnStepX suspends its software limits
+    only while a home guides (`Limits.cpp`), so a horizon, overhead or meridian code can stand at a good home.
+    OnStep 4.x latches its codes (a code says nothing about this home), so it and any failure with no
+    limit code wait for the bound. A switch home that fails is not always seen. An OnStepX search that a
     handset or ST4 stop ends, or that reaches its 600 s `GUIDE_HOME_TIME_LIMIT`, re-zeroes the axes at the home position
-    where they stopped (`Home.cpp` `guideDone(false)` calls `reset()`). `H` is a match of the axis coordinates with home
-    (`Mount.h` `isHome()`), so the end frame shows `H` and the driver reports the home reached. OnStepX keeps the
-    failure (`home.failed`) out of `:GU#` and every `:GX` reply. A mount with absolute encoders, or one whose reset the
+    where they stopped (`Home.cpp` `guideDone(false)` calls `reset()`), but only before upstream 76a6e0a8 (first
+    released in 10.30f), which `home_rezeroed_on_stop_version()` encodes: from it on the axes stay where they stopped.
+    `H` is a match of the axis coordinates with home
+    (`Mount.h` `isHome()`), so the end frame shows `H` and, with no limit code, the driver reports the home reached.
+    OnStepX keeps the failure (`home.failed`) out of `:GU#` and every `:GX` reply. A mount with absolute encoders, or one whose reset the
     sync threshold refuses, shows no `H`, so the bound fails it. OnStep 4.x latches error `3` on a timed-out search and
     does not set `atHome` (`Home.ino` `checkHome()`), so the bound fails it. On a mount built with a tangent arm or a
-    sector gear (`:GXEF#`/`:GXEG#` answer `1`), FindHome centres that axis and neither firmware then reports `H`
-    (OnStep 4.x `MoveTo.ino` sets `atHome` only without a tangent arm; OnStepX `Home::request()` moves the axis with no
-    home state). So that home is not watched: `AtHome` stays false and no failure is kept. The flags are read at connect, so FindHome sends no bare-digit read of its own; it reads them again only when the connect left them unknown.
+    sector gear (`:GXEF#`/`:GXEG#` answer `1`), FindHome centres that axis and neither firmware promises `H`
+    (OnStep 4.x `MoveTo.ino` sets `atHome` only without a tangent arm; OnStepX 10.30h shows `h` with no GOTO while it
+    centres, `Home.cpp` `request()` sets `HS_HOMING` and `poll()` waits for the move "without a goto state", and shows
+    `H` afterwards only if `isHome()` holds, which the move to the index position does not guarantee). So that home is not watched: `AtHome` stays false and no failure is kept. The flags are read at connect, so FindHome sends no bare-digit read of its own; it reads them again only when the connect left them unknown.
   - **The bound**: a park or home not ended within its bound after the command fails ("the mount did not finish the
     park within N minutes"), checked on every status read and by the getters, on the task clock (decision 0005). The
     bound is 2160 s divided by the base slew rate in deg/s (`:GX93#` us/step and `:GXE4#` steps per degree, read at
@@ -854,7 +910,7 @@ command channel. Nothing scans the network; the host is typed in.
     check, as any lost seed read does. The park and home bound runs on from the command: the outage is part
     of the park's time. No baseline code is kept: the end position decides a slew, so a 4.x code that changed or was
     cleared during the outage changes nothing.
-- **Motion fails closed: bounds and checked stops** (#2406, under the "motion fails closed" rule that #2395 and #2396 set for every telescope driver). A Disconnect stops a running MoveAxis with `:Qe#`/`:Qw#` or `:Qn#`/`:Qs#` before it lets go of the link (`stop_jogs_before_close_locked()`, #3904); a stop that failed, or went to a mount whose poll was failing, is recorded as a link loss stamp (`carried_lost_at_`), so the next Connect sends the relink stops. A GOTO the mount still shows its bound after its `:MS#` is stopped with AbortSlew's stops. The bound (#3755) is `kGotoTravelSeconds` (1080 s, half the park and home travel: one move of about 180 degrees per axis instead of two) divided by the base slew rate read at connect (`:GX93#`, `:GXE4#`, `seed_motion_bounds_locked()`), never under `kGotoBoundFloor` (120 s, which a mount whose rate does not read keeps) or over `kGotoBoundCap` (20 minutes, the park and home floor); each `:MS#` takes the session's bound (`goto_bound_taken_`), and the failure text names it: the status poll checks it each tick for an async slew (`check_motion_bounds_locked()`), and the synchronous slew's wait (whose bound runs from the start of the wait, a few exchanges after the `:MS#`, and restarts with each GOTO the call sends: it follows `goto_deadline_`, so an Alt/Az correction has its own), which used to throw with no stop, sends them before it throws. If the AbortSlew check then fails too, its text is appended to the bound's. A `:MS#` with no digit before its reply timeout is followed by `:Q#`, since the mount may have started it. A GOTO's bound is kept after a frame shows it ended, since the mount may start the GOTO only after that frame: a GOTO the mount shows at the deadline is stopped, and a frame with no GOTO at the deadline ends the bound; the next motion command or a connect ends it too, and a MoveAxis started during it keeps it. A poll tick whose `:GU#` fails still stops, once its deadline passes, a GOTO whose landing has not been judged, one no frame has seen run included (`check_goto_bound_unread_locked()`), so the bound does not depend on the poll succeeding. The first frame with no GOTO after a `:GU#` showed the GOTO running (the poll's, or the one the synchronous slew publishes when its wait ends) judges the landing (`judge_landing_locked()`); a frame from before the mount started the GOTO holds the position before the slew, so a GOTO never seen running is not judged and is left to the bound: a GOTO that ended more than `util::kLandingFarMissArcsec` (600 arcsec) from its target on either axis (`util::axis_miss_arcsec`) is stopped with AbortSlew's stops and stored, and the synchronous slew throws it. A GOTO sent with tracking off (an Alt/Az slew) whose end frame still shows no tracking held its target's hour angle, not its RA, so its target RA is first advanced by the sidereal time from the `:MS#` to the frame's sample (#3756); the #2296 watch judges a stop code's landing the same way. A tracked GOTO, and one whose end frame shows tracking, are judged against the RA: OnStepX turns tracking on for the first GOTO after a boot or a home reset (`Goto.cpp`, `firstGoto`), which a DIY OnStepX controller showed; the driver then stops that tracking with `:ST0#` (`finish_slew_tracking_locked()`). A client's `Tracking` write that changes the tracking during a GOTO leaves its landing unjudged for a far miss (`set_tracking()` drops the target); a write that changes nothing keeps the check, since the GOTO still holds what it held. The GOTO bound still runs, and no `:ST0#` follows either write, because the client owns the state. One frame is taken as still, without `util::LandingGate`'s pair of reads, which a rig has not checked yet. A sync after the first one since the Connect may move the pointing by `util::kMaxSyncOffsetDegrees` (5 degrees, on the sky) at most from the position the frame holds, else InvalidValue and no `:CM#` (`util::check_sync_bound`); the first sync of each session is exempt, since an OnStep mount has no reference at power-up and that sync sets it (the #2406 Decisions (2026-11-24); the handset mounts bound every sync). A `MoveAxis` runs at most `move_axis_time_limit()` (#2642: config key `moveAxisTimeLimitSeconds`, 5 to 300 s, default `util::kMaxMoveAxisDuration`, 60 s), from a cap slot of its own per axis (`util::MoveAxisCap`, `move_axis_cap_`, #2651, #3304), not the re-send body: each non-zero MoveAxis arms a `util::HoldWindow` and starts a body that waits on the task clock, then runs `util::run_motion_deadline()`: the axis's stops as `MoveAxis(axis, 0)` sends them (`stop_axis_locked()`, which drops that axis's re-send first), verified on that axis alone (`:GU#` reads as stopped while the other axis jogs; the position is the axis's own coordinate, azimuth and altitude on an alt-az mount, with the other field pinned) and sent up to 3 times in all. The cap therefore still fires on firmware without `g`, whose re-send body ends at once (#1461), after a lapsed move and once the re-send ended. A renewal, `MoveAxis(axis, 0)`, AbortSlew and every motion command that clears the manual motion cancel the body, which checks its stop reason under the driver's locks before it sends (decision 0006 rule 6), and a disconnect joins it. Two MoveAxis calls on one axis start their bodies after the locks are released, in either order: the module's start holds the axis's start lock and starts nothing for a ticket a newer move, a stop, AbortSlew or a disconnect has retired, so an older call never replaces the newer move's cap with its own earlier deadline. A start the slot refuses stops the axis (`stop_refused_cap()`, nothing when a newer command owns it) and MoveAxis throws "MoveAxis on axis N: the cap could not start (...)". Seams: `OnStepTelescopeSeams::move_axis_cap_spawn`, `OnStepTelescopeSeams::move_axis_send`, `OnStepTelescopeSeams::move_axis_cap_before_start`. After AbortSlew, and after the stops a GOTO bound or a far miss sends, a stop check on its own slot (`abort_verify_`, #2698) runs the shared `util::run_verified_stop()`: the stop is verified when `:GU#` shows no GOTO, home search or guide move (a pulse guide is not motion) and two position reads `util::kStillSampleSpacing` (500 ms) apart agree within `util::kStillToleranceArcsec`; a round of `util::kStopVerifyBudget` / `util::kStopResendRounds` (1 s) that ends unverified sends AbortSlew's stops again, 3 stops in all, and one that never verifies appends `util::kStopNotVerifiedText` to the stored failure. A failed read is not "stopped". The stop notes its request under the lock and the check starts once the locks are released (AbortSlew, the poll tick, and the synchronous slews, whose wait can send the GOTO-bound stop); the next motion command cancels it, and a disconnect joins it after the status poll. Each of these failures is `bound_error_` (the MoveAxis cap is logged at INFO, since a client causes it, decision 0007 rule 9; a stop that failed at WARN), which Slewing raises as DriverException (and the synchronous wait throws) until the next motion command (slew, MoveAxis, AbortSlew, Park, FindHome) or a connect. `SiteLatitude`, `SiteLongitude` and `UTCDate` writes are refused with InvalidOperation while a motion of this driver runs: a GOTO until a frame shows it landed, a MoveAxis, or a Park or FindHome being started (`refuse_while_moving_locked()`, driver state only, so a `:GU#` it cannot parse refuses nothing and a hand-controller motion is not seen); a pulse guide does not count. `MoveAxis(axis, 0)` sends `:Qe#`/`:Qw#` or `:Qn#`/`:Qs#` before reporting InvalidWhileParked when the latest status is parked (#2078, #2435). An unread status never holds up a stop. A non-zero rate on a parked mount is refused before any motion command. The about 3 s AbortSlew check is fake-only so far: a high slew rate's braking may need more, which the #2406 hardware test plan checks. The fixed 120 s GOTO bound failed a meridian flip on a DIY OnStepX controller at a 1.5 deg/s base (#3755), hence the scaled bound. The MoveAxis cap and the sync bound are per-device settings (#2642, replacing the #2406 Decisions (2026-11-24) constants): `moveAxisTimeLimitSeconds` (5 to 300 s, default 60) and `maxSyncOffsetDegrees` (1 to 30 degrees, default 5). Tests: the `[goto-safety]` cases in `test_onstep_telescope.cpp` and `test_onstep_telescope_goto_safety.cpp`.
+- **Motion fails closed: bounds and checked stops** (#2406, under the "motion fails closed" rule that #2395 and #2396 set for every telescope driver). A Disconnect stops a running MoveAxis with `:Qe#`/`:Qw#` or `:Qn#`/`:Qs#` before it lets go of the link (`stop_jogs_before_close_locked()`, #3904); a stop that failed, or went to a mount whose poll was failing, is recorded in `relink_stop_`, so the next Connect sends the relink stops. Every `:Q#` sets `relink_stop_` too, sent or not, but not the AbortSlew of a mount at rest; a verified check, status polls that show the mount at rest after a `:Q#` that went out, or a GOTO, Park or FindHome that the mount took, may have taken (no answer came) or already does clears it, and it outlives a Disconnect (#4029). The reconnect stops a mount that reads as parking only when the owed stop is the AbortSlew of a Park (`owed_stop_is_for_park_`): the park can be the client's own or another client's, and is otherwise left to finish (#1289). A GOTO the mount still shows its bound after its `:MS#` is stopped with AbortSlew's stops. A frame with `h` (`shows_other_home_locked()`: `h` means a home is running, and the guard on `park_home_request_` covers only a home this driver is still starting; a home this driver took directly with `:hC#` sets no request, so the predicate reads true then too, which is safe because `begin_motion_command_locked()` and `finish_park_or_home_locked()` already dropped the GOTO state that `end_goto_for_other_home_locked()` clears) is read as a home someone else started after this GOTO: OnStepX refuses a home while a GOTO runs (`Home.cpp` `request()`) and a GOTO during a home (`Goto.cpp` `request()`), and this driver's own GOTO never shows `h` (only `Home.cpp` sets `HS_HOMING`). A mount with switches shows it as `h` with no GOTO; one without runs it as a GOTO (`Home.cpp` ~l.137-139) and shows `h` with a GOTO. That frame ends this driver's GOTO (`end_goto_for_other_home_locked()`): its target is dropped (no far-miss judgement, so no `:Q#`), and so are the GOTO bound, the Alt/Az correction and the tracking restore or stop; the home runs on and Slewing follows its `h`. On a mount without switches (an `h` with a GOTO) this driver's slew claim stays held while that home runs (`end_slew_claim_if_ended_locked()` reads `is_slewing`), so PulseGuide is refused until the home ends. A synchronous slew's wait ends at that frame too (`other_home_after_goto_locked()`), so the home is left running instead of stopped at the bound. The bound (#3755) is `kGotoTravelSeconds` (1080 s, half the park and home travel: one move of about 180 degrees per axis instead of two) divided by the base slew rate read at connect (`:GX93#`, `:GXE4#`, `seed_motion_bounds_locked()`), never under `kGotoBoundFloor` (120 s, which a mount whose rate does not read keeps) or over `kGotoBoundCap` (20 minutes, the park and home floor); each `:MS#` takes the session's bound (`goto_bound_taken_`), and the failure text names it: the status poll checks it each tick for an async slew (`check_motion_bounds_locked()`), and the synchronous slew's wait (whose bound runs from the start of the wait, a few exchanges after the `:MS#`, and restarts with each GOTO the call sends: it follows `goto_deadline_`, so an Alt/Az correction has its own), which used to throw with no stop, sends them before it throws. If the AbortSlew check then fails too, its text is appended to the bound's. A `:MS#` with no digit before its reply timeout is followed by `:Q#`, since the mount may have started it, and fails with DriverException (a timeout is not a refusal); the SideOfPier flip's `:MNe#`/`:MNw#` fails the same way, its text naming the flip's command. A GOTO's bound is kept after a frame shows it ended, since the mount may start the GOTO only after that frame: a GOTO the mount shows at the deadline is stopped, and a frame with no GOTO at the deadline ends the bound; the next motion command or a connect ends it too, and a MoveAxis started during it keeps it. A poll tick whose `:GU#` fails still stops, once its deadline passes, a GOTO whose landing has not been judged, one no frame has seen run included (`check_goto_bound_unread_locked()`), so the bound does not depend on the poll succeeding. The first frame with no GOTO after a `:GU#` showed the GOTO running (the poll's, or the one the synchronous slew publishes when its wait ends) judges the landing (`judge_landing_locked()`); a frame from before the mount started the GOTO holds the position before the slew, so a GOTO never seen running is not judged and is left to the bound: a GOTO that ended more than `util::kLandingFarMissArcsec` (600 arcsec) from its target on the sky (`util::landing_miss_arcsec`, #4147) is stopped with AbortSlew's stops and stored, and the synchronous slew throws it. On OnStepX that far-miss text names the stop code (" (:GU# general error N, ...)") when its end frame shows none but an earlier status of the same GOTO showed one while the GOTO ran (`goto_first_stop_code_`, the first one; a frame read before the mount showed the GOTO running does not count, and it is cleared wherever the target is, the Alt/Az correction included), as a limit switch that closed again before the mount stopped leaves no code in the end frame. The code is any one `limit_stop_reason()` names (motor or driver fault 1, horizon 2, limit switch 3, axis limits 4-6, meridian 7, overhead 12), since each of those stops a GOTO. A GOTO sent with tracking off (an Alt/Az slew) whose end frame still shows no tracking held its target's hour angle, not its RA, so its target RA is first advanced by the sidereal time from the `:MS#` to the frame's sample (#3756); the #2296 watch judges a stop code's landing the same way. A tracked GOTO, and one whose end frame shows tracking, are judged against the RA: OnStepX turns tracking on for the first GOTO after a boot or a home reset (`Goto.cpp`, `firstGoto`), which a DIY OnStepX controller showed; the driver then stops that tracking with `:ST0#` (`finish_slew_tracking_locked()`). A client's `Tracking` write that changes the tracking during a GOTO leaves its landing unjudged for a far miss (`set_tracking()` drops the target); a write that changes nothing keeps the check, since the GOTO still holds what it held. The GOTO bound still runs, and no `:ST0#` follows either write, because the client owns the state. One frame is taken as still, without `util::LandingGate`'s pair of reads, which a rig has not checked yet. A sync after the first one since the Connect may move the pointing by `util::kMaxSyncOffsetDegrees` (5 degrees, on the sky) at most from the position the frame holds, else InvalidValue and no `:CM#` (`util::check_sync_bound`); the first sync of each session is exempt, since an OnStep mount has no reference at power-up and that sync sets it (the #2406 Decisions (2026-11-24); the handset mounts bound every sync). A `MoveAxis` runs at most `move_axis_time_limit()` (#2642: config key `moveAxisTimeLimitSeconds`, 5 to 300 s, default `util::kMaxMoveAxisDuration`, 60 s), from a cap slot of its own per axis (`util::MoveAxisCap`, `move_axis_cap_`, #2651, #3304), not the re-send body: each non-zero MoveAxis arms a `util::HoldWindow` and starts a body that waits on the task clock, then runs `util::run_motion_deadline()`: the axis's stops as `MoveAxis(axis, 0)` sends them (`stop_axis_locked()`, which drops that axis's re-send first), verified on that axis alone (`:GU#` reads as stopped while the other axis jogs; the position is the axis's own coordinate, azimuth and altitude on an alt-az mount, with the other field pinned) and sent up to 3 times in all. The cap therefore still fires on firmware without `g`, whose re-send body ends at once (#1461), after a lapsed move and once the re-send ended. A renewal, `MoveAxis(axis, 0)`, AbortSlew and every motion command that clears the manual motion cancel the body, which checks its stop reason under the driver's locks before it sends (decision 0006 rule 6), and a disconnect joins it. Two MoveAxis calls on one axis start their bodies after the locks are released, in either order: the module's start holds the axis's start lock and starts nothing for a ticket a newer move, a stop, AbortSlew or a disconnect has retired, so an older call never replaces the newer move's cap with its own earlier deadline. A start the slot refuses stops the axis (`stop_refused_cap()`, nothing when a newer command owns it) and MoveAxis throws "MoveAxis on axis N: the cap could not start (...)". Seams: `OnStepTelescopeSeams::move_axis_cap_spawn`, `OnStepTelescopeSeams::move_axis_send`, `OnStepTelescopeSeams::move_axis_cap_before_start`. After AbortSlew, and after the stops a GOTO bound or a far miss sends, a stop check on its own slot (`abort_verify_`, #2698) runs the shared `util::run_verified_stop()`: the stop is verified when `:GU#` shows no GOTO, home search or guide move (a pulse guide is not motion) and two position reads `util::kStillSampleSpacing` (500 ms) apart agree within `util::kStillToleranceArcsec`; a round of 1 s (`util::kStopVerifyBudget` / `util::kStopResendRounds`, whatever the budget) that ends unverified sends AbortSlew's stops again, 3 stops in all at about 0, 1 and 2 s, then the check sends nothing more and keeps watching until the mount is still or the stop budget has passed, and one that never verifies appends `util::kStopNotVerifiedText` to the stored failure. A check that cannot start appends "The stop is not verified, the stop check did not start: ..." (`fail_abort_verify_start()`, #4146). A latched link fault comes before every stored failure in Slewing. When a stop of the driver's own (a GOTO bound, a far miss, a relink) could not be sent, the stored text names that and the check verifies nothing until a resend went out (#3905). Until the check verifies the stops, Slewing also reads true for a guide move `:GU#` shows, and until the first `:GU#` after stops that ended a motion (`relink_stop_`, #3907), so a MoveAxis whose stops were lost does not read as stopped. A failed read is not "stopped". The stop notes its request under the lock and the check starts once the locks are released (AbortSlew, the poll tick, and the synchronous slews, whose wait can send the GOTO-bound stop); the next motion command cancels it, and a disconnect joins it after the status poll. Each of these failures is `bound_error_` (the MoveAxis cap is logged at INFO, since a client causes it, decision 0007 rule 9; a stop that failed at WARN), which Slewing raises as DriverException (and the synchronous wait throws) until the next motion command (slew, MoveAxis, AbortSlew, Park, FindHome) or a connect. `SiteLatitude`, `SiteLongitude` and `UTCDate` writes are refused with InvalidOperation while a motion of this driver runs: a GOTO until a frame shows it landed, a MoveAxis, or a Park or FindHome being started (`refuse_while_moving_locked()`, driver state only, so a `:GU#` it cannot parse refuses nothing and a hand-controller motion is not seen); a pulse guide does not count. `MoveAxis(axis, 0)` sends `:Qe#`/`:Qw#` or `:Qn#`/`:Qs#` before reporting InvalidWhileParked when the latest status is parked (#2078, #2435). An unread status never holds up a stop. A non-zero rate on a parked mount is refused before any motion command. The stop check's budget scales with the base slew rate read at connect (`seed_motion_bounds_locked()`, `stop_budget_ms_`): the slowest stop OnStepX makes at that rate plus 2 s for the stillness check, 20 / base rate + 2 s (22 s at the 1.0 deg/s default, 15.3 s at 1.5, 7 s at 4), never under 3 s (a rate that does not read keeps it) and at most 25 s. OnStepX keeps the braking distance at every slew-speed preset (`Goto.cpp:967-984`; 0.5x-2x of the base rate, a user setting at run time), so a slower preset brakes longer: a MoveAxis stop (`:Qe#`/`:Qw#`/`:Qn#`/`:Qs#`, and `:Q#`'s `Guide::stop()`) brakes over `SLEW_ACCELERATION_DIST` (5 degrees, `Config.defaults.h:904`; `Guide.cpp:113/183`), so at the 0.5x preset it takes 20 / base rate s (20 s at the 1.0 deg/s default, `SLEW_RATE_BASE_DESIRED`, `:895`; the fixed 3 s made the MoveAxis cap and AbortSlew report "the stop failed" on a DIY OnStepX controller at 1.5 deg/s, 2026-12). AbortSlew of a GOTO uses the 2 degree rapid stop (`SLEW_RAPID_STOP_DIST`, `:907`) and is shorter; a base rate under about 0.87 deg/s hits the cap and can still report "the stop failed" at the 0.5x preset while it brakes. `util::StopVerifier`, `util::run_verified_stop()` and `util::MoveAxisCap::Body::stop_budget` take it; every other driver keeps `util::kStopVerifyBudget`. The fixed 120 s GOTO bound failed a meridian flip on a DIY OnStepX controller at a 1.5 deg/s base (#3755), hence the scaled bound. The MoveAxis cap and the sync bound are per-device settings (#2642, replacing the #2406 Decisions (2026-11-24) constants): `moveAxisTimeLimitSeconds` (5 to 300 s, default 60) and `maxSyncOffsetDegrees` (1 to 30 degrees, default 5). Tests: the `[goto-safety]` cases in `test_onstep_telescope.cpp` and `test_onstep_telescope_goto_safety.cpp`.
 - **Refusals are read, not drained** (#1379): `Tracking` writes, `SetPark`, `Unpark` and the syncs
   used to send their command blind or ignore the reply, so a mount that refused them read as
   success. They now read it: a bare `0` from `:ST`/`:hQ#`/`:hR#` throws `InvalidOperation`
@@ -883,9 +939,12 @@ command channel. Nothing scans the network; the host is typed in.
   module's first probe, so `start()` sends nothing; a poll that does not start, or a link
   lost during the connect's reads, fails the connect, which is undone as a Disconnect is, #1895) and joined, with the pulse-end
   tick's slot, before a disconnect or a relink closes the port and at the start of every connect, with
-  no driver lock held. Every `kStatusPollPeriod` (1 s, start to start on
+  no driver lock held. A Connect samples the link once, when it holds the state lock (#3921): on a lost link
+  it lets go, ends the bodies and takes the lock again before the relink. Every `kStatusPollPeriod` (1 s, start to start on
   the task clock, missed ticks skipped) it reads `:GU#` then `:GRa#`/`:GDe#`, and every
-  `kSlowPollEvery`-th (2nd) tick `:GA#`/`:GZ#` and, while the site is not known, `:Gt#`/`:Gg#` (every
+  `kSlowPollEvery`-th (2nd) tick, and the tick that first shows a motion ended (the previous frame showed a GOTO, a park, a
+  home search or a MoveAxis/guide and this one does not, or a control path's `:GU#` or status write-through showed the end first), `:GA#`/`:GZ#` (so Alt/Az are never older than the end of a
+  slew), and, while the site is not known, `:Gt#`/`:Gg#` (every
   `kSiteInfoRetryDelay` at most). The tick is the module's probe: it takes its token with
   `PolledState::begin_poll()` before it samples, publishes the frame itself with `PolledState::publish()` and
   returns `std::nullopt`, so the status note and the rate-offset model take only a frame whose publish took. A
@@ -901,7 +960,7 @@ command channel. Nothing scans the network; the host is typed in.
   frame, stale or not (`kSnapshotMaxAge` 3 s is the freshness bound; stale never refuses, decision 0010
   rule 6): `RightAscension`, `Declination` (through the rate-offset model while an offset runs on 10.30d and later, see "Rates"),
   `Altitude`, `Azimuth`, `Tracking`, `AtPark`, `AtHome`,
-  `Slewing` (with the driver's own MoveAxis flags, slew grace and pending Park/FindHome), `SideOfPier`
+  `Slewing` (with the driver's own MoveAxis flags, slew grace, pending Park/FindHome, and `h`), `SideOfPier`
   (on an OnStepX German mount the frame's `:GU#` pier-side letter; otherwise, or when there is none, the hour-angle
   rule from the frame's RA, #2179) and `DeviceState`, whose `TimeStamp` is the frame's `measured_at`
   (`device_state_age()`). A field the mount has not answered yet throws `DriverException` "not
@@ -1031,6 +1090,13 @@ command channel. Nothing scans the network; the host is typed in.
     takes about 1 s longer) and `:hC#` hold the operation lock, so nothing lands between `:hP#` and
     its `:GE#`, and run with `mutex_` free (decision 0016, #1449; see "Locks" above). A `Park` while one
     runs (`I`), or a `FindHome` while one runs (`h`), is a no-op.
+- **Park right after a controller boot** (OnStepX only): `Park::request()` answers `:hP#` code 17 (controller in
+  standby) while the mount is not enabled (`Park.cpp:111`), and enables it only afterwards (`Park.cpp:123`); the axes
+  are off after a boot (`Mount.cpp:109-111`, `MOUNT_ENABLE_IN_STANDBY OFF`), and tracking on enables them
+  (`Mount.cpp` `tracking()`, ~l.399-406). On code 17 the driver sends `:Te#` and `:hP#` once more inside the same
+  sequence (`park_after_standby_locked()`); the park stops tracking itself. A second refusal sends `:Td#` and names the
+  second code; OnStep 4.x is unchanged. Tests: "OnStep park - a park refused in standby right after a boot..."
+  (`test_onstep_telescope_park_home_watch.cpp`).
 - **The first post-Connect `DeviceState` reads no serial port** (#1242, #1783). The connect seeds
   the frame (`:GU#`, `:GRa#`/`:GDe#`, the site when the config did not set it, `:GA#`/`:GZ#`), and
   from then on the getters and `DeviceState` answer from memory, so a `DeviceState` never waits on the
@@ -1186,8 +1252,10 @@ command channel. Nothing scans the network; the host is typed in.
     `kOffsetModelHold`, the allowed states and the unit conversion stay here.
   - **`GuideRate`** is the mount's pulse-guide rate: `:GX90#` (a multiple of sidereal) times 15.0410686 arcseconds per
     second, in degrees per second, on both axes. It is read at connect (any firmware) and again when the pulse-guide
-    digit of `:GU#` changes. A mount that does not answer it, or answers something that is not a positive decimal,
-    keeps the informational half-sidereal value. `CanSetGuideRates` stays `false`: `:R0#`-`:R2#` write the controller's
+    digit of `:GU#` changes. While the mount has not answered it in this session, or answered something that is
+    not a positive decimal, `GuideRate` raises `DriverException` (#3921), never a made-up half-sidereal rate; no
+    other member reads it, and a write answers `PropertyNotImplemented` either way. A later read that fails keeps
+    the last answer. `CanSetGuideRates` stays `false`: `:R0#`-`:R2#` write the controller's
     non-volatile memory and take effect only in builds with `GUIDE_SEPARATE_PULSE_RATE`, so a client write could
     persist on the mount and not be detectable.
   - Test seam: none beyond the poll's (`set_status_poll_paused_for_testing()`, `poll_status_now_for_testing()`); the
@@ -1210,7 +1278,7 @@ command channel. Nothing scans the network; the host is typed in.
   computations still fall back to the host clock, without storing it. The `syncTimeOnConnect`
   write (off by default) goes out only while `util::HostClockTrust::trusted()`; otherwise one WARN,
   and the site writes and the seed are unchanged. `on_host_clock_changed()` re-syncs on the
-  `clock_resync_` slot: the body sends only `:SL#`/`:SC#`/`:SG#`, never the site, and checks motion
+  `clock_resync_` slot: the body sends only `:SG#`/`:SL#`/`:SC#`, never the site, and checks motion
   inside the write's own exchange under `io_mutex_` (ascom-contract host clock rule). Tests:
   `test_onstep_clock_trust.cpp`. `SiteElevation` throws
   `InvalidOperation` until the device config or a client sets it: the protocol has no elevation
@@ -1241,7 +1309,7 @@ command channel. Nothing scans the network; the host is typed in.
   for `1`/`2`, and a write of the other value throws `PropertyNotImplemented`, since the mode is
   fixed when the firmware is built. Legacy firmware, or no answer, keeps the settable local flag.
   The TeSeek HM-17 (OnStepX 10.23a) answers `1`.
-- **The mount fake** (#2692, fake ConformU row of #2078): `FakeOnStepMount` (`AlpacaCore/tests/fake_onstep_mount.h`) answers the mount commands of this driver from `FakeMountMotionModel` behind a `FakeMountServer`, in its own header beside `onstep_controller_model.h` (`OnStepXController`, which keeps the focuser, rotator and auxiliary-feature commands and the other OnStep rows). A GOTO (`:MS#`) takes its travel time and is refused with the firmware's digit (1 below the horizon limit, 4 parked, 5 a GOTO running, 8 an axis moving), `:CM#` re-labels the position, `:Te#`/`:ST0#` follow the sky or let RA drift east, `:SXTR#`/`:SXTD#` move the position at the offset (arcseconds per sidereal second), a MoveAxis (`:RA#`/`:RE#` and `:Mn#`...) ends at the 10 s guide time limit unless it is re-sent, `:Mg#` pulses run at 0.5x sidereal, `:hP#`, `:hC#` and `:hR#` reach their positions or refuse with the firmware's `:GE#` code (a park of a parked mount 9, a home or `:CM#` of one 18), `:hQ#` is refused while parked or moving, and `:St#`/`:Sg#`/`:SL#`/`:SC#` keep the site and clock. It has no pier flip (`:GX96#` and `:GX94#` answer the unknown-command `0#`, so `CanSetPierSide` is false), no braking after a stop, and no limit-driven general error. A full Linux arm64 ConformU 4.6.0-rc.1 run passed both parked MoveAxis checks and reported zero errors, warnings and issues. AbortSlew exceeded its 1.000 s STANDARD timing target over TCP (1.003 s, #3062). Host: `conformu_telescope_factories.h`, row `onstep / telescope / fake_mount_server.h` of `scripts/conformu_fake_runs.tsv` (pending). Tests: `test_onstep_fake_motion_mode.cpp`.
+- **The mount fake** (#2692, fake ConformU row of #2078): `FakeOnStepMount` (`AlpacaCore/tests/fake_onstep_mount.h`) answers the mount commands of this driver from `FakeMountMotionModel` behind a `FakeMountServer`, in its own header beside `onstep_controller_model.h` (`OnStepXController`, which keeps the focuser, rotator and auxiliary-feature commands and the other OnStep rows). A GOTO (`:MS#`) takes its travel time, follows its RA only while tracking is on (with tracking off it holds the target's hour angle, as OnStepX `Goto.cpp` `poll()` does, so a long Alt/Az slew ends on its Alt/Az; a tracking command during the GOTO switches between the two), and is refused with the firmware's digit (1 below the horizon limit, 4 parked, 5 a GOTO running, 8 an axis moving), `:CM#` re-labels the position, `:Te#`/`:ST0#` follow the sky or let RA drift east, `:SXTR#`/`:SXTD#` move the position at the offset (arcseconds per sidereal second), a MoveAxis (`:RA#`/`:RE#` and `:Mn#`...) ends at the 10 s guide time limit unless it is re-sent, `:Mg#` pulses run at 0.5x sidereal, `:hP#`, `:hC#` and `:hR#` reach their positions or refuse with the firmware's `:GE#` code (a park of a parked mount 9, a home or `:CM#` of one 18), `:hQ#` is refused while parked or moving, and `:St#`/`:Sg#`/`:SL#`/`:SC#` keep the site and clock, and `:SG#` keeps the timezone (the hours added to local time to give UT, from -13.75 to 12.0, minutes 00, 30 or 45; `:GG#` answers it). It has no pier flip (`:GX96#` and `:GX94#` answer the unknown-command `0#`, so `CanSetPierSide` is false), no braking after a stop, and no limit-driven general error. A full Linux arm64 ConformU 4.6.0-rc.1 run passed both parked MoveAxis checks and reported zero errors, warnings and issues. AbortSlew exceeded its 1.000 s STANDARD timing target over TCP (1.003 s, #3062). Host: `conformu_telescope_factories.h`, row `onstep / telescope / fake_mount_server.h` of `scripts/conformu_fake_runs.tsv` (pending). Tests: `test_onstep_fake_motion_mode.cpp`.
 - **ConformU-validated on real hardware**: the TeSeek HM-17 (OnStepX 10.23a) on Linux arm64,
   bare mount, ConformU 4.6.0-rc.1 (build 56430), on the 7.0 code, 2026-12-17 (#3450), over USB and
   over Wi-Fi: 0 errors, 0 warnings, 0 issues, all members within their timing targets
@@ -1252,4 +1320,4 @@ command channel. Nothing scans the network; the host is typed in.
   `get_side_of_pier()`'s live position round trip, since fixed), which is why they are documented.
   The HM-17 reports are the OnStep telescope ConformU validation.
   See `AlpacaCore/conformu/OnStep/TeSeek HM-17/` and `SUPPORTED-DRIVERS.md`.
-- **`findhomeissensorsearch` action**: false (`goto_stored_home`); optional OnStepX home sensors are a build option the driver cannot read. Rule in [ascom-contract](ascom-contract.instructions.md#telescope-findhomeissensorsearch-action-every-telescope-driver).
+- **`findhomeissensorsearch` action**: false (`goto_stored_home`) until a status frame this connection read shows a home search on the switches, then true (`home_switch_search`). The driver cannot read whether OnStepX was built with home sensors, so it waits for the sign: `h` with no GOTO (from a FindHome of this driver or of a hand controller), or `g` with no GOTO during a FindHome this driver watches. A mount whose FindHome centres a tangent arm or sector gear (`:GXEF#`/`:GXEG#` answer `1`) shows `h` with no GOTO for that centring, so it never counts. A mount whose flags did not read does not count either, so the driver claims a sensor search only with evidence. A bare `g` with no home is a MoveAxis or pulse guide and does not count. A relink clears it (`reset_session_state_locked()`), so the action reads false until the next `h`/`g` frame, which is the safe answer. Rule in [ascom-contract](ascom-contract.instructions.md#telescope-findhomeissensorsearch-action-every-telescope-driver).

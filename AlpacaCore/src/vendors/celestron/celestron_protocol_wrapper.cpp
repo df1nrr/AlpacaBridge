@@ -10,6 +10,7 @@
 // license text and the vendor-SDK linking exception, or the license online at:
 // https://www.gnu.org/licenses/agpl-3.0.html
 
+#include <alpacacore/util/command_unanswered.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/logging.h>
 #include <alpacacore/util/nexstar_frame.h>
@@ -18,6 +19,7 @@
 #include <alpacacore/util/serial_port_registry.h>
 #include <alpacacore/util/serial_read.h>
 #include <alpacacore/util/serial_scan.h>
+#include <alpacacore/util/single_link.h>
 #include <alpacacore/util/tcp_connect.h>
 #include <alpacacore/vendor/celestron/celestron_protocol_wrapper.h>
 #include <arpa/inet.h>
@@ -184,7 +186,16 @@ std::string model_id_to_name(int model_id) {
 
 class CelestronProtocolWrapper::Impl {
 public:
-    Impl() : connected_(false), connection_type_(ConnectionType::Serial) { socket_fd_ = -1; }
+    // One Celestron mount per bridge.
+    static util::SingleLink<CelestronProtocolWrapper>& the_link() {
+        static util::SingleLink<CelestronProtocolWrapper> link;
+        return link;
+    }
+
+    explicit Impl(CelestronProtocolWrapper& owner)
+        : owner_(owner), connected_(false), connection_type_(ConnectionType::Serial) {
+        socket_fd_ = -1;
+    }
 
     ~Impl() {
         disconnect();
@@ -200,15 +211,12 @@ public:
             return false;
         }
 
+        std::lock_guard<std::mutex> one_connect(the_link().connect_mutex());
         std::lock_guard<std::mutex> lock(mutex_);
 
-        if (connected_) {
-            // The protocol wrapper is a per-vendor singleton: a second device
-            // connecting through it would silently steal/tear down the first
-            // device's connection. Refuse instead.
-            throw AlpacaException(
-                "Only one Celestron mount per bridge: the shared Celestron "
-                "protocol wrapper is already connected");
+        // Before this wrapper's own state is touched: a refused Connect leaves the loss it still reports.
+        if (the_link().holder() != nullptr) {
+            throw AlpacaException("Only one Celestron mount per bridge: another Celestron mount is connected");
         }
 
         connection_type_ = info.type;
@@ -228,6 +236,7 @@ public:
         }
 
         connected_ = success;
+        if (success) the_link().hold(&owner_);
         return success;
     }
 
@@ -253,6 +262,7 @@ public:
         } else {
             disconnect_network();
         }
+        the_link().release(&owner_);
     }
 
     bool is_connected() const {
@@ -302,9 +312,13 @@ public:
         }
 
         const bool still_overdue = std::exchange(reply_overdue_, true);  // stays so when the read throws
-        std::string response = read_response(require_hash_terminator, timeout_ms, binary_bytes);
-        reply_overdue_ = still_overdue;  // a stop's answer does not settle an earlier command's
-        return response;
+        try {
+            std::string response = read_response(require_hash_terminator, timeout_ms, binary_bytes);
+            reply_overdue_ = still_overdue;  // a stop's answer does not settle an earlier command's
+            return response;
+        } catch (const AlpacaException& e) {
+            throw util::CommandUnanswered(e);
+        }
     }
 
     // A byte that is already here answers no command still to come: a reply sent twice, or one that came after its
@@ -1317,6 +1331,7 @@ private:
             case util::ReadOutcome::LinkDead:
                 throw_link_lost(r.err);
             case util::ReadOutcome::Overflow:
+                // To a motion command this is no answer (util::CommandUnanswered): the mount may have taken it.
                 throw AlpacaException("Celestron response too long");
             case util::ReadOutcome::Timeout:
                 if (!require_hash_terminator) return r.bytes;
@@ -1347,6 +1362,7 @@ private:
 
 private:
     mutable std::mutex mutex_;
+    CelestronProtocolWrapper& owner_;
     bool connected_;
     std::atomic<bool> link_lost_{false};  // set by fail_link_locked(), cleared by the next connect()
     // The loss reason for the driver's get_link_fault() (decision 0009 rule 5), cleared by the next connect(). Its own
@@ -1368,12 +1384,11 @@ private:
     std::string last_connect_error_;
 };
 
-CelestronProtocolWrapper::CelestronProtocolWrapper() : pimpl_(std::make_unique<Impl>()) {}
+CelestronProtocolWrapper::CelestronProtocolWrapper() : pimpl_(std::make_unique<Impl>(*this)) {}
 CelestronProtocolWrapper::~CelestronProtocolWrapper() = default;
 
-CelestronProtocolWrapper& CelestronProtocolWrapper::instance() {
-    static CelestronProtocolWrapper wrapper;
-    return wrapper;
+CelestronProtocolWrapper* CelestronProtocolWrapper::link_holder_for_testing() noexcept {
+    return Impl::the_link().holder();
 }
 
 bool CelestronProtocolWrapper::connect(const ConnectionInfo& info, const std::atomic<bool>* cancel) {

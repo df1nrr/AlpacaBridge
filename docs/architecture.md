@@ -89,7 +89,7 @@ All interfaces inherit from `AlpacaDriver` which provides device information, co
 - Isolates SDK dependencies from core code
 - Only place where vendor SDK headers are included
 
-Drivers that talk to hardware via a vendor C library use an **SDK wrapper** (QHY, Player One, SVBONY, Altair, gphoto; ZWO and ToupTek for their cameras/focusers). Drivers that talk over serial, network, or GPIO use a **protocol wrapper** (iOptron, SynScan, Celestron, Losmandy Gemini; ZWO for the AM mount and ASIAIR power Switch; ToupTek for the StellaVita Switch; QHY for the Q-Focuser and the standalone CFW3 filter wheel). ZWO, ToupTek and QHY therefore use both — hence "SDK + protocol wrapper" in the table above. gphoto is the only SDK-wrapper vendor whose "SDK" is open source: libgphoto2 is built from a vendored tarball (`AlpacaCore/external/libgphoto2/`, `scripts/build_bundled_gphoto.sh`) into a private prefix, and libraw is a system package — see `AlpacaCore/src/vendors/gphoto/CMakeLists.txt`.
+Drivers that talk to hardware via a vendor C library use an **SDK wrapper** (QHY, Player One, SVBONY, Altair, gphoto; ZWO and ToupTek for their cameras/focusers). Drivers that talk over serial, network, or GPIO use a **protocol wrapper** (iOptron, SynScan, Celestron, Losmandy Gemini; ZWO for the AM mount and ASIAIR power Switch; ToupTek for the StellaVita Switch; QHY for the Q-Focuser and the standalone CFW3 filter wheel; SVBONY for the SV241 Pro and the SV242). ZWO, ToupTek, QHY and SVBONY therefore use both — hence "SDK + protocol wrapper" in the table above. gphoto is the only SDK-wrapper vendor whose "SDK" is open source: libgphoto2 is built from a vendored tarball (`AlpacaCore/external/libgphoto2/`, `scripts/build_bundled_gphoto.sh`) into a private prefix, and libraw is a system package — see `AlpacaCore/src/vendors/gphoto/CMakeLists.txt`.
 
 #### Layer 3: Vendor implementation
 
@@ -108,7 +108,7 @@ See the [Development Guide](development.md) for step-by-step implementation.
 | ZWO | Camera, Focuser (EAF), Rotator (CAA), FilterWheel (EFW), Switch (dew heater, ASIAIR power), Telescope (AM mount) | SDK + protocol wrapper | Production |
 | QHY | Camera, FilterWheel (integrated CFW, e.g. miniCam8M; standalone QHYCFW3 over USB serial), Focuser (Q-Focuser, serial) | SDK + protocol wrapper | Production |
 | Player One | Camera, FilterWheel (Phoenix Wheel), Switch (dew heater + fan) | SDK wrapper | Production |
-| SVBONY | Camera | SDK wrapper | Production |
+| SVBONY | Camera, Switch (SV241 Pro power box, serial), Focuser (SV242, serial) | SDK + protocol wrapper | Production (SV242 untested on hardware) |
 | Altair | Camera (ToupTek OEM: the ToupTek camera driver over libaltaircam, sharing `ToupcamFamilySDK` with ToupTek) | SDK wrapper | Production |
 | ToupTek | Camera (incl. cooled + High Full Well), Focuser (AAF), FilterWheel (AFW-M), Switch (camera thermal: dew heater + fan; StellaVita power) | SDK + protocol wrapper | Production |
 | iOptron | Telescope, Switch (iMate PowerBox), Focuser (iEAF / iAFS2/3; iFR focuser-rotator), Rotator (iFR, sharing one serial session with its focuser), FilterWheel (iEFW), Camera (iCAM, routed to the Player One SDK wrapper; iGuider guide camera, UVC over V4L2) | Protocol wrapper (+ Player One SDK wrapper for iCAM, V4L2 wrapper for iGuider) | Production |
@@ -160,18 +160,21 @@ AlpacaHTTP is the HTTP server layer. It translates Alpaca REST/JSON requests int
 
 ### Web management UI
 
-The web UI (`web/index.html`, `web/format.js`, `web/app.js`, `web/style.css`) provides:
+The web UI is served as static files from the `web/` directory at `http://localhost:6800/`. On screen the
+product is called **Ara Alpaca**; the package, the service, its paths and its API names are still `alpacabridge`.
+It is one page with a menu, and each menu place has an address (`#devices`, `#add`, `#wifi`, `#updates`, `#logs`, `#box`):
 
-- Device listing and status
-- Add/remove/configure devices
-- Vendor-specific configuration (connection type, port path, camera index, etc.)
-- Server info and shutdown/restart controls
+- **Devices**: each device with its state, what to do about a problem, its settings, and what is plugged in but not set up yet
+- **Add device**: type, brand and connection in steps (vendor-specific fields: connection type, port path, camera index, etc.); also the edit form
+- **This box**: clock, WiFi and hotspot, software update, rig name and location, logs, advanced settings, restart and shut down
 
-Served as static files from the `web/` directory at `http://localhost:6800/`.
+`web/format.js` holds the logic that needs no DOM (tested by `tests/web/`), `web/app.js` the wiring, `web/add_page.js` the
+type and brand tiles and the plugged-in list (`GET /management/v1/attacheddevices`), `web/catalog_schema.js` the form's use of the
+device catalog, `web/style.css` the colours (tokens for the default and the night theme) and the layout.
 
 ### WiFi manager and privileged operations
 
-The WiFi card (3.4.0) is backed by `src/util/wifi_manager.cpp`, which drives
+The WiFi section (3.4.0) is backed by `src/util/wifi_manager.cpp`, which drives
 NetworkManager over the system D-Bus using sd-bus (libsystemd) in-process:
 no subprocesses, no sudo. The API contract is documented in `wifi-api.md`;
 routes live under `/management/v1/wifi/` in the router.
@@ -192,7 +195,7 @@ Privileged operations use two mechanisms, both scoped tightly:
   systemd applies them at exec; `CapabilityBoundingSet` is limited to the
   same two.
 
-The Software Update card (4.2.0, `src/util/software_update.cpp`,
+**Software update** on the This box page (4.2.0, `src/util/software_update.cpp`,
 [software-update.md](software-update.md)) adds a third mechanism for the one
 thing neither of the above can do, run `apt` as root: the daemon asks systemd
 over the same sd-bus connection to start the root-owned oneshot unit
@@ -200,8 +203,15 @@ over the same sd-bus connection to start the root-owned oneshot unit
 helper script, and a second polkit rule
 (`50-alpacabridge-update.rules`) lets the service user start exactly that unit
 and the two update-channel instances (`alpacabridge-channel@stable.service`, `@beta.service`, which add or remove the beta apt source) and nothing else. The version check needs no privilege at all: it fetches the
-repository's `Packages` index with libcurl in-process. Routes live under
-`/management/v1/update/`.
+repository's `Packages` index with libcurl in-process. The unit is not started while a connected
+camera exposes or a connected mount slews, pulse-guides or tracks (`src/http/rig_busy.h`). Routes live under
+`/management/v1/update/`. The suite install (`src/util/suite_install.cpp`,
+[suite-install.md](suite-install.md)) uses the same mechanism with one more
+unit, `alpacabridge-suite.service`: for the Ara app, under `/management/v1/suite/`,
+it installs the Ara packages that the board does not have and updates all three
+parts together. When an update fails or loses its power, the old versions and
+settings come back where possible. Besides the rig check above the daemon asks Ara Server on
+`127.0.0.1:5555` whether it is busy.
 
 Every state-changing management request carries a CSRF guard (browser
 `Origin` header must match `Host`, else 403); the surface is otherwise
@@ -290,6 +300,7 @@ Use these names in issues, PRs and records. Domain terms are defined in
 
 | Module | What it owns | State |
 |--------|--------------|-------|
+| Fake ConformU row reach | Selects the fake device tests for each pull request from the workflow paths and run list | [conformu_fake_reach.py](../scripts/conformu_fake_reach.py) checks the paths and vendor mappings in CI and local pre-flight (#4176) |
 | Device Catalog | One descriptor per (vendor, device) declaring its config fields, roles and construction; AlpacaHTTP bridges JSON once and serves the schema | In place: every vendor has a descriptor and the router includes no vendor header (layering gate at zero); [decision 0004](decisions/0004-device-catalog.md) |
 | HTTP route bundles | The router's per-device-type routes, one bundle per Alpaca device type; the common `dispatch_device_method` stays in the router | Done: each of the ten types' dispatch is in `src/http/routes/<type>_routes.cpp`; the helpers they share with the router are declared once in `src/http/router_helpers.h` ([#2081](https://github.com/open-astro/AlpacaBridge/issues/2081)) |
 | Task clock | Every driver wait and deadline, through one injectable clock with a fake for tests | Utility landed (#697); the drivers on it are the Adoption table of [decision 0005](decisions/0005-task-clock.md) |
