@@ -55,6 +55,8 @@ void register_simulator_schema(DeviceCatalog& catalog);
 void register_simulator_factory(DeviceCatalog& catalog);
 void register_scopedome_schema(DeviceCatalog& catalog);
 void register_scopedome_factory(DeviceCatalog& catalog);
+void register_pegasusastro_schema(DeviceCatalog& catalog);
+void register_pegasusastro_factory(DeviceCatalog& catalog);
 void register_primalucelab_schema(DeviceCatalog& catalog);
 void register_primalucelab_factory(DeviceCatalog& catalog);
 void register_rainbowastro_schema(DeviceCatalog& catalog);

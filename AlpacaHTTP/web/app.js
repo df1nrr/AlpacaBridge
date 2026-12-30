@@ -3616,6 +3616,8 @@ document.getElementById('vendor').addEventListener('change', function() {
         document.getElementById('astroasis-config').style.display = 'block';
     } else if (vendor === 'deepskydad') {
         document.getElementById('deepskydad-config').style.display = 'block';
+    } else if (vendor === 'pegasusastro') {
+        document.getElementById('pegasusastro-config').style.display = 'block';
     } else if (vendor === 'simulator') {
         document.getElementById('simulator-config').style.display = 'block';
     } else if (vendor === 'scopedome') {
@@ -5400,6 +5402,11 @@ document.getElementById('device-form').addEventListener('submit', async function
         deviceData.parkAzimuth = sdNumber('scopedomeParkAzimuth', 0);
         deviceData.azimuthTolerance = sdNumber('scopedomeAzimuthTolerance', 1);
         deviceData.shutterTimeoutSec = sdNumber('scopedomeShutterTimeout', 180);
+    } else if (deviceData.vendor === 'pegasusastro') {
+        if (deviceData.connectionType !== 'serial') {
+            const rotatorIndex = readOptionalNumber(formData, 'pegasusastroRotatorIndex');
+            deviceData.rotatorIndex = rotatorIndex !== null ? rotatorIndex : 0;
+        }
     } else if (deviceData.vendor === 'astroasis') {
         if (!deviceData.hidPath) {
             const astroasisFocuserIndex = readOptionalNumber(formData, 'astroasisFocuserIndex');

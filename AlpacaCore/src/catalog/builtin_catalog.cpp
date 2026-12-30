@@ -22,6 +22,7 @@ void register_builtin_schemas(DeviceCatalog& catalog) {
     register_deepskydad_schema(catalog);
     register_simulator_schema(catalog);
     register_scopedome_schema(catalog);
+    register_pegasusastro_schema(catalog);
     register_primalucelab_schema(catalog);
     register_rainbowastro_schema(catalog);
     register_skywatcher_schema(catalog);
@@ -61,6 +62,9 @@ void register_builtin_factories([[maybe_unused]] DeviceCatalog& catalog) {
 #endif
 #ifdef ALPACACORE_ENABLE_SCOPEDOME
     register_scopedome_factory(catalog);
+#endif
+#ifdef ALPACACORE_ENABLE_PEGASUSASTRO
+    register_pegasusastro_factory(catalog);
 #endif
 #ifdef ALPACACORE_ENABLE_PRIMALUCELAB
     register_primalucelab_factory(catalog);
