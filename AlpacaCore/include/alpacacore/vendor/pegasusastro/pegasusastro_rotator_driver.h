@@ -54,6 +54,10 @@ struct FalconRotatorSeams {
     util::TestSpawn connection_spawn;
     /// On a move's thread before it waits for the command lock, once a Halt or a Disconnect can cancel it.
     util::TestHook<void()> move_before_lock;
+    /// On a move's thread under the wire lock, before the last check that no Halt or Disconnect cancelled the move.
+    util::TestHook<void()> move_before_send;
+    /// On a move's thread once the unit has answered and the wire lock is free, before the driver records the move.
+    util::TestHook<void()> move_after_send;
 };
 
 /// The seams of a driver from the factories above, valid for its lifetime. Throws std::bad_cast on any other driver.

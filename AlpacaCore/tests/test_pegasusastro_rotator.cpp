@@ -17,11 +17,15 @@
 #include <alpacacore/util/auto_detect.h>
 #include <alpacacore/util/error_handling.h>
 #include <alpacacore/util/rotator_sync_offset_store.h>
+#include <alpacacore/util/serial_link.h>
 #include <alpacacore/util/serial_port_registry.h>
 #include <alpacacore/vendor/pegasusastro/pegasusastro_falcon_protocol_wrapper.h>
 #include <alpacacore/vendor/pegasusastro/pegasusastro_rotator_driver.h>
 #include <alpacacore/version.h>
+#include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -31,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -151,6 +156,14 @@ TEST_CASE("Falcon Rotator v2 Driver - Value range validation", "[pegasusastro][r
         require_alpaca_error([&] { driver->sync(bad); }, AlpacaError::InvalidValue);
         require_alpaca_error([&] { driver->set_target_position(bad); }, AlpacaError::InvalidValue);
     }
+}
+
+TEST_CASE("Falcon Rotator v2 Driver - TargetPosition keeps the angle a client sets", "[pegasusastro][rotator][fake]") {
+    Rig rig;
+    REQUIRE(rig.connect());
+    rig.driver->set_target_position(370.0);
+    CHECK(rig.driver->get_target_position() == Approx(10.0));
+    CHECK(rig.unit.count("MD:") == 0);  // only a Move turns the motor
 }
 
 TEST_CASE("Falcon Rotator v2 Driver - State machine", "[pegasusastro][rotator][fake]") {
@@ -362,6 +375,53 @@ TEST_CASE("Falcon Rotator v2 Driver - A Halt with an odd or no answer is sent a 
     CHECK(rig.unit.count("FH") == 2);
 }
 
+namespace {
+
+std::atomic<int> refused_writes{0};
+
+ssize_t refuse_first_write(int fd, const void* buf, std::size_t len) {
+    if (refused_writes.fetch_add(1) > 0) return ::write(fd, buf, len);
+    errno = EINVAL;
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("Falcon Rotator v2 wrapper - A Halt whose write is refused is sent a second time",
+          "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    falcon::FalconProtocolWrapper wrapper;
+    (void)wrapper.connect(port_config(unit.slave_path()));
+    {
+        refused_writes.store(0);
+        const alpacacore::test::WriteSeam refused(&refuse_first_write);
+        CHECK_NOTHROW(wrapper.halt());
+    }
+    CHECK(refused_writes.load() == 2);
+    CHECK(unit.count("FH") == 1);
+    {
+        const alpacacore::test::WriteSeam refused(&alpacacore::test::write_einval);
+        require_alpaca_error([&] { wrapper.halt(); }, AlpacaError::DriverException);
+    }
+    CHECK(unit.count("FH") == 1);
+    CHECK(wrapper.link_alive());
+}
+
+TEST_CASE("Falcon Rotator v2 wrapper - A Halt on a lost link is not tried again", "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    falcon::FalconProtocolWrapper wrapper;
+    (void)wrapper.connect(port_config(unit.slave_path()));
+    std::atomic<int> warnings{0};
+    alpacacore::test::CaseLogSink sink(alpacacore::logging::LogLevel::Warn,
+                                       [&](alpacacore::logging::LogLevel, std::string_view message) {
+                                           if (message.find("(Halt); sent again") != std::string_view::npos) ++warnings;
+                                       });
+    unit.unplug();
+    require_alpaca_error([&] { wrapper.halt(); }, AlpacaError::NotConnected);
+    CHECK(warnings == 0);
+    CHECK_FALSE(wrapper.link_alive());
+}
+
 TEST_CASE("Falcon Rotator v2 Driver - A Halt or a Disconnect cancels a move that is not sent yet",
           "[pegasusastro][rotator][fake]") {
     Rig rig;
@@ -377,6 +437,39 @@ TEST_CASE("Falcon Rotator v2 Driver - A Halt or a Disconnect cancels a move that
     require_alpaca_error([&] { rig.driver->move_absolute(90.0); },
                          by_disconnect ? AlpacaError::NotConnected : AlpacaError::InvalidOperation);
     CHECK(rig.unit.count("MD:") == 0);
+}
+
+TEST_CASE("Falcon Rotator v2 Driver - A Disconnect that lands just before the send cancels the move",
+          "[pegasusastro][rotator][fake]") {
+    Rig rig;
+    REQUIRE(rig.connect());
+    std::jthread disconnecting;  // closes the port only once the move gives the wire lock back
+    falcon::seams_for_testing(*rig.driver).move_before_send.set([&] {
+        disconnecting = std::jthread([&] { rig.driver->set_connected(false); });
+        CHECK(alpacacore::test::wait_until([&] { return !rig.driver->get_connected(); }));
+    });
+    require_alpaca_error([&] { rig.driver->move_absolute(90.0); }, AlpacaError::NotConnected);
+    disconnecting.join();
+    falcon::seams_for_testing(*rig.driver).move_before_send.set({});
+    CHECK(rig.unit.count("MD:") == 0);
+}
+
+TEST_CASE("Falcon Rotator v2 Driver - A move sent just before a Disconnect is not judged after the reconnect",
+          "[pegasusastro][rotator][fake]") {
+    Rig rig;
+    REQUIRE(rig.connect());
+    rig.unit.set_stalled(true);  // the unit never reaches the target, so a kept move would fail
+    falcon::seams_for_testing(*rig.driver).move_after_send.set([&] {
+        rig.driver->set_connected(false);
+        CHECK(rig.connect());
+    });
+    CHECK_NOTHROW(rig.driver->move_absolute(90.0));
+    falcon::seams_for_testing(*rig.driver).move_after_send.set({});
+    CHECK(rig.unit.count("MD:") == 1);
+    CHECK_FALSE(rig.driver->get_is_moving());
+    CHECK(rig.driver->get_target_position() == Approx(rig.driver->get_position()));
+    rig.tick(25);  // past the 5 s start grace
+    CHECK_FALSE(rig.driver->get_is_moving());
 }
 
 TEST_CASE("Falcon Rotator v2 Driver - A move whose answer is lost throws and reads as moving",
@@ -545,6 +638,63 @@ TEST_CASE("Falcon Rotator v2 wrapper - A missing, malformed or overlong answer i
     CHECK(unit.count("MD:") == 0);
 }
 
+TEST_CASE("Falcon Rotator v2 wrapper - An overlong answer to F# is asked again, then refused",
+          "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    unit.set_raw_reply("F#", std::string(200, 'x') + "\n");
+    falcon::FalconProtocolWrapper wrapper;
+    require_alpaca_error([&] { (void)wrapper.connect(port_config(unit.slave_path())); }, AlpacaError::NotConnected);
+    CHECK(unit.count("F#") == 3);
+}
+
+TEST_CASE("Falcon Rotator v2 wrapper - A link lost after F# refuses the connect", "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    falcon::FalconProtocolWrapper wrapper;
+    {
+        const alpacacore::test::WriteSeam lost([](int fd, const void* data, std::size_t size) -> ssize_t {
+            if (std::string_view(static_cast<const char*>(data), size) != "FV\n") return ::write(fd, data, size);
+            errno = EIO;
+            return -1;
+        });
+        require_alpaca_error([&] { (void)wrapper.connect(port_config(unit.slave_path())); }, AlpacaError::NotConnected);
+    }
+    require_alpaca_error([&] { (void)wrapper.get_status(); }, AlpacaError::NotConnected);
+    CHECK(wrapper.connect(port_config(unit.slave_path())).firmware == "1.3");
+}
+
+TEST_CASE("Falcon Rotator v2 wrapper - A refused write is a DriverException and keeps the link",
+          "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    falcon::FalconProtocolWrapper wrapper;
+    (void)wrapper.connect(port_config(unit.slave_path()));
+    {
+        const alpacacore::test::WriteSeam refused(&alpacacore::test::write_einval);
+        require_alpaca_error([&] { (void)wrapper.get_status(); }, AlpacaError::DriverException);
+    }
+    CHECK(wrapper.link_alive());
+    CHECK(wrapper.get_status().position_deg == Approx(0.0));
+}
+
+TEST_CASE("Falcon Rotator v2 wrapper - A link lost while an answer is read releases the port",
+          "[pegasusastro][rotator][fake]") {
+    FakePegasusFalcon unit;
+    falcon::FalconProtocolWrapper wrapper;
+    (void)wrapper.connect(port_config(unit.slave_path()));
+    struct ReadSeam {
+        ~ReadSeam() { alpacacore::util::tty_read_syscall_for_testing().store(nullptr); }
+    } restore;
+    alpacacore::util::tty_read_syscall_for_testing().store([](int, void*, std::size_t) -> ssize_t {
+        errno = EIO;
+        return -1;
+    });
+    require_alpaca_error([&] { (void)wrapper.get_status(); }, AlpacaError::NotConnected);
+    CHECK_FALSE(wrapper.link_alive());
+    CHECK_FALSE(wrapper.link_fault().empty());
+    const auto claim = alpacacore::util::SerialPortClaim::acquire(
+        unit.slave_path(), alpacacore::util::SerialClaimKind::Link, "Another driver");
+    CHECK(claim.held());
+}
+
 TEST_CASE("Falcon Rotator v2 wrapper - Firmware and cable limit are optional", "[pegasusastro][rotator][fake]") {
     FakePegasusFalcon unit;
     unit.set_raw_reply("FV", "ERR\n");
@@ -553,6 +703,12 @@ TEST_CASE("Falcon Rotator v2 wrapper - Firmware and cable limit are optional", "
     const auto info = wrapper.connect(port_config(unit.slave_path()));
     CHECK(info.firmware.empty());
     CHECK_FALSE(info.cable_limit.has_value());
+}
+
+TEST_CASE("Falcon Rotator v2 scan - A port that does not open is no rotator", "[pegasusastro][rotator][unit][scan]") {
+    std::string device_id;
+    CHECK_FALSE(falcon::probe_falcon_port("/dev/alpacacore-falcon-absent", device_id));
+    CHECK(device_id.empty());
 }
 
 TEST_CASE("Falcon Rotator v2 scan - Only ports named FalconRotator2 are probed, and a held one is left alone",
