@@ -1,0 +1,3 @@
+source: fork/main-rig 44c3ca604248ea7f02e7165d6fed6c816d03ed4a
+run: https://github.com/df1nrr/AlpacaBridge/actions/runs/53095826435
+job status: success
